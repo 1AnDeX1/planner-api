@@ -1,0 +1,26 @@
+{
+  "_note": "Hand-written after the Atlassian Document Format reference (https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/): the description field of an issue in REST API v3. Contains a mention (must be dropped).",
+  "type": "doc",
+  "version": 1,
+  "content": [
+    { "type": "heading", "attrs": { "level": 1 }, "content": [ { "type": "text", "text": "Export fails" } ] },
+    { "type": "heading", "attrs": { "level": 3 }, "content": [ { "type": "text", "text": "Steps" } ] },
+    {
+      "type": "orderedList",
+      "attrs": { "order": 1 },
+      "content": [
+        { "type": "listItem", "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "open the report" } ] } ] },
+        { "type": "listItem", "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "press export" } ] } ] }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "text": "The file is empty. " },
+        { "type": "mention", "attrs": { "id": "5b10ac8d82e05b22cc7d4ef5", "text": "@Olena Kovalenko", "accessLevel": "" } },
+        { "type": "text", "text": "Expected rows." }
+      ]
+    },
+    { "type": "codeBlock", "attrs": { "language": "csharp" }, "content": [ { "type": "text", "text": "var x = 1;" } ] }
+  ]
+}

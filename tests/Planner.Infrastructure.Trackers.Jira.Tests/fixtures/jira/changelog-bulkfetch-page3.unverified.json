@@ -1,0 +1,22 @@
+{
+  "_note": "UNVERIFIED. Last page of changelog/bulkfetch (no nextPageToken): a reopened issue (Done -> In Progress again) and one that passed through a status that is no longer in the workflow.",
+  "issueChangeLogs": [
+    {
+      "issueId": "10004",
+      "changeHistories": [
+        { "id": "30001", "created": "2026-03-02T09:00:00.000+0000", "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian" }, "items": [ { "field": "status", "fieldId": "status", "from": "1", "fromString": "To Do", "to": "2", "toString": "In Progress" } ] },
+        { "id": "30002", "created": "2026-03-03T09:00:00.000+0000", "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian" }, "items": [ { "field": "status", "fieldId": "status", "from": "2", "fromString": "In Progress", "to": "6", "toString": "Done" } ] },
+        { "id": "30003", "created": "2026-03-05T09:00:00.000+0000", "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian" }, "items": [ { "field": "status", "fieldId": "status", "from": "6", "fromString": "Done", "to": "2", "toString": "In Progress" } ] },
+        { "id": "30004", "created": "2026-03-06T09:00:00.000+0000", "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian" }, "items": [ { "field": "status", "fieldId": "status", "from": "2", "fromString": "In Progress", "to": "6", "toString": "Done" } ] }
+      ]
+    },
+    {
+      "issueId": "10005",
+      "changeHistories": [
+        { "id": "40001", "created": "2026-03-02T09:00:00.000+0000", "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian" }, "items": [ { "field": "status", "fieldId": "status", "from": "1", "fromString": "To Do", "to": "2", "toString": "In Progress" } ] },
+        { "id": "40002", "created": "2026-03-03T09:00:00.000+0000", "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian" }, "items": [ { "field": "status", "fieldId": "status", "from": "2", "fromString": "In Progress", "to": "99", "toString": "Legacy QA" } ] },
+        { "id": "40003", "created": "2026-03-04T09:00:00.000+0000", "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian" }, "items": [ { "field": "status", "fieldId": "status", "from": "99", "fromString": "Legacy QA", "to": "6", "toString": "Done" } ] }
+      ]
+    }
+  ]
+}

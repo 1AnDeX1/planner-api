@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Planner.Application\Planner.Application.csproj" />
+    <ProjectReference Include="..\..\src\Planner.Domain\Planner.Domain.csproj" />
+    <!-- The renderer turns the demo dataset into Jira responses; this is the only place where a Jira test needs the Fake adapter. -->
+    <ProjectReference Include="..\..\src\Planner.Infrastructure.Trackers.Fake\Planner.Infrastructure.Trackers.Fake.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WireMock.Net" />
+  </ItemGroup>
+
+</Project>

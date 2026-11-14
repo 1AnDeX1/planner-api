@@ -1,0 +1,10 @@
+{
+  "_note": "Second page of GET /rest/api/3/project/search (see project-search-page1.json).",
+  "maxResults": 2,
+  "startAt": 2,
+  "total": 3,
+  "isLast": true,
+  "values": [
+    { "id": "10003", "key": "OPS", "name": "Operations", "projectTypeKey": "business" }
+  ]
+}

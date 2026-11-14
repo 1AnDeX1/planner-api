@@ -1,0 +1,85 @@
+using Planner.Application.Abstractions.Trackers.Models;
+using Planner.Application.Common;
+using Planner.Domain.Integrations;
+using Planner.Domain.Projects;
+
+namespace Planner.Application.Abstractions.Trackers;
+
+/// <summary>
+/// Read-only access to one kind of tracker. There are no methods that write to the tracker, on purpose.
+/// Expected failures are returned as <c>tracker.*</c> errors (see <see cref="TrackerErrors"/>), never thrown;
+/// cancellation still throws <see cref="OperationCanceledException"/>. Adapters must not log secrets.
+/// A new method is added by the plan that needs it, together with its implementation in every adapter and a contract test.
+/// </summary>
+public interface ITrackerAdapter
+{
+    TrackerType Type { get; }
+
+    TrackerCapabilities Capabilities { get; }
+
+    Task<Result<ConnectionCheck>> TestConnectionAsync(ConnectionInfo connection, CancellationToken ct);
+
+    Task<Result<IReadOnlyList<TrackerProject>>> ListProjectsAsync(ConnectionInfo connection, CancellationToken ct);
+
+    Task<Result<IReadOnlyList<TrackerStatus>>> ListStatusesAsync(ConnectionInfo connection, string projectKey, CancellationToken ct);
+
+    /// <summary>
+    /// The ids of the issues whose <b>current</b> status has the <c>Done</c> category and whose <c>UpdatedAt</c> is not before
+    /// <paramref name="updatedSince"/> (when given), in the stable order <c>(UpdatedAt, ExternalId)</c> (ids compared as ordinal strings).
+    /// A page holds at most <see cref="TrackerCapabilities.MaxPageSize"/> ids; <paramref name="pageToken"/> is the opaque
+    /// <see cref="TrackerIdPage.NextPageToken"/> of the previous page (<c>null</c> for the first). An unknown project is <c>tracker.not_found</c>.
+    /// </summary>
+    Task<Result<TrackerIdPage>> ListCompletedIssueIdsAsync(
+        ConnectionInfo connection, string projectKey, DateTimeOffset? updatedSince, string? pageToken, CancellationToken ct);
+
+    /// <summary>
+    /// The issues with the given ids and their whole history, in no particular order. Only issues that exist are returned (a missing id
+    /// is skipped); completed and not completed issues alike (the import asks for open ones to notice a reopening). Any number of ids
+    /// is accepted: the adapter splits them into batches itself. An unknown project is <c>tracker.not_found</c>.
+    /// </summary>
+    Task<Result<IReadOnlyList<TrackerIssue>>> GetIssuesWithHistoryAsync(
+        ConnectionInfo connection, string projectKey, IReadOnlyList<string> externalIds, CancellationToken ct);
+
+    /// <summary>
+    /// One issue of the project with its whole history, by its key (the case of the key does not matter), whether it is completed or not;
+    /// <c>Ok(null)</c> when the project has no such issue. An unknown project is <c>tracker.not_found</c>. Plan 10: linking a forecast to an issue
+    /// that the import has not seen yet.
+    /// </summary>
+    Task<Result<TrackerIssue?>> GetIssueByKeyAsync(ConnectionInfo connection, string projectKey, string issueKey, CancellationToken ct);
+
+    /// <summary>
+    /// People of the tracker whose name or account id contains <paramref name="query"/> (the case does not matter), at most 20, in a stable order.
+    /// A query shorter than 2 characters finds nobody. Used once, to let a user pick their own account; the result is never stored or logged.
+    /// </summary>
+    Task<Result<IReadOnlyList<TrackerPersonHit>>> FindPersonsAsync(ConnectionInfo connection, string query, CancellationToken ct);
+
+    Uri BuildIssueUrl(ConnectionInfo connection, string projectKey, string issueKey);
+}
+
+/// <summary>A person found in the tracker. <c>DisplayName</c> is for showing only and is never stored.</summary>
+public sealed record TrackerPersonHit(string ExternalAccountId, string DisplayName, bool IsBot);
+
+/// <summary>A page of issue ids; <c>NextPageToken == null</c> marks the last page.</summary>
+public sealed record TrackerIdPage(IReadOnlyList<string> Ids, string? NextPageToken);
+
+/// <summary><c>SupportsSprints</c> and <c>SupportsLinks</c> may be true only when the port has the matching methods (none yet).</summary>
+public sealed record TrackerCapabilities(
+    bool CreationSnapshotNative,
+    bool HasBulkHistory,
+    bool SupportsSprints,
+    bool SupportsLinks,
+    int MaxPageSize);
+
+/// <summary>What a successful check reports about the tenant. Carries no data about people.</summary>
+public sealed record ConnectionCheck(string? ExternalTenantId, string? SiteName);
+
+public sealed record TrackerProject(string ExternalId, string Key, string Name);
+
+public sealed record TrackerStatus(string ExternalId, string Name, TrackerCategory Category, int? Position, bool InWorkflow);
+
+public interface ITrackerAdapterFactory
+{
+    bool IsAvailable(TrackerType type);
+
+    ITrackerAdapter? Get(TrackerType type);
+}

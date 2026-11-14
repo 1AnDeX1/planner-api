@@ -1,0 +1,60 @@
+using Microsoft.EntityFrameworkCore;
+using Planner.Application.Abstractions.Persistence;
+using Planner.Domain.Predictions;
+
+namespace Planner.Infrastructure.Persistence.Repositories;
+
+public sealed class PredictionRepository(AppDbContext db) : IPredictionRepository
+{
+    public async Task<Prediction?> GetOwnedAsync(Guid projectId, Guid predictionId, Guid userId, bool track, CancellationToken ct)
+    {
+        IQueryable<Prediction> query = db.Predictions.Include(p => p.Analogs);
+        if (!track)
+        {
+            query = query.AsNoTracking();
+        }
+
+        // The author is part of the query, not only of the use case (rule 7 of the project): a forecast of somebody else is never loaded.
+        return await query.SingleOrDefaultAsync(
+            p => p.Id == predictionId && p.ProjectId == projectId && p.CreatedByUserId == userId,
+            ct);
+    }
+
+    public void Add(Prediction prediction) => db.Predictions.Add(prediction);
+
+    public async Task ReplaceAnalogsAsync(Guid predictionId, IReadOnlyCollection<PredictionAnalog> analogs, CancellationToken ct)
+    {
+        var replacement = analogs.ToHashSet();
+
+        // The aggregate already holds the new rows in place of the old ones. Change detection would see the old rows as removed and the new
+        // ones, which have the same keys, as added, and refuse to track two rows with one key. So the old rows are forgotten first
+        // (without change detection, which would trip on the same thing), deleted by a statement of their own, and the new ones are
+        // inserted with the rest of the changes.
+        var detection = db.ChangeTracker.AutoDetectChangesEnabled;
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            foreach (var entry in db.ChangeTracker.Entries<PredictionAnalog>().Where(e => e.Entity.PredictionId == predictionId).ToList())
+            {
+                if (!replacement.Contains(entry.Entity))
+                {
+                    entry.State = EntityState.Detached;
+                }
+            }
+
+            await db.Set<PredictionAnalog>().Where(a => a.PredictionId == predictionId).ExecuteDeleteAsync(ct);
+
+            foreach (var analog in analogs)
+            {
+                if (db.Entry(analog).State == EntityState.Detached)
+                {
+                    db.Add(analog);
+                }
+            }
+        }
+        finally
+        {
+            db.ChangeTracker.AutoDetectChangesEnabled = detection;
+        }
+    }
+}

@@ -1,0 +1,21 @@
+{
+  "_note": "UNVERIFIED (created format, accountType of authors, paging token). Hand-written after https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/ (POST /rest/api/3/changelog/bulkfetch): issueChangeLogs[{issueId, changeHistories[{id, author, created, items[]}]}], nextPageToken. Authors carry displayName and emailAddress although they must never be read.",
+  "issueChangeLogs": [
+    {
+      "issueId": "10002",
+      "changeHistories": [
+        {
+          "id": "10101", "created": "2026-03-02T09:00:00.000+0000",
+          "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian", "displayName": "Olena Kovalenko", "emailAddress": "olena.kovalenko@example.com", "active": true },
+          "items": [ { "field": "status", "fieldtype": "jira", "fieldId": "status", "from": "1", "fromString": "To Do", "to": "2", "toString": "In Progress" } ]
+        },
+        {
+          "id": "10102", "created": "2026-03-02T09:00:00.000+0000",
+          "author": { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian", "displayName": "Olena Kovalenko", "emailAddress": "olena.kovalenko@example.com" },
+          "items": [ { "field": "assignee", "fieldtype": "jira", "fieldId": "assignee", "from": null, "fromString": null, "to": "5b10ac8d82e05b22cc7d4ef5", "toString": "Olena Kovalenko" } ]
+        }
+      ]
+    }
+  ],
+  "nextPageToken": "cl-token-2"
+}

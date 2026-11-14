@@ -1,0 +1,9 @@
+{
+  "_note": "UNVERIFIED (schema.type of the Story Points field). Hand-written after https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/ (GET /rest/api/3/field): id, name, custom, schema.",
+  "items": [
+    { "id": "summary", "name": "Summary", "custom": false, "schema": { "type": "string", "system": "summary" } },
+    { "id": "customfield_10020", "name": "Sprint", "custom": true, "schema": { "type": "array", "items": "json", "custom": "com.pyxis.greenhopper.jira:gh-sprint", "customId": 10020 } },
+    { "id": "customfield_10016", "name": "Story point estimate", "custom": true, "schema": { "type": "number", "customId": 10016 } },
+    { "id": "customfield_10024", "name": "Story Points", "custom": true, "schema": { "type": "number", "customId": 10024 } }
+  ]
+}

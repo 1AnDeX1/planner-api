@@ -1,0 +1,11 @@
+{
+  "_note": "Hand-written after https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-myself/ (GET /rest/api/3/myself). Carries the name and e-mail address of the user on purpose: the adapter must not read them. timeZone is read (IANA id; verify that Jira Cloud sends IANA ids and not display names).",
+  "self": "https://example.atlassian.net/rest/api/3/user?accountId=5b10ac8d82e05b22cc7d4ef5",
+  "accountId": "5b10ac8d82e05b22cc7d4ef5",
+  "accountType": "atlassian",
+  "emailAddress": "olena.kovalenko@example.com",
+  "displayName": "Olena Kovalenko",
+  "active": true,
+  "timeZone": "America/New_York",
+  "locale": "en_US"
+}

@@ -1,0 +1,13 @@
+{
+  "_note": "Hand-written after https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-projects/ (GET /rest/api/3/project/search, a PageBean: startAt, maxResults, total, isLast, values).",
+  "self": "https://example.atlassian.net/rest/api/3/project/search?startAt=0&maxResults=2",
+  "nextPage": "https://example.atlassian.net/rest/api/3/project/search?startAt=2&maxResults=2",
+  "maxResults": 2,
+  "startAt": 0,
+  "total": 3,
+  "isLast": false,
+  "values": [
+    { "self": "https://example.atlassian.net/rest/api/3/project/10001", "id": "10001", "key": "DEMO", "name": "Demo Shop", "projectTypeKey": "software", "simplified": false },
+    { "self": "https://example.atlassian.net/rest/api/3/project/10002", "id": "10002", "key": "SMALL", "name": "Small Project", "projectTypeKey": "software", "simplified": true }
+  ]
+}

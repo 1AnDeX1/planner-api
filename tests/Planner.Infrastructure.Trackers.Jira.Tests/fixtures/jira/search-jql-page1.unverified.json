@@ -1,0 +1,10 @@
+{
+  "_note": "UNVERIFIED (enhanced search pagination). Hand-written after https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/ (POST /rest/api/3/search/jql): issues[] with the requested fields, nextPageToken, isLast.",
+  "issues": [
+    { "id": "10002", "fields": { "updated": "2026-03-05T08:00:00.000+0000" } },
+    { "id": "10003", "fields": { "updated": "2026-03-06T08:00:00.000+0000" } },
+    { "id": "10002", "fields": { "updated": "2026-03-05T08:00:00.000+0000" } }
+  ],
+  "nextPageToken": "CAEaAggD",
+  "isLast": false
+}

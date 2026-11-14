@@ -1,0 +1,97 @@
+using System.Text.Json;
+
+namespace Planner.WebApi.IntegrationTests.Forecasting;
+
+/// <summary>The forecast operations in <c>openapi/planner.v1.json</c>, the contract for the frontend.</summary>
+public class ForecastContractTests
+{
+    private static readonly Lazy<JsonDocument> Document = new(() => JsonDocument.Parse(File.ReadAllText(FindContractFile())));
+
+    private static JsonElement Root => Document.Value.RootElement;
+
+    private static JsonElement Operation(string path, string method) => Root.GetProperty("paths").GetProperty(path).GetProperty(method);
+
+    [Theory]
+    [InlineData("/api/v1/projects/{projectId}/forecasts", "post", "createForecast")]
+    [InlineData("/api/v1/projects/{projectId}/forecasts", "get", "listForecasts")]
+    [InlineData("/api/v1/projects/{projectId}/forecasts/{forecastId}", "get", "getForecast")]
+    [InlineData("/api/v1/projects/{projectId}/forecasts/{forecastId}/recalculate", "post", "recalculateForecast")]
+    [InlineData("/api/v1/projects/{projectId}/issues/search", "get", "searchIssues")]
+    [InlineData("/api/v1/projects/{projectId}/issues/{issueId}", "get", "getIssue")]
+    public void Contract_HasTheForecastOperationsWithStableIds(string path, string method, string operationId)
+        => Operation(path, method).GetProperty("operationId").GetString().ShouldBe(operationId);
+
+    [Fact]
+    public void Contract_CreateForecast_HasExamplesForTheRequestAndBothKindsOfAnswer()
+    {
+        var operation = Operation("/api/v1/projects/{projectId}/forecasts", "post");
+
+        operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").TryGetProperty("example", out _).ShouldBeTrue("request example");
+
+        var answers = operation.GetProperty("responses").GetProperty("201").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+        answers.GetProperty("ok").GetProperty("value").GetProperty("status").GetString().ShouldBe("ok");
+        var abstained = answers.GetProperty("abstained").GetProperty("value");
+        abstained.GetProperty("status").GetString().ShouldBe("abstained");
+        abstained.GetProperty("abstain").GetProperty("reason").GetString().ShouldBe("tooFewIssues");
+    }
+
+    [Fact]
+    public void Contract_RecalculateForecast_HasExamplesAndDescribesTheFullStateAndTheLimitation()
+    {
+        var operation = Operation("/api/v1/projects/{projectId}/forecasts/{forecastId}/recalculate", "post");
+
+        operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").TryGetProperty("example", out _).ShouldBeTrue();
+        operation.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json")
+            .GetProperty("example").GetProperty("previous").GetProperty("revision").GetInt32().ShouldBe(1);
+
+        var description = operation.GetProperty("description").GetString()!;
+        description.ShouldContain("complete");
+        description.ShouldContain("abstained");
+        description.ShouldContain("not stored");
+        description.ShouldContain("empty body cancels");
+    }
+
+    [Fact]
+    public void Contract_ForecastDto_HasTheFieldsOfTheStableContract()
+    {
+        var forecast = Root.GetProperty("components").GetProperty("schemas").GetProperty("ForecastDto").GetProperty("properties");
+
+        foreach (var name in new[]
+                 {
+                     "id", "projectId", "revision", "createdAt", "updatedAt", "input", "status", "p15Minutes", "p50Minutes", "p85Minutes",
+                     "source", "confidence", "z", "risk", "effectiveAnalogCount", "calibration", "breakdown", "model", "asOf",
+                     "nominalCoverage", "analogs", "abstain", "previous", "linkedExternalKey",
+                 })
+        {
+            forecast.TryGetProperty(name, out _).ShouldBeTrue($"ForecastDto.{name}");
+        }
+    }
+
+    [Fact]
+    public void Contract_AnalogsHaveNoPersonAtAll()
+    {
+        var schemas = Root.GetProperty("components").GetProperty("schemas");
+
+        foreach (var schema in new[] { "AnalogDto", "NearestIssueDto", "IssueDetailsDto", "IssueSearchItemDto", "IssueTimelineItemDto" })
+        {
+            var names = schemas.GetProperty(schema).GetProperty("properties").EnumerateObject().Select(p => p.Name.ToLowerInvariant());
+            names.ShouldNotContain(name => name.Contains("assignee", StringComparison.Ordinal)
+                                           || name.Contains("person", StringComparison.Ordinal)
+                                           || name.Contains("account", StringComparison.Ordinal)
+                                           || name.Contains("email", StringComparison.Ordinal), schema);
+        }
+    }
+
+    private static string FindContractFile()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "planner-api.sln")))
+        {
+            directory = directory.Parent;
+        }
+
+        var path = Path.Combine(directory?.FullName ?? throw new InvalidOperationException("planner-api.sln not found"), "openapi", "planner.v1.json");
+        File.Exists(path).ShouldBeTrue($"{path} must be produced by building Planner.WebApi");
+        return path;
+    }
+}

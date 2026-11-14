@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- A test that runs longer than two minutes is reported by name while it runs (a hung test is then not anonymous). -->
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Shouldly" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Planner.Infrastructure\Planner.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Planner.Application\Planner.Application.csproj" />
+    <ProjectReference Include="..\..\src\Planner.Domain\Planner.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Planner.Infrastructure.Trackers.Fake\Planner.Infrastructure.Trackers.Fake.csproj" />
+  </ItemGroup>
+
+</Project>

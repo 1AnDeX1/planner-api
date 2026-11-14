@@ -1,0 +1,9 @@
+{
+  "_note": "UNVERIFIED (which attributes the query matches, the permission 'Browse users and groups'). Hand-written after https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-user-search/ (GET /rest/api/3/user/search?query=). emailAddress may be null under privacy settings; it is never read.",
+  "items": [
+    { "accountId": "5b10ac8d82e05b22cc7d4ef5", "accountType": "atlassian", "displayName": "Olena Kovalenko", "emailAddress": "olena.kovalenko@example.com", "active": true },
+    { "accountId": "5b10ac8d82e05b22cc7d4ef6", "accountType": "atlassian", "displayName": "Olena Bondar", "emailAddress": null, "active": true },
+    { "accountId": "5b10ac8d82e05b22cc7d4ef7", "accountType": "atlassian", "displayName": "Olena Former", "active": false },
+    { "accountId": "557058:f58131cb-b67d-43c7-b30d-6b58d40bd077", "accountType": "app", "displayName": "Olena Automation for Jira", "active": true }
+  ]
+}

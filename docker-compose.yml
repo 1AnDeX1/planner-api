@@ -1,0 +1,52 @@
+name: planner
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-planner}
+      POSTGRES_USER: ${POSTGRES_USER:-planner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Published on loopback only, for local development: `docker compose up -d postgres` + `dotnet run`.
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "5080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=${POSTGRES_DB:-planner};Username=${POSTGRES_USER:-planner};Password=${POSTGRES_PASSWORD}
+      Auth__Jwt__SigningKey: ${AUTH_JWT_SIGNING_KEY:?set AUTH_JWT_SIGNING_KEY in .env (see .env.example)}
+      Auth__SecureCookies: "false" # compose serves plain http; a TLS-terminating reverse proxy turns this back on
+      Auth__AllowRegistration: "true"
+      Trackers__EnableFake: "true"
+      Seed__Demo: "true" # demo accounts and the DEMO and SMALL projects, imported at start
+      Seed__Password: ${SEED_PASSWORD:?set SEED_PASSWORD in .env (see .env.example)}
+      Seed__DemoFeedback: ${SEED_DEMO_FEEDBACK:-false} # optional: forecasts of several authors with actual times in DEMO (docs/operations.md)
+      Seed__DemoFeedbackReset: ${SEED_DEMO_FEEDBACK_RESET:-false}
+      Seed__DemoFeedbackLinkAccounts: ${SEED_DEMO_FEEDBACK_LINK_ACCOUNTS:-false}
+      Sync__IncrementalEnabled: "false"
+      Database__MigrateOnStartup: "true"
+      DataProtection__KeysPath: /keys # key ring of the tracker-secret encryption; the volume below keeps it across restarts
+    volumes:
+      - keys:/keys
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  keys:

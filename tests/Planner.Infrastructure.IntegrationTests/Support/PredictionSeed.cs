@@ -1,0 +1,93 @@
+using Planner.Domain.Forecasting.Engines;
+using Planner.Domain.Forecasting.Model;
+using Planner.Domain.Issues;
+using Planner.Domain.Predictions;
+using Planner.Domain.Projects;
+using Planner.Infrastructure.Persistence;
+
+namespace Planner.Infrastructure.IntegrationTests.Support;
+
+/// <summary>A project with a number of real issues in the database, and builders of forecasts that refer to them.</summary>
+internal sealed record PredictionWorld(IssueWorld World, IReadOnlyList<Issue> Issues, Guid AuthorId)
+{
+    public static readonly DateTimeOffset AsOf = new(2026, 3, 20, 12, 0, 0, TimeSpan.Zero);
+
+    public static readonly ForecastParameters Parameters = ForecastParameters.Default with { NMin = 5, K = 12 };
+
+    public static readonly PredictionInput Input = new("Export of reports", "Large files", "bug", ["backend"], ["csv"], 6, 300);
+
+    public string ConnectionString => World.ConnectionString;
+
+    public static async Task<PredictionWorld> CreateAsync(PostgresFixture postgres, int issueCount = 14)
+    {
+        var world = await IssueWorld.CreateAsync(postgres);
+        await using var db = world.OpenContext();
+
+        var issues = Enumerable.Range(1, issueCount)
+            .Select(i => world.NewIssue((10000 + i).ToString(System.Globalization.CultureInfo.InvariantCulture), $"SCRUM-{i}", $"Export report number {i}"))
+            .ToList();
+        db.Issues.AddRange(issues);
+        var author = await TestData.AddUserAsync(db);
+        await db.SaveChangesAsync();
+
+        return new PredictionWorld(world, issues, author);
+    }
+
+    public HistorySnapshot Snapshot()
+        => new(World.ProjectId, 1, [.. Issues.Select(Historical)]);
+
+    public ForecastResult Run(IEnumerable<Guid>? excluded = null, IReadOnlyDictionary<Guid, WeightHint>? hints = null, int? estimate = 300)
+        => new SimpleForecastEngine(SimpleEngineSettings.Default).Run(
+            new ForecastRequest(
+                "bug",
+                new HashSet<string>(["backend"], StringComparer.Ordinal),
+                new HashSet<string>(["csv"], StringComparer.Ordinal),
+                6,
+                new HashSet<string>(["export", "report"], StringComparer.Ordinal),
+                estimate,
+                AsOf,
+                (excluded ?? []).ToHashSet(),
+                hints ?? new Dictionary<Guid, WeightHint>(),
+                new HashSet<Guid>()),
+            Snapshot(),
+            Parameters);
+
+    public Prediction NewPrediction(ForecastResult? result = null, IReadOnlyDictionary<Guid, ExclusionInfo>? exclusions = null)
+        => Prediction.Create(
+            World.ProjectId,
+            AuthorId,
+            Input,
+            Parameters,
+            1,
+            AsOf,
+            result ?? Run(),
+            exclusions ?? new Dictionary<Guid, ExclusionInfo>(),
+            AsOf);
+
+    public async Task<Prediction> SaveNewPredictionAsync(ForecastResult? result = null, IReadOnlyDictionary<Guid, ExclusionInfo>? exclusions = null)
+    {
+        await using var db = World.OpenContext();
+        var prediction = NewPrediction(result, exclusions);
+        db.Predictions.Add(prediction);
+        await db.SaveChangesAsync();
+        return prediction;
+    }
+
+    public static HistoricalIssue Historical(Issue issue)
+    {
+        var features = issue.Features!;
+        return new HistoricalIssue(
+            issue.Id,
+            issue.ExternalKey,
+            FeatureNormalizer.NormalizeType(features.IssueType),
+            new HashSet<string>(features.Labels, StringComparer.Ordinal),
+            new HashSet<string>(features.Components, StringComparer.Ordinal),
+            features.Complexity,
+            new HashSet<string>(features.Tokens, StringComparer.Ordinal),
+            issue.CompletedAt!.Value,
+            issue.ActiveMinutes!.Value,
+            issue.OriginalEstimateMinutes);
+    }
+
+    public AppDbContext OpenContext() => World.OpenContext();
+}

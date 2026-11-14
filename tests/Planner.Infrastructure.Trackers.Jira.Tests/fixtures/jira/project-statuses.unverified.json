@@ -1,0 +1,22 @@
+{
+  "_note": "UNVERIFIED shape. Hand-written after https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-projects/ (GET /rest/api/3/project/{projectIdOrKey}/statuses): an array with one entry per issue type, each with statuses[]. Two types share statuses; the second also has one with the 'undefined' category.",
+  "items": [
+    {
+      "id": "10000", "name": "Task", "subtask": false,
+      "statuses": [
+        { "id": "1", "name": "To Do", "statusCategory": { "id": 2, "key": "new", "name": "To Do" } },
+        { "id": "2", "name": "In Progress", "statusCategory": { "id": 4, "key": "indeterminate", "name": "In Progress" } },
+        { "id": "6", "name": "Done", "statusCategory": { "id": 3, "key": "done", "name": "Done" } }
+      ]
+    },
+    {
+      "id": "10001", "name": "Bug", "subtask": false,
+      "statuses": [
+        { "id": "2", "name": "In Progress", "statusCategory": { "id": 4, "key": "indeterminate", "name": "In Progress" } },
+        { "id": "3", "name": "Code Review", "statusCategory": { "id": 4, "key": "indeterminate", "name": "In Progress" } },
+        { "id": "7", "name": "Triage", "statusCategory": { "id": 1, "key": "undefined", "name": "No Category" } },
+        { "id": "6", "name": "Done", "statusCategory": { "id": 3, "key": "done", "name": "Done" } }
+      ]
+    }
+  ]
+}

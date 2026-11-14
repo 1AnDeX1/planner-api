@@ -1,0 +1,86 @@
+using Planner.Infrastructure.Trackers.Fake.Data;
+using Planner.Infrastructure.Trackers.Jira.Tests.Support;
+using Planner.Infrastructure.Trackers.Jira.TestSupport;
+
+namespace Planner.Infrastructure.Trackers.Jira.Tests;
+
+/// <summary>The adapter only reads (CLAUDE.md rule 6): every request it sends over a whole import is a GET or one of the three POSTs that read.</summary>
+public class ReadOnlyTests
+{
+    private static readonly string[] ReadingPosts =
+    [
+        "/rest/api/3/search/jql",
+        "/rest/api/3/issue/bulkfetch",
+        "/rest/api/3/changelog/bulkfetch",
+    ];
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task EveryMethod_OfTheAdapter_SendsOnlyGetRequests_AndTheThreeReadingPosts()
+    {
+        using var server = JiraDatasetServer.Start();
+        using var harness = Harness.Create();
+        var adapter = harness.Adapter;
+        var connection = server.Connection();
+        var small = StandardFakeDataSource.Dataset.Projects.Single(project => project.Key == "SMALL");
+
+        await adapter.TestConnectionAsync(connection, Ct);
+        await adapter.ListProjectsAsync(connection, Ct);
+        await adapter.ListStatusesAsync(connection, "SMALL", Ct);
+        var page = await adapter.ListCompletedIssueIdsAsync(connection, "SMALL", DateTimeOffset.UnixEpoch, null, Ct);
+        await adapter.GetIssuesWithHistoryAsync(connection, "SMALL", page.Value.Ids, Ct);
+        await adapter.GetIssueByKeyAsync(connection, "SMALL", small.Issues[0].Key, Ct);
+        await adapter.FindPersonsAsync(connection, "Olena", Ct);
+
+        var requests = server.Server.LogEntries.Select(entry => (Method: entry.RequestMessage!.Method.ToUpperInvariant(), entry.RequestMessage.Path)).ToList();
+
+        requests.Count.ShouldBeGreaterThan(10);
+        requests.Select(request => request.Method).Distinct().Order().ShouldBe(["GET", "POST"]);
+        requests.Where(request => request.Method == "POST").Select(request => request.Path).Distinct().Order().ShouldBe(ReadingPosts.Order());
+    }
+
+    [Fact]
+    public void TheAdapter_HasNoMethodThatWrites()
+    {
+        string[] writing = ["Create", "Update", "Delete", "Add", "Set", "Post", "Put", "Remove", "Transition", "Assign", "Comment"];
+
+        var methods = typeof(JiraTrackerServiceCollectionExtensions).Assembly.GetTypes()
+            .Where(type => type.Namespace?.StartsWith("Planner.Infrastructure.Trackers.Jira", StringComparison.Ordinal) == true && type.Name.StartsWith("JiraTrackerAdapter", StringComparison.Ordinal))
+            .SelectMany(type => type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly))
+            .Select(method => method.Name);
+
+        methods.ShouldNotContain(name => writing.Any(verb => name.StartsWith(verb, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void TheHttpClient_OffersOnlyGetAndPost_AndPostOnlyForTheReadingEndpoints()
+    {
+        // The reading POSTs are the only ones: a new call site of PostAsync must name one of them (see the registry above).
+        var sources = Directory.GetFiles(RepositoryRoot.SourceDirectory("Planner.Infrastructure.Trackers.Jira"), "*.cs", SearchOption.AllDirectories);
+
+        var postCalls = sources
+            .SelectMany(path => File.ReadAllLines(path).Where(line => line.Contains("PostAsync<", StringComparison.Ordinal) && !line.Contains("Task<Result<T>> PostAsync", StringComparison.Ordinal)))
+            .Count();
+        var forbidden = sources.Where(path => File.ReadAllText(path).Contains("HttpMethod.Put", StringComparison.Ordinal)
+                                              || File.ReadAllText(path).Contains("HttpMethod.Delete", StringComparison.Ordinal)
+                                              || File.ReadAllText(path).Contains("HttpMethod.Patch", StringComparison.Ordinal));
+
+        postCalls.ShouldBe(3, "search, bulkfetch of issues, bulkfetch of changelogs");
+        forbidden.ShouldBeEmpty();
+    }
+}
+
+internal static class RepositoryRoot
+{
+    public static string SourceDirectory(string project)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "planner-api.sln")))
+        {
+            directory = directory.Parent;
+        }
+
+        return Path.Combine(directory?.FullName ?? throw new InvalidOperationException("planner-api.sln was not found above the test binaries."), "src", project);
+    }
+}

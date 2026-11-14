@@ -1,0 +1,56 @@
+{
+  "_note": "UNVERIFIED (that Jira writes no changelog item for an assignment made when the issue is created, and the shape of fields.assignee). Hand-written after https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/ (issue/bulkfetch, changelog/bulkfetch) and the UserDetails type (accountId, displayName, emailAddress, accountType, active). Six issues for the rules of the initial assignee: 11001 assigned at creation and never reassigned; 11002 reassigned once (the field says who it is NOW, the history who it was); 11003 never assigned; 11004 an assignee without name and e-mail address; 11005 an assignee object without an accountId; 11006 an assignee that carries a name, an e-mail address and other personal fields; 11007 to 11011 assignees of account type app, atlassian, missing, unknown and customer (only app is a bot); 11012 reassigned to an app (the history decides, the field is ignored with its type).",
+  "issues": [
+    { "id": "11001", "key": "ASG-1", "fields": { "summary": "Assigned when created, never reassigned", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-created", "accountType": "atlassian", "active": true } } },
+    { "id": "11002", "key": "ASG-2", "fields": { "summary": "Reassigned once", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-03T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-now", "accountType": "atlassian", "active": true } } },
+    { "id": "11003", "key": "ASG-3", "fields": { "summary": "Never assigned", "issuetype": { "name": "Task" }, "status": { "id": "1", "name": "To Do", "statusCategory": { "key": "new" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-01T08:00:00.000+0000",
+        "assignee": null } },
+    { "id": "11004", "key": "ASG-4", "fields": { "summary": "An assignee without name and e-mail address", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-bare" } } },
+    { "id": "11005", "key": "ASG-5", "fields": { "summary": "An assignee object without an accountId", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "displayName": "Somebody Without An Id", "emailAddress": "somebody@example.com" } } },
+    { "id": "11006", "key": "ASG-6", "fields": { "summary": "An assignee with personal fields", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-named", "accountType": "atlassian", "active": true, "displayName": "Olena Kovalenko", "emailAddress": "olena.kovalenko@example.com", "avatarUrls": { "48x48": "https://example.atlassian.net/avatar/olena.png" }, "timeZone": "Europe/Kyiv" } } },
+    { "id": "11007", "key": "ASG-7", "fields": { "summary": "Assigned to an application account at creation", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-app", "accountType": "app", "active": true } } },
+    { "id": "11008", "key": "ASG-8", "fields": { "summary": "Assigned to a person at creation, type given", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-person", "accountType": "atlassian", "active": true } } },
+    { "id": "11009", "key": "ASG-9", "fields": { "summary": "Account type missing", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-notype", "active": true } } },
+    { "id": "11010", "key": "ASG-10", "fields": { "summary": "Account type of a value nobody knows", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-strange", "accountType": "robot-from-the-future", "active": true } } },
+    { "id": "11011", "key": "ASG-11", "fields": { "summary": "Account type of a service desk account", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-02T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-desk", "accountType": "customer", "active": true } } },
+    { "id": "11012", "key": "ASG-12", "fields": { "summary": "Reassigned to an app, the history decides", "issuetype": { "name": "Task" }, "status": { "id": "2", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "created": "2026-03-01T08:00:00.000+0000", "updated": "2026-03-03T08:00:00.000+0000",
+        "assignee": { "accountId": "acc-app-now", "accountType": "app", "active": true } } }
+  ],
+  "issueChangeLogs": [
+    {
+      "issueId": "11012",
+      "changeHistories": [
+        {
+          "id": "60001", "created": "2026-03-02T09:00:00.000+0000",
+          "author": { "accountId": "acc-lead", "accountType": "atlassian" },
+          "items": [ { "field": "assignee", "fieldId": "assignee", "from": "acc-human", "fromString": "A Person", "to": "acc-app-now", "toString": "An Automation" } ]
+        }
+      ]
+    },
+    {
+      "issueId": "11002",
+      "changeHistories": [
+        {
+          "id": "50001", "created": "2026-03-02T09:00:00.000+0000",
+          "author": { "accountId": "acc-lead", "accountType": "atlassian" },
+          "items": [ { "field": "assignee", "fieldId": "assignee", "from": "acc-first", "fromString": "Taras Bondar", "to": "acc-now", "toString": "Iryna Melnyk" } ]
+        },
+        {
+          "id": "50002", "created": "2026-03-02T10:00:00.000+0000",
+          "author": { "accountId": "acc-created", "accountType": "app", "displayName": "Some Automation" },
+          "items": [ { "field": "priority", "fieldId": "priority", "from": "3", "fromString": "Medium", "to": "2", "toString": "High" } ]
+        }
+      ]
+    }
+  ]
+}

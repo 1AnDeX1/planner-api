@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- OpenAPI document is generated at build time into <repo>/openapi/planner.v1.json (see docs/adr/0002). -->
+    <OpenApiDocumentsDirectory>$(MSBuildThisFileDirectory)..\..\openapi</OpenApiDocumentsDirectory>
+    <UserSecretsId>637d7fbe-dd9f-45f0-a630-67b0cc49617c</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.Extensions.ApiDescription.Server">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Enrichers.Environment" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Planner.Application\Planner.Application.csproj" />
+    <!-- Infrastructure projects are referenced for the composition root only (Program.cs / Extensions). -->
+    <ProjectReference Include="..\Planner.Infrastructure\Planner.Infrastructure.csproj" />
+    <ProjectReference Include="..\Planner.Infrastructure.Trackers.Fake\Planner.Infrastructure.Trackers.Fake.csproj" />
+    <ProjectReference Include="..\Planner.Infrastructure.Trackers.Jira\Planner.Infrastructure.Trackers.Jira.csproj" />
+  </ItemGroup>
+
+  <!--
+    The generator names the file "project_document.json" and does not allow dots in its file-name option,
+    so the result is renamed to the contract name openapi/planner.v1.json.
+  -->
+  <Target Name="RenameOpenApiDocument" AfterTargets="GenerateOpenApiDocuments">
+    <PropertyGroup>
+      <_GeneratedOpenApiFile>$(OpenApiDocumentsDirectory)\$(MSBuildProjectName)_planner.v1.json</_GeneratedOpenApiFile>
+      <_ContractOpenApiFile>$(OpenApiDocumentsDirectory)\planner.v1.json</_ContractOpenApiFile>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_GeneratedOpenApiFile)" DestinationFiles="$(_ContractOpenApiFile)" Condition="Exists('$(_GeneratedOpenApiFile)')" />
+    <Delete Files="$(_GeneratedOpenApiFile)" />
+  </Target>
+
+</Project>

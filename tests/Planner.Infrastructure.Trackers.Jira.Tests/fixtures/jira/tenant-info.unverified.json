@@ -1,0 +1,4 @@
+{
+  "_note": "UNVERIFIED. GET {site}/_edge/tenant_info is not in the public API reference; the shape {\"cloudId\": \"...\"} is the one known from community posts. See docs/jira-smoke.md (verify list).",
+  "cloudId": "0a1b2c3d-4e5f-6789-abcd-ef0123456789"
+}

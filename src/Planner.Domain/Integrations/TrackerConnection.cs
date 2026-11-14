@@ -1,0 +1,140 @@
+using Planner.Domain.Common;
+
+namespace Planner.Domain.Integrations;
+
+/// <summary>A user's connection to a tracker. Credentials arrive already protected: the domain never sees secrets.</summary>
+public sealed class TrackerConnection : AggregateRoot
+{
+    public const int MaxDisplayNameLength = 100;
+
+    private TrackerConnection()
+    {
+    }
+
+    private TrackerConnection(
+        Guid id,
+        Guid ownerUserId,
+        TrackerType type,
+        string displayName,
+        string baseUrl,
+        AuthMode authMode,
+        string encryptedCredentials,
+        string? externalTenantId,
+        DateTimeOffset now) : base(id)
+    {
+        OwnerUserId = ownerUserId;
+        Type = type;
+        DisplayName = displayName;
+        BaseUrl = baseUrl;
+        AuthMode = authMode;
+        EncryptedCredentials = encryptedCredentials;
+        ExternalTenantId = externalTenantId;
+        Status = ConnectionStatus.Active;
+        CreatedAt = now;
+        UpdatedAt = now;
+    }
+
+    public Guid OwnerUserId { get; private set; }
+
+    public TrackerType Type { get; private set; }
+
+    public string DisplayName { get; private set; } = string.Empty;
+
+    public string BaseUrl { get; private set; } = string.Empty;
+
+    public AuthMode AuthMode { get; private set; }
+
+    /// <summary>Protected payload (see <c>ISecretProtector</c>); opaque to the domain.</summary>
+    public string EncryptedCredentials { get; private set; } = string.Empty;
+
+    public string? ExternalTenantId { get; private set; }
+
+    public ConnectionStatus Status { get; private set; }
+
+    public DateTimeOffset? LastCheckedAt { get; private set; }
+
+    public DateTimeOffset CreatedAt { get; private set; }
+
+    public DateTimeOffset UpdatedAt { get; private set; }
+
+    public static TrackerConnection Create(
+        Guid ownerUserId,
+        TrackerType type,
+        string displayName,
+        string baseUrl,
+        AuthMode authMode,
+        string encryptedCredentials,
+        string? externalTenantId,
+        DateTimeOffset now)
+    {
+        Guard.NotEmpty(ownerUserId);
+        Guard.NotEmpty(displayName);
+        Guard.Against(displayName.Trim().Length > MaxDisplayNameLength, $"'{nameof(displayName)}' must be at most {MaxDisplayNameLength} characters.");
+        Guard.NotEmpty(encryptedCredentials);
+
+        return new TrackerConnection(
+            Ids.New(),
+            ownerUserId,
+            type,
+            displayName.Trim(),
+            NormalizeBaseUrl(baseUrl),
+            authMode,
+            encryptedCredentials,
+            externalTenantId,
+            now);
+    }
+
+    /// <summary>Replaces the protected credentials; the connection becomes <see cref="ConnectionStatus.Active"/> again.</summary>
+    public void ReplaceCredentials(string encryptedCredentials, DateTimeOffset now)
+    {
+        Guard.NotEmpty(encryptedCredentials);
+        EncryptedCredentials = encryptedCredentials;
+        Status = ConnectionStatus.Active;
+        UpdatedAt = now;
+    }
+
+    public void MarkChecked(DateTimeOffset now)
+    {
+        LastCheckedAt = now;
+        UpdatedAt = now;
+    }
+
+    public void MarkInvalid(DateTimeOffset now)
+    {
+        Status = ConnectionStatus.Invalid;
+        UpdatedAt = now;
+    }
+
+    /// <summary>A check succeeded: an invalid connection works again. A revoked one stays revoked.</summary>
+    public void MarkActive(DateTimeOffset now)
+    {
+        if (Status == ConnectionStatus.Invalid)
+        {
+            Status = ConnectionStatus.Active;
+            UpdatedAt = now;
+        }
+    }
+
+    public void Revoke(DateTimeOffset now)
+    {
+        Status = ConnectionStatus.Revoked;
+        UpdatedAt = now;
+    }
+
+    /// <summary>
+    /// Absolute http(s) URI, lower-case scheme and host, default port dropped, no trailing slash;
+    /// user info, query and fragment are discarded. Whether only https and which hosts are acceptable is a use-case rule.
+    /// </summary>
+    public static string NormalizeBaseUrl(string baseUrl)
+    {
+        Guard.NotEmpty(baseUrl);
+        if (!Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new DomainException($"'{nameof(baseUrl)}' must be an absolute http or https URL.");
+        }
+
+        var path = uri.AbsolutePath.TrimEnd('/');
+        return $"{uri.Scheme}://{uri.Authority}{path}";
+    }
+}
