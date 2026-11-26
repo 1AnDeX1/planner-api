@@ -156,6 +156,7 @@ public static class DependencyInjection
         AddSecretProtection(services);
         // Adapters are registered by the composition root (only the ones that are enabled); the factory collects them.
         services.AddSingleton<ITrackerAdapterFactory, TrackerAdapterFactory>();
+        services.AddSingleton<ITrackerIssueCreatorFactory, TrackerIssueCreatorFactory>();
         services.AddSingleton<ITrackerCatalog, TrackerCatalog>();
 
         // Readiness: the database answers and is migrated, and the job storage answers. A probe that hangs is a failed probe.

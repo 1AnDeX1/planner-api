@@ -112,6 +112,6 @@ public sealed class CreateProjectHandler : ICommandHandler<CreateProjectCommand,
             project.Id.ToString(),
             new Dictionary<string, object?> { ["externalKey"] = project.ExternalKey }));
 
-        return await _dtos.CreateAsync(project, connection.Type, ct);
+        return await _dtos.CreateAsync(project, connection.Type, connection.AllowIssueCreation, ct);
     }
 }

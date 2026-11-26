@@ -84,6 +84,7 @@ public partial class OpenApiCompletenessTests
     [
         "login", "createConnection", "createProject", "createForecast", "recalculateForecast", "getDataQuality", "addMember",
         "getForecastParameters", "updateForecastParameters", "getForecastInputOptions",
+        "updateConnectionSettings", "createForecastTrackerIssue",
     ];
 
     private static async Task<(JsonObject Document, IReadOnlyList<OpenApiContract.Operation> Operations)> LoadAsync()
@@ -162,12 +163,12 @@ public partial class OpenApiCompletenessTests
         var (_, operations) = await LoadAsync();
         var byId = operations.ToDictionary(operation => operation.Id);
 
-        foreach (var id in new[] { "register", "login", "refreshSession", "logout", "createForecast", "recalculateForecast", "linkForecast", "searchIssues", "searchTrackerPersons", "startSync", "addMember" })
+        foreach (var id in new[] { "register", "login", "refreshSession", "logout", "createForecast", "recalculateForecast", "linkForecast", "createForecastTrackerIssue", "searchIssues", "searchTrackerPersons", "startSync", "addMember" })
         {
             byId[id].Has("429").ShouldBeTrue($"{id} is rate limited and does not say so");
         }
 
-        foreach (var id in new[] { "createForecast", "recalculateForecast" })
+        foreach (var id in new[] { "createForecast", "recalculateForecast", "createForecastTrackerIssue" })
         {
             byId[id].Has("413").ShouldBeTrue($"{id} has a lower limit on the body and does not say so");
         }

@@ -83,9 +83,12 @@ internal sealed class Harness : IDisposable
         Logs = logs;
         Time = time;
         Adapter = provider.GetServices<ITrackerAdapter>().Single();
+        Creator = provider.GetServices<ITrackerIssueCreator>().Single();
     }
 
     public ITrackerAdapter Adapter { get; }
+
+    public ITrackerIssueCreator Creator { get; }
 
     public CapturingLoggerProvider Logs { get; }
 
@@ -109,6 +112,9 @@ internal sealed class Harness : IDisposable
 
     public static ConnectionInfo Connection(string baseUrl, string email = "planner@example.com", string token = "tok-secret-0123456789")
         => new(TrackerType.Jira, baseUrl, null, new ApiTokenCredentials(email, token));
+
+    public T Service<T>()
+        where T : notnull => _provider.GetRequiredService<T>();
 
     public void Dispose() => _provider.Dispose();
 }

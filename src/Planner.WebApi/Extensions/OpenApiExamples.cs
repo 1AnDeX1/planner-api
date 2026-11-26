@@ -41,7 +41,7 @@ internal static class OpenApiExamples
               "targetMinutes": 324, "targetSource": "estimate", "originalEstimateMinutes": 259, "completedAt": "2026-02-22T12:00:00Z",
               "excluded": false, "exclusionReason": null, "exclusionNote": null, "addedManually": false,
               "whySimilar": { "text": 0.82, "labels": 1.0, "area": 1.0 } } ],
-          "abstain": null, "previous": null, "linkedExternalKey": null, "linkedIssue": null, "actual": null,
+          "abstain": null, "previous": null, "linkedExternalKey": null, "linkedSource": "manual", "linkedIssue": null, "actual": null,
           "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 15, "estimate": 2 } }
         """;
 
@@ -64,7 +64,7 @@ internal static class OpenApiExamples
                        "nearest": [ { "issueId": "0192a3f7-6c85-7236-8bea-7f8a9b0c1d23", "key": "SMALL-4", "title": "Export the list to CSV",
                                       "url": "https://demo.fake.local/browse/SMALL-4", "rank": 1, "similarity": 0.83,
                                       "targetMinutes": 360, "targetSource": "worklog", "completedAt": "2026-03-01T12:00:00Z" } ] },
-          "previous": null, "linkedExternalKey": null, "linkedIssue": null, "actual": null,
+          "previous": null, "linkedExternalKey": null, "linkedSource": "manual", "linkedIssue": null, "actual": null,
           "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 0, "estimate": 0 } }
         """;
 
@@ -99,8 +99,22 @@ internal static class OpenApiExamples
               "whySimilar": { "text": 0.82, "labels": 1.0, "area": 1.0 } } ],
           "abstain": null,
           "previous": { "revision": 1, "p15Minutes": 306, "p50Minutes": 351, "p85Minutes": 413, "riskLevel": "high", "exceedProbability": 0.6, "source": "cluster" },
-          "linkedExternalKey": null, "linkedIssue": null, "actual": null,
+          "linkedExternalKey": null, "linkedSource": "manual", "linkedIssue": null, "actual": null,
           "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 14, "estimate": 2 } }
+        """;
+
+    // The same forecast once an issue was created from it: linked, and waiting for the actual time.
+    private static readonly string ForecastOkLinkedJson = ForecastOkJson
+        .Replace("\"linkedExternalKey\": null", "\"linkedExternalKey\": \"ACME-214\"", StringComparison.Ordinal)
+        .Replace("\"linkedSource\": \"manual\"", "\"linkedSource\": \"created\"", StringComparison.Ordinal)
+        .Replace("\"actualStatus\": \"notLinked\"", "\"actualStatus\": \"pending\"", StringComparison.Ordinal);
+
+    // An issue created from a forecast (plan 15), with what the tracker left out or changed.
+    private static readonly string CreatedTrackerIssueJson =
+        $$"""
+        { "key": "ACME-214", "url": "https://acme.atlassian.net/browse/ACME-214",
+          "forecast": {{ForecastOkLinkedJson}},
+          "skippedComponents": ["reports"], "sanitizedLabels": ["large_files"], "estimateSkipped": false }
         """;
 
     private sealed record Example(
@@ -165,9 +179,26 @@ internal static class OpenApiExamples
               "status": "active",
               "hasCredentials": true,
               "lastCheckedAt": "2026-11-03T10:00:00Z",
-              "createdAt": "2026-11-03T10:00:00Z" }
+              "createdAt": "2026-11-03T10:00:00Z",
+              "allowIssueCreation": false,
+              "canCreateIssues": true }
             """,
             "201"),
+        ["updateConnectionSettings"] = new(
+            """{ "allowIssueCreation": true }""",
+            """
+            { "id": "0192a3f3-2e4f-7a7d-8c51-8c9d0e1f2a34",
+              "trackerType": "jira",
+              "displayName": "Acme Jira",
+              "baseUrl": "https://acme.atlassian.net",
+              "authMode": "apiToken",
+              "status": "active",
+              "hasCredentials": true,
+              "lastCheckedAt": "2026-11-03T10:00:00Z",
+              "createdAt": "2026-11-03T10:00:00Z",
+              "allowIssueCreation": true,
+              "canCreateIssues": true }
+            """),
         ["createProject"] = new(
             """{ "connectionId": "0192a3f3-2e4f-7a7d-8c51-8c9d0e1f2a34", "externalProjectId": "10001" }""",
             """
@@ -182,7 +213,7 @@ internal static class OpenApiExamples
                 "alphaText": 0.6, "alphaLabels": 0.2, "alphaArea": 0.2, "nMin": 5, "sMin": 0.2, "wMax": 10, "epsBorder": 0.05, "nCl": 10, "analogsShown": 10,
                 "riskMediumFrom": 0.3, "riskHighFrom": 0.6, "trustHighN": 15, "trustHighRatio": 3, "trustMediumN": 8, "trustMediumRatio": 5,
                 "textMode": "words", "seed": 42, "kMinGroup": 5 },
-              "capabilities": { "supportsSprints": false, "supportsLinks": false } }
+              "capabilities": { "supportsSprints": false, "supportsLinks": false, "supportsIssueCreation": false } }
             """,
             "201"),
         ["startSync"] = new(
@@ -336,6 +367,10 @@ internal static class OpenApiExamples
                   "targetId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12", "actor": null, "details": { "externalKey": "DEMO" } } ],
               "page": 1, "pageSize": 20, "totalCount": 3 }
             """),
+        ["createForecastTrackerIssue"] = new(
+            """{ "summary": "Export reports to Excel", "includeEstimate": true, "includeForecastRange": false }""",
+            CreatedTrackerIssueJson,
+            "201"),
         ["linkForecast"] = new(
             """{ "issueKey": "DEMO-672" }""",
             null),

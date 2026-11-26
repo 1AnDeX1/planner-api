@@ -120,6 +120,7 @@ public sealed record ForecastDto(
     ForecastAbstainDto? Abstain,
     ForecastPreviousDto? Previous,
     string? LinkedExternalKey,
+    Planner.Domain.Predictions.LinkSource LinkedSource,
     LinkedIssueDto? LinkedIssue,
     ForecastActualDto? Actual,
     ActualStatus ActualStatus,

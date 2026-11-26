@@ -222,7 +222,8 @@ planner-api/
 
 ## Adding a tracker
 
-A tracker is an adapter that implements `ITrackerAdapter` (read only: there is no write method, on purpose) in its own project
+A tracker is an adapter that implements `ITrackerAdapter` (read only: there is no write method, on purpose; creating an issue is a separate
+port, `ITrackerIssueCreator`, [ADR 0016](docs/adr/0016-writing-to-the-tracker.md)) in its own project
 `Planner.Infrastructure.Trackers.<Name>`, which references only Application and Domain and nothing of another tracker. Everything that is specific
 to the tracker stays in it (types, field names, paging, the vocabulary); the rest of the system sees `TrackerIssue` and the port. Register it in
 `AddTrackerAdapters` (the WebApi composition root), add its type to `TrackerType`, and run the shared contract tests

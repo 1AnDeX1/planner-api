@@ -175,6 +175,12 @@ namespace Planner.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<bool>("AllowIssueCreation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allow_issue_creation");
+
                     b.Property<string>("AuthMode")
                         .IsRequired()
                         .HasColumnType("text")
@@ -612,6 +618,13 @@ namespace Planner.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("linked_issue_id");
 
+                    b.Property<string>("LinkedSource")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("manual")
+                        .HasColumnName("linked_source");
+
                     b.Property<string>("ModelVersion")
                         .IsRequired()
                         .HasColumnType("text")
@@ -731,6 +744,8 @@ namespace Planner.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_prediction_confidence", "confidence IN ('low', 'medium', 'high')");
 
                             t.HasCheckConstraint("ck_prediction_engine", "engine IN ('simple', 'cluster')");
+
+                            t.HasCheckConstraint("ck_prediction_linked_source", "linked_source IN ('manual', 'created')");
 
                             t.HasCheckConstraint("ck_prediction_percentiles", "p15_minutes IS NULL OR (p15_minutes <= p50_minutes AND p50_minutes <= p85_minutes)");
 

@@ -23,7 +23,7 @@ public sealed class ProjectQueries : IProjectQueries
             join project in _db.Projects.AsNoTracking() on member.ProjectId equals project.Id
             join connection in _db.TrackerConnections.AsNoTracking() on project.ConnectionId equals connection.Id
             where member.UserId == userId && project.ArchivedAt == null
-            select new { Project = project, TrackerType = connection.Type };
+            select new { Project = project, TrackerType = connection.Type, connection.AllowIssueCreation };
 
         var total = await projects.CountAsync(ct);
         var items = await projects
@@ -38,7 +38,8 @@ public sealed class ProjectQueries : IProjectQueries
                 row.Project.ExternalKey,
                 row.TrackerType,
                 row.Project.WorkDayMinutes,
-                row.Project.ForecastParameters))
+                row.Project.ForecastParameters,
+                row.AllowIssueCreation))
             .ToListAsync(ct);
 
         return new PagedResult<ProjectRow>(items, page, pageSize, total);
@@ -56,7 +57,8 @@ public sealed class ProjectQueries : IProjectQueries
                     project.ExternalKey,
                     connection.Type,
                     project.WorkDayMinutes,
-                    project.ForecastParameters))
+                    project.ForecastParameters,
+                    connection.AllowIssueCreation))
             .FirstOrDefaultAsync(ct);
 
 

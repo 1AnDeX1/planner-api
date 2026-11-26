@@ -13,7 +13,8 @@ namespace Planner.Infrastructure.Trackers.Jira;
 /// <summary>
 /// Jira Cloud as a tracker (plan 08). Orchestration and the mapping of errors only: the HTTP is in <see cref="JiraHttpClient"/>, the reading
 /// of issues in <see cref="JiraIssueReader"/>, the translation in <c>Mapping/</c>. <b>Read only</b>: the only POST requests are searches
-/// and bulk reads. Nothing about people is kept: no names, no e-mail addresses, only account ids.
+/// and bulk reads (the creation of an issue is <see cref="JiraIssueCreator"/>). Nothing about people is kept: no names, no e-mail
+/// addresses, only account ids.
 /// </summary>
 internal sealed class JiraTrackerAdapter : ITrackerAdapter
 {
@@ -41,7 +42,8 @@ internal sealed class JiraTrackerAdapter : ITrackerAdapter
         HasBulkHistory: true,
         SupportsSprints: false,
         SupportsLinks: false,
-        MaxPageSize: 100);
+        MaxPageSize: 100,
+        CanCreateIssues: true);
 
     public async Task<Result<ConnectionCheck>> TestConnectionAsync(ConnectionInfo connection, CancellationToken ct)
     {

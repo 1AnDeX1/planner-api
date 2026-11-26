@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Planner.Application.Common;
 using Planner.Application.Features.Connections;
@@ -52,6 +53,20 @@ public sealed class ConnectionsController : ApiControllerBase
         var credentials = request.Credentials is null ? null : new CredentialsInput(request.Credentials.Email, request.Credentials.Token);
         return (await handler.HandleAsync(new ReplaceCredentialsCommand(id, credentials), ct)).ToActionResult(this);
     }
+
+    /// <summary>
+    /// What Planner may do with the connection. <c>allowIssueCreation</c> (off at first) lets the members of its projects create issues in
+    /// the tracker from their forecasts, in your name and with your token.
+    /// </summary>
+    [HttpPut("{id:guid}/settings", Name = "updateConnectionSettings")]
+    [EndpointDescription("The settings of your own connection. allowIssueCreation (false at first) lets every member of the projects of this connection create issues in the tracker from their own forecasts; the issues are made in your name, with your token. Switching it on for a tracker that cannot create issues is refused (tracker.unsupported). Only the owner can call it; a change is written to the audit log.")]
+    [ProducesResponseType<ConnectionDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateSettings(
+        Guid id,
+        [FromBody] UpdateConnectionSettingsRequest request,
+        [FromServices] ICommandHandler<UpdateConnectionSettingsCommand, ConnectionDto> handler,
+        CancellationToken ct)
+        => (await handler.HandleAsync(new UpdateConnectionSettingsCommand(id, request.AllowIssueCreation), ct)).ToActionResult(this);
 
     /// <summary>Deletes the connection. Refused while a project uses it.</summary>
     [HttpDelete("{id:guid}", Name = "deleteConnection")]

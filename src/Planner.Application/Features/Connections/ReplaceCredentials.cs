@@ -75,6 +75,6 @@ public sealed class ReplaceCredentialsHandler : ICommandHandler<ReplaceCredentia
         connection.ReplaceCredentials(_protector.Protect(ConnectionCredentialsCodec.Serialize(credentials)), now);
         connection.MarkChecked(now);
 
-        return ConnectionDto.From(connection);
+        return ConnectionDto.From(connection, adapter.Capabilities.CanCreateIssues);
     }
 }

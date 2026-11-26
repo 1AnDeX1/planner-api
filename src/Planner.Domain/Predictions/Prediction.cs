@@ -57,6 +57,9 @@ public sealed class Prediction : AggregateRoot
     /// <summary>The imported issue with that key; null until the import has seen it.</summary>
     public Guid? LinkedIssueId { get; private set; }
 
+    /// <summary>How the link was made; <see cref="LinkSource.Manual"/> while there is none.</summary>
+    public LinkSource LinkedSource { get; private set; }
+
     /// <summary>Active minutes of the linked issue once it is completed and usable; null before that and again if it stops being true.</summary>
     public int? ActualEffortMinutes { get; private set; }
 
@@ -205,9 +208,9 @@ public sealed class Prediction : AggregateRoot
     /// <summary>
     /// Links the forecast to the issue with this key. <paramref name="issueId"/> is the imported issue, or null when the tracker knows it
     /// and the import does not yet. A forecast that already has an actual time cannot be linked again (the fact would be someone else's).
-    /// Linking again to another key replaces the link. The numbers and the revision do not change.
+    /// Linking again to another key replaces the link (and how it was made). The numbers and the revision do not change.
     /// </summary>
-    public void LinkTo(string issueKey, Guid? issueId, DateTimeOffset now)
+    public void LinkTo(string issueKey, Guid? issueId, DateTimeOffset now, LinkSource source = LinkSource.Manual)
     {
         Guard.NotEmpty(issueKey);
         Guard.Against(ActualEffortMinutes is not null, "A forecast that has an actual time cannot be linked again.");
@@ -215,6 +218,7 @@ public sealed class Prediction : AggregateRoot
 
         LinkedExternalKey = issueKey;
         LinkedIssueId = issueId;
+        LinkedSource = source;
         UpdatedAt = ToStoredPrecision(now);
     }
 
@@ -230,6 +234,7 @@ public sealed class Prediction : AggregateRoot
 
         LinkedExternalKey = null;
         LinkedIssueId = null;
+        LinkedSource = LinkSource.Manual;
         UpdatedAt = ToStoredPrecision(now);
     }
 

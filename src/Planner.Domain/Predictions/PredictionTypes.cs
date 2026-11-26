@@ -18,6 +18,16 @@ public enum AnalogKind
     Nearest,
 }
 
+/// <summary>How the link between a forecast and its issue was made (docs/DATABASE.md, 4.11, <c>linked_source</c>).</summary>
+public enum LinkSource
+{
+    /// <summary>The author named the key; also the value of a forecast that is not linked.</summary>
+    Manual,
+
+    /// <summary>Planner created the issue in the tracker from the forecast (plan 15).</summary>
+    Created,
+}
+
 /// <summary>What the user described. Components and labels are normalized (<see cref="Issues.FeatureNormalizer"/>) and sorted.</summary>
 public sealed record PredictionInput(
     string Title,

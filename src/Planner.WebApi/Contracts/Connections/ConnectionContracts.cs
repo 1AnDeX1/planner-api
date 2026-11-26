@@ -18,5 +18,8 @@ public sealed record CreateConnectionRequest(
     AuthMode? AuthMode,
     CredentialsRequest? Credentials);
 
+/// <summary>Body of <c>PUT /connections/{id}/settings</c>.</summary>
+public sealed record UpdateConnectionSettingsRequest(bool? AllowIssueCreation);
+
 /// <summary>Body of <c>PUT /connections/{id}/credentials</c>.</summary>
 public sealed record ReplaceCredentialsRequest(CredentialsRequest? Credentials);

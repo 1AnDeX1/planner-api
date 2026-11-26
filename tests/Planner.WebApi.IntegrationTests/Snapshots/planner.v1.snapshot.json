@@ -419,6 +419,9 @@
       },
       "CapabilitiesDto": {
         "properties": {
+          "supportsIssueCreation": {
+            "type": "boolean"
+          },
           "supportsLinks": {
             "type": "boolean"
           },
@@ -428,7 +431,8 @@
         },
         "required": [
           "supportsSprints",
-          "supportsLinks"
+          "supportsLinks",
+          "supportsIssueCreation"
         ],
         "type": "object"
       },
@@ -474,11 +478,17 @@
       },
       "ConnectionDto": {
         "properties": {
+          "allowIssueCreation": {
+            "type": "boolean"
+          },
           "authMode": {
             "$ref": "#/components/schemas/AuthMode"
           },
           "baseUrl": {
             "type": "string"
+          },
+          "canCreateIssues": {
+            "type": "boolean"
           },
           "createdAt": {
             "format": "date-time",
@@ -513,7 +523,9 @@
           "status",
           "hasCredentials",
           "lastCheckedAt",
-          "createdAt"
+          "createdAt",
+          "allowIssueCreation",
+          "canCreateIssues"
         ],
         "type": "object"
       },
@@ -704,6 +716,77 @@
         "required": [
           "connectionId",
           "externalProjectId"
+        ],
+        "type": "object"
+      },
+      "CreateTrackerIssueRequest": {
+        "properties": {
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "includeEstimate": {
+            "default": false,
+            "type": "boolean"
+          },
+          "includeForecastRange": {
+            "default": false,
+            "type": "boolean"
+          },
+          "issueTypeName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "summary": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "CreatedTrackerIssueDto": {
+        "properties": {
+          "estimateSkipped": {
+            "type": "boolean"
+          },
+          "forecast": {
+            "$ref": "#/components/schemas/ForecastDto"
+          },
+          "key": {
+            "type": "string"
+          },
+          "sanitizedLabels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skippedComponents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "url": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "url",
+          "forecast",
+          "skippedComponents",
+          "sanitizedLabels",
+          "estimateSkipped"
         ],
         "type": "object"
       },
@@ -1237,6 +1320,9 @@
               }
             ]
           },
+          "linkedSource": {
+            "$ref": "#/components/schemas/LinkSource"
+          },
           "model": {
             "$ref": "#/components/schemas/ForecastModelDto"
           },
@@ -1345,6 +1431,7 @@
           "abstain",
           "previous",
           "linkedExternalKey",
+          "linkedSource",
           "linkedIssue",
           "actual",
           "actualStatus",
@@ -2315,6 +2402,13 @@
           "issueKey"
         ],
         "type": "object"
+      },
+      "LinkSource": {
+        "enum": [
+          "manual",
+          "created"
+        ],
+        "type": "string"
       },
       "LinkedIssueDto": {
         "properties": {
@@ -3386,6 +3480,20 @@
         ],
         "type": "object"
       },
+      "UpdateConnectionSettingsRequest": {
+        "properties": {
+          "allowIssueCreation": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        },
+        "required": [
+          "allowIssueCreation"
+        ],
+        "type": "object"
+      },
       "WhySimilarDto": {
         "properties": {
           "area": {
@@ -3705,8 +3813,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "allowIssueCreation": false,
                   "authMode": "apiToken",
                   "baseUrl": "https://acme.atlassian.net",
+                  "canCreateIssues": true,
                   "createdAt": "2026-11-03T10:00:00Z",
                   "displayName": "Acme Jira",
                   "hasCredentials": true,
@@ -3938,6 +4048,109 @@
                     "$ref": "#/components/schemas/ConnectionProjectDto"
                   },
                   "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Connections"
+        ]
+      }
+    },
+    "/api/v1/connections/{id}/settings": {
+      "put": {
+        "description": "The settings of your own connection. allowIssueCreation (false at first) lets every member of the projects of this connection create issues in the tracker from their own forecasts; the issues are made in your name, with your token. Switching it on for a tracker that cannot create issues is refused (tracker.unsupported). Only the owner can call it; a change is written to the audit log.",
+        "operationId": "updateConnectionSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "allowIssueCreation": true
+              },
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConnectionSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "allowIssueCreation": true,
+                  "authMode": "apiToken",
+                  "baseUrl": "https://acme.atlassian.net",
+                  "canCreateIssues": true,
+                  "createdAt": "2026-11-03T10:00:00Z",
+                  "displayName": "Acme Jira",
+                  "hasCredentials": true,
+                  "id": "0192a3f3-2e4f-7a7d-8c51-8c9d0e1f2a34",
+                  "lastCheckedAt": "2026-11-03T10:00:00Z",
+                  "status": "active",
+                  "trackerType": "jira"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDto"
                 }
               }
             },
@@ -4660,6 +4873,7 @@
               "application/json": {
                 "example": {
                   "capabilities": {
+                    "supportsIssueCreation": false,
                     "supportsLinks": false,
                     "supportsSprints": false
                   },
@@ -6308,6 +6522,7 @@
                       },
                       "linkedExternalKey": null,
                       "linkedIssue": null,
+                      "linkedSource": "manual",
                       "model": {
                         "engine": "cluster",
                         "version": "cluster-1.0"
@@ -6411,6 +6626,7 @@
                       },
                       "linkedExternalKey": null,
                       "linkedIssue": null,
+                      "linkedSource": "manual",
                       "model": {
                         "engine": "cluster",
                         "version": "cluster-1.0"
@@ -6621,6 +6837,7 @@
                   },
                   "linkedExternalKey": null,
                   "linkedIssue": null,
+                  "linkedSource": "manual",
                   "model": {
                     "engine": "cluster",
                     "version": "cluster-1.0"
@@ -7010,6 +7227,7 @@
                   },
                   "linkedExternalKey": null,
                   "linkedIssue": null,
+                  "linkedSource": "manual",
                   "model": {
                     "engine": "cluster",
                     "version": "cluster-1.0"
@@ -7048,6 +7266,242 @@
               }
             },
             "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The body is larger than this operation accepts (`request.too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many requests (`rate.limited`); the `Retry-After` header says in how many seconds to try again."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Forecasts"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/forecasts/{forecastId}/tracker-issue": {
+      "post": {
+        "description": "Creates an issue in the tracker of the project from your own forecast and links the forecast to it (linkedSource: created). The owner of the project's connection must have allowed it (403 tracker.issue_creation_disabled otherwise); the issue is made in their name. By default only summary, description, issue type, components and labels are sent; includeEstimate writes your estimate as the original estimate, includeForecastRange appends one line about the range to the description (in Ukrainian; it becomes part of the text of the issue). Refused: a forecast that is a refusal (409 forecast.refused) or already linked (409 forecast.already_linked). While a creation for this forecast is running, another request is refused at once (409 forecast.creation_in_progress) and does not reach the tracker. 502 tracker.request_not_sent: the creating request never left Planner, nothing was created, send it again.tracker.validation_failed carries trackerMessages, tracker.issue_type_not_found carries availableIssueTypes. 502 tracker.unavailable or tracker.bad_response: the issue may exist, look in the tracker before trying again. 409 forecast.issue_created_not_linked: the issue exists (issueKey), link it by hand and do not create it again.",
+        "operationId": "createForecastTrackerIssue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "forecastId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "includeEstimate": true,
+                "includeForecastRange": false,
+                "summary": "Export reports to Excel"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CreateTrackerIssueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "estimateSkipped": false,
+                  "forecast": {
+                    "abstain": null,
+                    "actual": null,
+                    "actualStatus": "pending",
+                    "actualUnavailableReason": null,
+                    "analogCount": 17,
+                    "analogSources": {
+                      "estimate": 2,
+                      "worklog": 15
+                    },
+                    "analogs": [
+                      {
+                        "addedManually": false,
+                        "completedAt": "2026-03-06T12:00:00Z",
+                        "excluded": false,
+                        "exclusionNote": null,
+                        "exclusionReason": null,
+                        "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01",
+                        "issueType": "story",
+                        "key": "DEMO-123",
+                        "originalEstimateMinutes": 316,
+                        "rank": 1,
+                        "similarity": 0.93,
+                        "targetMinutes": 396,
+                        "targetSource": "worklog",
+                        "title": "Export report to CSV fails for large files",
+                        "url": "https://demo.fake.local/browse/DEMO-123",
+                        "whySimilar": {
+                          "area": 1.0,
+                          "labels": 1.0,
+                          "text": 0.91
+                        }
+                      },
+                      {
+                        "addedManually": false,
+                        "completedAt": "2026-02-22T12:00:00Z",
+                        "excluded": false,
+                        "exclusionNote": null,
+                        "exclusionReason": null,
+                        "issueId": "0192a3f7-6c84-7125-9ad9-6e7f8a9b0c12",
+                        "issueType": "story",
+                        "key": "DEMO-98",
+                        "originalEstimateMinutes": 259,
+                        "rank": 2,
+                        "similarity": 0.88,
+                        "targetMinutes": 324,
+                        "targetSource": "estimate",
+                        "title": "Export of the sales report is slow",
+                        "url": "https://demo.fake.local/browse/DEMO-98",
+                        "whySimilar": {
+                          "area": 1.0,
+                          "labels": 1.0,
+                          "text": 0.82
+                        }
+                      }
+                    ],
+                    "asOf": "2026-11-05T09:30:00Z",
+                    "cluster": {
+                      "merged": false,
+                      "similarity": 0.71,
+                      "size": 19
+                    },
+                    "confidence": "high",
+                    "createdAt": "2026-11-05T09:30:00Z",
+                    "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90",
+                    "input": {
+                      "components": [
+                        "export"
+                      ],
+                      "description": "Reports of big projects time out.",
+                      "issueType": "story",
+                      "labels": [
+                        "excel"
+                      ],
+                      "title": "Export reports to Excel for large projects",
+                      "userEstimateMinutes": 300
+                    },
+                    "linkedExternalKey": "ACME-214",
+                    "linkedIssue": null,
+                    "linkedSource": "created",
+                    "model": {
+                      "engine": "cluster",
+                      "version": "cluster-1.0"
+                    },
+                    "nominalCoverage": 0.7,
+                    "p15Minutes": 306,
+                    "p50Minutes": 351,
+                    "p85Minutes": 413,
+                    "previous": null,
+                    "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12",
+                    "revision": 1,
+                    "risk": {
+                      "exceedProbability": 0.6,
+                      "level": "high"
+                    },
+                    "source": "cluster",
+                    "status": "ok",
+                    "textMode": {
+                      "fallbackReason": null,
+                      "requested": "words",
+                      "used": "words"
+                    },
+                    "updatedAt": "2026-11-05T09:30:00Z"
+                  },
+                  "key": "ACME-214",
+                  "sanitizedLabels": [
+                    "large_files"
+                  ],
+                  "skippedComponents": [
+                    "reports"
+                  ],
+                  "url": "https://acme.atlassian.net/browse/ACME-214"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedTrackerIssueDto"
+                }
+              }
+            },
+            "description": "Created"
           },
           "400": {
             "content": {

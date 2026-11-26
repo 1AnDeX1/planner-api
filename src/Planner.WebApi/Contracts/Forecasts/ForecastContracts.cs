@@ -28,3 +28,19 @@ public sealed record RecalculateForecastRequest(
 
 /// <summary>Body of <c>PUT /projects/{projectId}/forecasts/{forecastId}/link</c>: the key of the issue of the tracker, for example <c>DEMO-672</c> (the case does not matter). Its prefix must be the key of the project.</summary>
 public sealed record LinkForecastRequest(string? IssueKey);
+
+/// <summary>
+/// Body of <c>POST /projects/{id}/forecasts/{forecastId}/tracker-issue</c>; every member is optional. A missing <c>summary</c>,
+/// <c>description</c> or <c>issueTypeName</c> is taken from the forecast (an empty <c>description</c> means none). <c>ToString()</c> hides
+/// the texts.
+/// </summary>
+public sealed record CreateTrackerIssueRequest(
+    string? Summary = null,
+    string? Description = null,
+    string? IssueTypeName = null,
+    bool IncludeEstimate = false,
+    bool IncludeForecastRange = false)
+{
+    public override string ToString()
+        => $"{nameof(CreateTrackerIssueRequest)} {{ IncludeEstimate = {IncludeEstimate}, IncludeForecastRange = {IncludeForecastRange} }}";
+}

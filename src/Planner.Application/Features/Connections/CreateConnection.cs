@@ -156,6 +156,6 @@ public sealed class CreateConnectionHandler : ICommandHandler<CreateConnectionCo
         connection.MarkChecked(now);
 
         _connections.Add(connection);
-        return ConnectionDto.From(connection);
+        return ConnectionDto.From(connection, adapter.Capabilities.CanCreateIssues);
     }
 }

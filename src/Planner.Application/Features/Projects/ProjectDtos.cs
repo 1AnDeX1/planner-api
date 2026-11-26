@@ -62,9 +62,13 @@ public record ForecastParametersDto(
         p.KMinGroup);
 }
 
-public sealed record CapabilitiesDto(bool SupportsSprints, bool SupportsLinks)
+/// <summary>
+/// What can be done with the project. <c>SupportsIssueCreation</c>: the owner of the project's connection has allowed the creation of
+/// issues and the tracker can do it (plan 15).
+/// </summary>
+public sealed record CapabilitiesDto(bool SupportsSprints, bool SupportsLinks, bool SupportsIssueCreation)
 {
-    public static CapabilitiesDto None { get; } = new(false, false);
+    public static CapabilitiesDto None { get; } = new(false, false, false);
 }
 
 public sealed record ProjectDto(
@@ -86,15 +90,17 @@ public sealed record ProjectRow(
     string ExternalKey,
     TrackerType TrackerType,
     int WorkDayMinutes,
-    ForecastParameters ForecastParameters)
+    ForecastParameters ForecastParameters,
+    bool AllowIssueCreation)
 {
-    public static ProjectRow From(Project project, TrackerType trackerType) => new(
+    public static ProjectRow From(Project project, TrackerType trackerType, bool allowIssueCreation) => new(
         project.Id,
         project.ConnectionId,
         project.Name,
         project.ExternalKey,
         trackerType,
         project.WorkDayMinutes,
-        project.ForecastParameters);
+        project.ForecastParameters,
+        allowIssueCreation);
 }
 

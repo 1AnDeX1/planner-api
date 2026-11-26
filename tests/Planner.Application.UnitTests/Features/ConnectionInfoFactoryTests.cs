@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using Planner.Application.Abstractions.Security;
 using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Common;
 using Planner.Application.Features.Connections;
@@ -10,14 +8,6 @@ namespace Planner.Application.UnitTests.Features;
 /// <summary>The decrypted connection of a tracker, and what happens when it cannot be decrypted (the Data Protection keys are gone).</summary>
 public class ConnectionInfoFactoryTests
 {
-    /// <summary>What Data Protection does with a payload that its current keys cannot open.</summary>
-    private sealed class LostKeysProtector : ISecretProtector
-    {
-        public string Protect(string plainText) => plainText;
-
-        public string Unprotect(string protectedText) => throw new CryptographicException("The key {guid} was not found in the key ring.");
-    }
-
     [Fact]
     public void Create_WithTheKeysAtHand_GivesTheCredentials()
     {

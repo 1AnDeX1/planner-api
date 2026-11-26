@@ -5,7 +5,10 @@ using Planner.Domain.Integrations;
 
 namespace Planner.Infrastructure.Persistence.Queries;
 
-/// <summary>Read side of the connections: projections only. The encrypted credentials are never selected.</summary>
+/// <summary>
+/// Read side of the connections: projections only. The encrypted credentials are never selected. <c>CanCreateIssues</c> is left false:
+/// the handler asks the adapters.
+/// </summary>
 public sealed class ConnectionQueries : IConnectionQueries
 {
     private readonly AppDbContext _db;
@@ -30,7 +33,9 @@ public sealed class ConnectionQueries : IConnectionQueries
                 connection.Status,
                 connection.AuthMode != AuthMode.None,
                 connection.LastCheckedAt,
-                connection.CreatedAt))
+                connection.CreatedAt,
+                connection.AllowIssueCreation,
+                false))
             .ToListAsync(ct);
 
     public async Task<IReadOnlyList<LinkedProjectRef>> ListLinkedProjectsAsync(Guid connectionId, CancellationToken ct)

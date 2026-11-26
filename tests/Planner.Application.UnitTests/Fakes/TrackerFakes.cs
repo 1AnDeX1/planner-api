@@ -117,6 +117,15 @@ internal sealed class FakeSecretProtector : ISecretProtector
         => System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(protectedText[Prefix.Length..]));
 }
 
+/// <summary>What Data Protection does with a payload that its current keys cannot open.</summary>
+internal sealed class LostKeysProtector : ISecretProtector
+{
+    public string Protect(string plainText) => plainText;
+
+    public string Unprotect(string protectedText)
+        => throw new System.Security.Cryptography.CryptographicException("The key {guid} was not found in the key ring.");
+}
+
 internal sealed class InMemoryConnectionRepository : ITrackerConnectionRepository
 {
     public List<TrackerConnection> Items { get; } = [];
@@ -182,7 +191,7 @@ internal sealed class FakeConnectionQueries : IConnectionQueries
 
     public Task<IReadOnlyList<ConnectionDto>> ListByOwnerAsync(Guid ownerUserId, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<ConnectionDto>>(
-            [.. _connections.Items.Where(connection => connection.OwnerUserId == ownerUserId).Select(ConnectionDto.From)]);
+            [.. _connections.Items.Where(connection => connection.OwnerUserId == ownerUserId).Select(connection => ConnectionDto.From(connection, canCreateIssues: false))]);
 
     public Task<IReadOnlyList<LinkedProjectRef>> ListLinkedProjectsAsync(Guid connectionId, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<LinkedProjectRef>>(
@@ -263,7 +272,7 @@ internal sealed class FakeProjectQueries : IProjectQueries
         var all = _projects.Items
             .Where(project => project.Members.Any(member => member.UserId == userId))
             .OrderBy(project => project.Name, StringComparer.Ordinal)
-            .Select(project => ProjectRow.From(project, _connections.Items.Single(c => c.Id == project.ConnectionId).Type))
+            .Select(Row)
             .ToArray();
 
         return Task.FromResult(new PagedResult<ProjectRow>([.. all.Skip((page - 1) * pageSize).Take(pageSize)], page, pageSize, all.Length));
@@ -272,7 +281,13 @@ internal sealed class FakeProjectQueries : IProjectQueries
     public Task<ProjectRow?> GetDetailsAsync(Guid projectId, CancellationToken ct)
     {
         var project = _projects.Items.FirstOrDefault(p => p.Id == projectId);
-        return Task.FromResult(project is null ? null : ProjectRow.From(project, _connections.Items.Single(c => c.Id == project.ConnectionId).Type));
+        return Task.FromResult(project is null ? null : Row(project));
+    }
+
+    private ProjectRow Row(Project project)
+    {
+        var connection = _connections.Items.Single(c => c.Id == project.ConnectionId);
+        return ProjectRow.From(project, connection.Type, connection.AllowIssueCreation);
     }
 
     public Task<IReadOnlyList<ProjectMember>> ListMembersAsync(Guid projectId, CancellationToken ct)

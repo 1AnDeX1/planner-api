@@ -32,6 +32,7 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "engine"), EngineCheck);
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "text_mode"), EnumColumns.CheckSql<TextMode>("text_mode"));
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "text_fallback"), EnumColumns.CheckSql<TextFallbackReason>("text_fallback"));
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "linked_source"), EnumColumns.CheckSql<LinkSource>("linked_source"));
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "cluster_size"), "cluster_size > 0");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "cluster_similarity"), "cluster_similarity BETWEEN 0 AND 1");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "user_estimate_minutes"), "user_estimate_minutes > 0");
@@ -63,6 +64,7 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
         // Filled by a later plan.
         builder.Property(p => p.LinkedExternalKey);
         builder.Property(p => p.LinkedIssueId);
+        builder.Property(p => p.LinkedSource).HasSnakeCaseEnum().IsRequired().HasDefaultValue(LinkSource.Manual);
         builder.Property(p => p.ActualEffortMinutes);
         builder.Property(p => p.ActualFilledAt);
 

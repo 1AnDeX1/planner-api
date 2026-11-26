@@ -65,7 +65,7 @@ public class FakeTrackerAdapterContractTests : TrackerAdapterContractTests
 
     [Fact]
     public void Capabilities_AreTheDocumentedOnes()
-        => new FakeTrackerAdapter().Capabilities.ShouldBe(new TrackerCapabilities(true, true, false, false, 100));
+        => new FakeTrackerAdapter().Capabilities.ShouldBe(new TrackerCapabilities(true, true, false, false, 100, CanCreateIssues: true));
 
     [Theory]
     [InlineData("rejected.fake.local", "tracker.credentials_rejected", ErrorType.Validation)]

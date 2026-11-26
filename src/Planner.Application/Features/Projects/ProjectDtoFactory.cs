@@ -46,15 +46,15 @@ public sealed class ProjectDtoFactory
             row.WorkDayMinutes,
             CreateReadiness(eligible, row.ForecastParameters.NMin),
             ForecastParametersDto.From(row.ForecastParameters),
-            CapabilitiesOf(row.TrackerType));
+            CapabilitiesOf(row.TrackerType, row.AllowIssueCreation));
     }
 
     /// <summary>The readiness of a project that has these eligible issues (by source of the target time).</summary>
     public ReadinessDto CreateReadiness(EligibleBySource eligible, int nMin)
         => new(LevelFor(eligible.Total), eligible.Total, nMin, new SourceCountsDto(eligible.Worklog, eligible.Estimate));
 
-    public Task<ProjectDto> CreateAsync(Project project, TrackerType trackerType, CancellationToken ct)
-        => CreateAsync(ProjectRow.From(project, trackerType), ct);
+    public Task<ProjectDto> CreateAsync(Project project, TrackerType trackerType, bool allowIssueCreation, CancellationToken ct)
+        => CreateAsync(ProjectRow.From(project, trackerType, allowIssueCreation), ct);
 
     private ReadinessLevel LevelFor(int eligibleCount)
     {
@@ -65,8 +65,8 @@ public sealed class ProjectDtoFactory
     }
 
     // No adapter (for example Jira before its adapter exists) means no optional features.
-    private CapabilitiesDto CapabilitiesOf(TrackerType type)
+    private CapabilitiesDto CapabilitiesOf(TrackerType type, bool allowIssueCreation)
         => _adapters.Get(type)?.Capabilities is { } capabilities
-            ? new CapabilitiesDto(capabilities.SupportsSprints, capabilities.SupportsLinks)
+            ? new CapabilitiesDto(capabilities.SupportsSprints, capabilities.SupportsLinks, allowIssueCreation && capabilities.CanCreateIssues)
             : CapabilitiesDto.None;
 }

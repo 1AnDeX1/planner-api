@@ -308,7 +308,7 @@ public class ConnectionTests
         var world = new TrackerWorld();
         var own = world.AddConnection();
         world.AddConnection(owner: Guid.NewGuid(), baseUrl: "https://other.atlassian.net");
-        var handler = new ListConnectionsHandler(world.CurrentUser, world.Queries);
+        var handler = new ListConnectionsHandler(world.CurrentUser, world.Queries, world.Adapters);
 
         var result = await handler.HandleAsync(new ListConnectionsQuery(), Ct);
 

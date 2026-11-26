@@ -65,6 +65,8 @@ public class ApiDocumentTests
         ["deleteTrackerLink"] = (Member, "10"),
         ["listProjectTrackerLinks"] = (TeamLead, "10"),
         ["revokeTrackerLink"] = (TeamLead, "10"),
+        ["updateConnectionSettings"] = (Owner, "15"),
+        ["createForecastTrackerIssue"] = (Author, "15"),
     };
 
     private static readonly string[] MethodOrder = ["get", "post", "put", "patch", "delete"];
@@ -98,7 +100,7 @@ public class ApiDocumentTests
     private static string Limit(OpenApiContract.Operation operation) => operation.Id switch
     {
         "register" or "login" or "refreshSession" or "logout" => "auth (by address)",
-        "createForecast" or "recalculateForecast" or "linkForecast" or "searchIssues" or "searchTrackerPersons" => "forecast (by user)",
+        "createForecast" or "recalculateForecast" or "linkForecast" or "createForecastTrackerIssue" or "searchIssues" or "searchTrackerPersons" => "forecast (by user)",
         "startSync" => "sync (by user)",
         "addMember" => "admin (by user)",
         _ => "global",

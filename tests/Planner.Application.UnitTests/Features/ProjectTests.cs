@@ -133,7 +133,7 @@ public class ProjectTests
         var project = world.AddProject(world.AddConnection());
         world.Readiness.Eligible = eligible;
 
-        var dto = await world.Dtos.CreateAsync(project, TrackerType.Jira, Ct);
+        var dto = await world.Dtos.CreateAsync(project, TrackerType.Jira, false, Ct);
 
         dto.Readiness.ShouldBe(new ReadinessDto(expected, eligible, 5, new SourceCountsDto(eligible, 0)));
     }
@@ -146,7 +146,7 @@ public class ProjectTests
         world.Readiness.Eligible = 10;
         var dtos = new ProjectDtoFactory(world.Readiness, world.Adapters, Options.Create(new ReadinessOptions { YellowFrom = 5, GreenFrom = 10 }));
 
-        (await dtos.CreateAsync(project, TrackerType.Jira, Ct)).Readiness.Level.ShouldBe(ReadinessLevel.Green);
+        (await dtos.CreateAsync(project, TrackerType.Jira, false, Ct)).Readiness.Level.ShouldBe(ReadinessLevel.Green);
     }
 
     [Fact]
@@ -156,11 +156,11 @@ public class ProjectTests
         var project = world.AddProject(world.AddConnection());
         world.Adapter.Capabilities = new TrackerCapabilities(true, true, true, false, 50);
 
-        var withAdapter = await world.Dtos.CreateAsync(project, TrackerType.Jira, Ct);
-        var withoutAdapter = await world.Dtos.CreateAsync(project, TrackerType.AzureDevOps, Ct);
+        var withAdapter = await world.Dtos.CreateAsync(project, TrackerType.Jira, false, Ct);
+        var withoutAdapter = await world.Dtos.CreateAsync(project, TrackerType.AzureDevOps, false, Ct);
 
-        withAdapter.Capabilities.ShouldBe(new CapabilitiesDto(true, false));
-        withoutAdapter.Capabilities.ShouldBe(new CapabilitiesDto(false, false));
+        withAdapter.Capabilities.ShouldBe(new CapabilitiesDto(true, false, false));
+        withoutAdapter.Capabilities.ShouldBe(new CapabilitiesDto(false, false, false));
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public class ProjectTests
         var world = new TrackerWorld();
         var project = world.AddProject(world.AddConnection());
 
-        var dto = await world.Dtos.CreateAsync(project, TrackerType.Jira, Ct);
+        var dto = await world.Dtos.CreateAsync(project, TrackerType.Jira, false, Ct);
 
         dto.WorkDayMinutes.ShouldBe(480);
         dto.ForecastParameters.ShouldBe(ForecastParametersDto.From(ForecastParameters.Default));

@@ -51,13 +51,32 @@ public static class JiraTrackerServiceCollectionExtensions
             .RemoveAllLoggers()
             .RedactLoggedHeaders(["Authorization"])
             // The time of an attempt is limited by the resilience pipeline below, not by the client.
-            .ConfigureHttpClient(http => http.Timeout = Timeout.InfiniteTimeSpan);
+            .ConfigureHttpClient(http => http.Timeout = Timeout.InfiniteTimeSpan)
+            // No cookies: the handler is shared by the connections of different owners, and every request signs in by itself.
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseCookies = false });
 
         // Handlers run in the order they are added: the retry is the outer one, the gate of concurrent requests sits inside it (per attempt).
         client.AddResilienceHandler("jira", ConfigurePipeline);
         client.AddHttpMessageHandler<ConcurrencyGateHandler>();
 
+        // The client of the requests that change something (plan 15). No resilience handler: a request that creates an issue is never
+        // repeated. No redirects either, so that nothing is sent to an address other than the one of the connection, and no cookies.
+        // No gate handler: JiraHttpClient takes the slot before it sends, so the time limit here does not count the waiting.
+        services.AddHttpClient(JiraHttpClient.WriteClientName)
+            .RemoveAllLoggers()
+            .RedactLoggedHeaders(["Authorization"])
+            .ConfigureHttpClient((provider, http) =>
+                http.Timeout = TimeSpan.FromSeconds(provider.GetRequiredService<IOptions<JiraOptions>>().Value.RequestTimeoutSeconds))
+            // A connection of its own for every request: the handler of .NET may send a request again when a pooled connection turns out to be dead.
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                PooledConnectionLifetime = TimeSpan.Zero,
+                UseCookies = false,
+            });
+
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrackerAdapter, JiraTrackerAdapter>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrackerIssueCreator, JiraIssueCreator>());
         return services;
     }
 

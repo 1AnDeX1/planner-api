@@ -1,5 +1,6 @@
 using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Abstractions.Security;
+using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Common;
 
 namespace Planner.Application.Features.Connections;
@@ -12,10 +13,13 @@ public sealed class ListConnectionsHandler
     private readonly ICurrentUser _currentUser;
     private readonly IConnectionQueries _queries;
 
-    public ListConnectionsHandler(ICurrentUser currentUser, IConnectionQueries queries)
+    private readonly ITrackerAdapterFactory _adapters;
+
+    public ListConnectionsHandler(ICurrentUser currentUser, IConnectionQueries queries, ITrackerAdapterFactory adapters)
     {
         _currentUser = currentUser;
         _queries = queries;
+        _adapters = adapters;
     }
 
     public async Task<Result<IReadOnlyList<ConnectionDto>>> HandleAsync(ListConnectionsQuery query, CancellationToken ct)
@@ -25,6 +29,15 @@ public sealed class ListConnectionsHandler
             return Error.Unauthorized(ConnectionAccess.UnauthorizedCode);
         }
 
-        return Result.Success(await _queries.ListByOwnerAsync(userId, ct));
+        var connections = await _queries.ListByOwnerAsync(userId, ct);
+
+        // What a tracker can do is known to its adapter, not to the database.
+        return Result.Success<IReadOnlyList<ConnectionDto>>(
+        [
+            .. connections.Select(connection => connection with
+            {
+                CanCreateIssues = _adapters.Get(connection.TrackerType)?.Capabilities.CanCreateIssues == true,
+            }),
+        ]);
     }
 }

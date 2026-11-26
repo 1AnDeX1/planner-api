@@ -53,6 +53,12 @@ public sealed class TrackerConnection : AggregateRoot
 
     public DateTimeOffset? LastCheckedAt { get; private set; }
 
+    /// <summary>
+    /// Whether Planner may create issues in the tracker with these credentials (plan 15). Off until the owner switches it on: the issue is
+    /// made in the owner's name, whoever of the project asked for it.
+    /// </summary>
+    public bool AllowIssueCreation { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -91,6 +97,19 @@ public sealed class TrackerConnection : AggregateRoot
         EncryptedCredentials = encryptedCredentials;
         Status = ConnectionStatus.Active;
         UpdatedAt = now;
+    }
+
+    /// <summary>Switches the creation of issues on or off. False when it already was so (nothing changes then).</summary>
+    public bool SetIssueCreation(bool allowed, DateTimeOffset now)
+    {
+        if (AllowIssueCreation == allowed)
+        {
+            return false;
+        }
+
+        AllowIssueCreation = allowed;
+        UpdatedAt = now;
+        return true;
     }
 
     public void MarkChecked(DateTimeOffset now)

@@ -91,8 +91,13 @@ public class SyncImportTests : IClassFixture<SyncApiFactory>
         issues.ShouldAllBe(issue => !issue.DeletedInTracker);
 
         // The source of the target among the eligible issues is what the generator built.
-        issues.Where(issue => issue.IsEligible).GroupBy(issue => issue.TargetSource!.Value).ToDictionary(group => group.Key, group => group.Count())
-            .ShouldBe(Truth.Eligible("DEMO").GroupBy(truth => truth.TargetSource!.Value).ToDictionary(group => group.Key, group => group.Count()));
+        // Compared in the order of the source: the order of the rows the database gives is not defined, and Shouldly compares dictionaries in order.
+        issues.Where(issue => issue.IsEligible).GroupBy(issue => issue.TargetSource!.Value)
+            .Select(group => (Source: group.Key, Count: group.Count()))
+            .OrderBy(pair => pair.Source)
+            .ShouldBe(Truth.Eligible("DEMO").GroupBy(truth => truth.TargetSource!.Value)
+                .Select(group => (Source: group.Key, Count: group.Count()))
+                .OrderBy(pair => pair.Source));
 
         // The story points of the snapshot come from the creation or from the first time they were set.
         issues.Where(issue => issue.Features!.StoryPointsOrigin == StoryPointsOrigin.Creation).Select(issue => issue.ExternalKey).Order()

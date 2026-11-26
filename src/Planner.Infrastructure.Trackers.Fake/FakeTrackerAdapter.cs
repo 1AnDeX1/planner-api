@@ -48,7 +48,8 @@ public sealed class FakeTrackerAdapter : ITrackerAdapter
         HasBulkHistory: true,
         SupportsSprints: false,
         SupportsLinks: false,
-        MaxPageSize: 100);
+        MaxPageSize: 100,
+        CanCreateIssues: true);
 
     /// <summary>Forgets the calls counted by the <c>flaky.fake.local</c> scenario (for tests that reuse one adapter).</summary>
     public void ResetScenarios() => Interlocked.Exchange(ref _flakyHistoryCalls, 0);
@@ -153,20 +154,15 @@ public sealed class FakeTrackerAdapter : ITrackerAdapter
 
     private Error? ScenarioFor(string baseUrl, bool countsAsHistoryCall)
     {
-        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
+        if (FakeScenarios.Failure(baseUrl) is { } failure)
         {
-            return TrackerErrors.BadResponse();
+            return failure;
         }
 
-        return uri.Host.ToLowerInvariant() switch
-        {
-            RejectedHost => TrackerErrors.CredentialsRejected(),
-            ForbiddenHost => TrackerErrors.PermissionDenied(),
-            DownHost => TrackerErrors.Unavailable(),
-            RateLimitedHost => TrackerErrors.RateLimited(),
-            FlakyHost when countsAsHistoryCall && Interlocked.Increment(ref _flakyHistoryCalls) == FlakyFailingCall => TrackerErrors.Unavailable(),
-            _ => null,
-        };
+        var flaky = countsAsHistoryCall
+                    && string.Equals(new Uri(baseUrl).Host, FlakyHost, StringComparison.OrdinalIgnoreCase)
+                    && Interlocked.Increment(ref _flakyHistoryCalls) == FlakyFailingCall;
+        return flaky ? TrackerErrors.Unavailable() : null;
     }
 
     // The page token is the Base64 of the offset of the next id. Opaque to callers.

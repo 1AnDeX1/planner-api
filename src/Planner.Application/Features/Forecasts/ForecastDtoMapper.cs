@@ -84,6 +84,7 @@ public sealed class ForecastDtoMapper
                     previous.Source)
                 : null,
             prediction.LinkedExternalKey,
+            prediction.LinkedSource,
             MapLinkedIssue(prediction, display),
             MapActual(prediction),
             actualState.Status,

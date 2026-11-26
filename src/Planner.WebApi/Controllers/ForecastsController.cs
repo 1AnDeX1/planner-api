@@ -112,6 +112,32 @@ public sealed class ForecastsController : ApiControllerBase
         CancellationToken ct)
         => (await handler.HandleAsync(new LinkForecastCommand(projectId, forecastId, request.IssueKey), ct)).ToActionResult(this);
 
+    /// <summary>
+    /// Creates an issue in the tracker from your forecast and links the forecast to it. Only the title (or <c>summary</c>), the description,
+    /// the type, the components and the labels leave Planner, unless you ask for your estimate or the range too.
+    /// </summary>
+    [EnableRateLimiting(RateLimitPolicies.Forecast)]
+    [RequestBodyLimit(256)]
+    [HttpPost("{forecastId:guid}/tracker-issue", Name = "createForecastTrackerIssue")]
+    [EndpointDescription("Creates an issue in the tracker of the project from your own forecast and links the forecast to it (linkedSource: created). The owner of the project's connection must have allowed it (403 tracker.issue_creation_disabled otherwise); the issue is made in their name. By default only summary, description, issue type, components and labels are sent; includeEstimate writes your estimate as the original estimate, includeForecastRange appends one line about the range to the description (in Ukrainian; it becomes part of the text of the issue). Refused: a forecast that is a refusal (409 forecast.refused) or already linked (409 forecast.already_linked). While a creation for this forecast is running, another request is refused at once (409 forecast.creation_in_progress) and does not reach the tracker. 502 tracker.request_not_sent: the creating request never left Planner, nothing was created, send it again.tracker.validation_failed carries trackerMessages, tracker.issue_type_not_found carries availableIssueTypes. 502 tracker.unavailable or tracker.bad_response: the issue may exist, look in the tracker before trying again. 409 forecast.issue_created_not_linked: the issue exists (issueKey), link it by hand and do not create it again.")]
+    [ProducesResponseType<CreatedTrackerIssueDto>(StatusCodes.Status201Created)]
+    public async Task<IActionResult> CreateTrackerIssue(
+        Guid projectId,
+        Guid forecastId,
+        [FromBody] CreateTrackerIssueRequest request,
+        [FromServices] ICommandHandler<CreateTrackerIssueCommand, CreatedTrackerIssueDto> handler,
+        CancellationToken ct)
+        => (await handler.HandleAsync(
+            new CreateTrackerIssueCommand(
+                projectId,
+                forecastId,
+                request.Summary,
+                request.Description,
+                request.IssueTypeName,
+                request.IncludeEstimate,
+                request.IncludeForecastRange),
+            ct)).ToCreatedResult(this);
+
     /// <summary>Takes the link away. Refused after the forecast got its actual time (<c>409 forecast.already_resolved</c>); a forecast that is not linked is returned unchanged.</summary>
     [HttpDelete("{forecastId:guid}/link", Name = "unlinkForecast")]
     [ProducesResponseType<ForecastDto>(StatusCodes.Status200OK)]

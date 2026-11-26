@@ -62,7 +62,7 @@ public class JiraAdapterContractTests : TrackerAdapterContractTests
 
     [Fact]
     public void Capabilities_AreTheDocumentedOnes()
-        => CreateAdapter().Capabilities.ShouldBe(new TrackerCapabilities(false, true, false, false, 100));
+        => CreateAdapter().Capabilities.ShouldBe(new TrackerCapabilities(false, true, false, false, 100, CanCreateIssues: true));
 
     [Fact]
     public async Task TestConnection_Success_ReportsTheSiteTitleAndTheCloudId_NothingAboutThePerson()

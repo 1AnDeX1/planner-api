@@ -6,7 +6,8 @@ using Planner.Domain.Projects;
 namespace Planner.Application.Abstractions.Trackers;
 
 /// <summary>
-/// Read-only access to one kind of tracker. There are no methods that write to the tracker, on purpose.
+/// Read-only access to one kind of tracker. There are no methods that write to the tracker, on purpose: the creation of an issue is a port
+/// of its own (<see cref="ITrackerIssueCreator"/>, ADR 0016).
 /// Expected failures are returned as <c>tracker.*</c> errors (see <see cref="TrackerErrors"/>), never thrown;
 /// cancellation still throws <see cref="OperationCanceledException"/>. Adapters must not log secrets.
 /// A new method is added by the plan that needs it, together with its implementation in every adapter and a contract test.
@@ -60,13 +61,17 @@ public sealed record TrackerPersonHit(string ExternalAccountId, string DisplayNa
 /// <summary>A page of issue ids; <c>NextPageToken == null</c> marks the last page.</summary>
 public sealed record TrackerIdPage(IReadOnlyList<string> Ids, string? NextPageToken);
 
-/// <summary><c>SupportsSprints</c> and <c>SupportsLinks</c> may be true only when the port has the matching methods (none yet).</summary>
+/// <summary>
+/// <c>SupportsSprints</c> and <c>SupportsLinks</c> may be true only when the port has the matching methods (none yet).
+/// <c>CanCreateIssues</c> is true exactly when an <see cref="ITrackerIssueCreator"/> of the same type is registered with the adapter.
+/// </summary>
 public sealed record TrackerCapabilities(
     bool CreationSnapshotNative,
     bool HasBulkHistory,
     bool SupportsSprints,
     bool SupportsLinks,
-    int MaxPageSize);
+    int MaxPageSize,
+    bool CanCreateIssues = false);
 
 /// <summary>What a successful check reports about the tenant. Carries no data about people.</summary>
 public sealed record ConnectionCheck(string? ExternalTenantId, string? SiteName);

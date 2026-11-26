@@ -28,6 +28,9 @@ public static class DependencyInjection
         services.AddScoped<ForecastDtoMapper>();
         services.AddScoped<ProjectTrackerResolver>();
 
+        // One for the process: two requests for one forecast must meet in it (plan 15).
+        services.TryAddSingleton<ForecastIssueGate>();
+
         // The engine is a pure function without state: one instance serves every request. The options are validated at start by the host.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ForecastingOptions>, ForecastingOptionsValidator>());
         services.TryAddSingleton<IForecastEngine, ClusterForecastEngine>();

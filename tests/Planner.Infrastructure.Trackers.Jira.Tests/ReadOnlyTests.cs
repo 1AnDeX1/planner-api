@@ -4,7 +4,10 @@ using Planner.Infrastructure.Trackers.Jira.TestSupport;
 
 namespace Planner.Infrastructure.Trackers.Jira.Tests;
 
-/// <summary>The adapter only reads (CLAUDE.md rule 6): every request it sends over a whole import is a GET or one of the three POSTs that read.</summary>
+/// <summary>
+/// The adapter only reads (CLAUDE.md rule 6): every request it sends over a whole import is a GET or one of the three POSTs that read.
+/// The one request of the project that writes belongs to the issue creator (plan 15, ADR 0016), which is not part of the adapter.
+/// </summary>
 public class ReadOnlyTests
 {
     private static readonly string[] ReadingPosts =
@@ -68,6 +71,19 @@ public class ReadOnlyTests
 
         postCalls.ShouldBe(3, "search, bulkfetch of issues, bulkfetch of changelogs");
         forbidden.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void OnlyTheIssueCreator_SendsARequestThatWrites()
+    {
+        var sources = Directory.GetFiles(RepositoryRoot.SourceDirectory("Planner.Infrastructure.Trackers.Jira"), "*.cs", SearchOption.AllDirectories);
+
+        var writers = sources
+            .Where(path => File.ReadAllText(path).Contains(".PostOnceAsync<", StringComparison.Ordinal))
+            .Select(Path.GetFileName)
+            .ToArray();
+
+        writers.ShouldBe(["JiraIssueCreator.cs"]);
     }
 }
 

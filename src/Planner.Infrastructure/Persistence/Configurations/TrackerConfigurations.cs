@@ -32,6 +32,7 @@ public sealed class TrackerConnectionConfiguration : IEntityTypeConfiguration<Tr
         builder.Property(c => c.ExternalTenantId);
         builder.Property(c => c.Status).HasSnakeCaseEnum().IsRequired();
         builder.Property(c => c.LastCheckedAt);
+        builder.Property(c => c.AllowIssueCreation).IsRequired().HasDefaultValue(false);
         builder.Property(c => c.CreatedAt).IsRequired();
         builder.Property(c => c.UpdatedAt).IsRequired();
 

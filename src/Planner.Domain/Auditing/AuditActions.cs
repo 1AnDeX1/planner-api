@@ -25,11 +25,15 @@ public static class AuditActions
     public const string TrackerLinkRemoved = "tracker_link.removed";
     public const string PredictionUnlinked = "prediction.unlinked";
     public const string ProjectDeleted = "project.deleted";
+    public const string ConnectionIssueCreationEnabled = "connection.issue_creation_enabled";
+    public const string ConnectionIssueCreationDisabled = "connection.issue_creation_disabled";
+    public const string ForecastIssueCreated = "forecast.issue_created";
 
     public static IReadOnlyList<string> All { get; } =
     [
         ProjectCreated, PredictionCreated, PredictionRecalculated, AnalogExcluded, AnalogIncluded, AnalogHintChanged,
         AnalogAddedManually, PredictionLinked, ComplexityMappingChanged, ParametersChanged, MemberAdded, MemberRoleChanged,
         MemberRemoved, SyncRequested, TrackerLinkConfirmed, TrackerLinkRemoved, PredictionUnlinked, ProjectDeleted,
+        ConnectionIssueCreationEnabled, ConnectionIssueCreationDisabled, ForecastIssueCreated,
     ];
 }

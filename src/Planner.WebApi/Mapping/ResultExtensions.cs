@@ -30,12 +30,12 @@ public static class ResultExtensions
 
     /// <summary>
     /// Validation 400, Unauthorized 401, Forbidden 403, NotFound 404, Conflict 409, ExternalService 502, Unexpected 500.
-    /// The body is problem details with <c>code</c>, <c>traceId</c> and, for validation, <c>errors</c>.
+    /// The body is problem details with <c>code</c>, <c>traceId</c>, for validation <c>errors</c>, and the additional members of the error.
     /// </summary>
     public static ObjectResult ToProblem(this Error error, HttpContext httpContext)
     {
         var status = ProblemDetailsMapper.ToStatusCode(error.Type);
-        var problem = ProblemDetailsMapper.Create(httpContext, status, error.Code, error.FieldErrors);
+        var problem = ProblemDetailsMapper.Create(httpContext, status, error.Code, error.FieldErrors, error.Extensions);
 
         return new ObjectResult(problem)
         {

@@ -272,7 +272,18 @@ public class PredictionSchemaTests : IDisposable
         var previous = db.Database.GetMigrations().Single(name => name.EndsWith("_P13_TargetTime", StringComparison.Ordinal));
         await migrator.MigrateAsync(previous, TestContext.Current.CancellationToken);
 
-        var (_, _, project) = await TestData.AddProjectAsync(db);
+        // The connection is inserted with SQL: the model of today has columns this schema does not have yet (plan 15).
+        var owner = await TestData.AddUserAsync(db);
+        var connection = Guid.NewGuid();
+        await Sql.ExecuteAsync(
+            connectionString,
+            """
+            INSERT INTO planner.tracker_connection (id, owner_user_id, tracker_type, display_name, base_url, auth_mode, encrypted_credentials, status, created_at, updated_at)
+            VALUES (@id, @owner, 'jira', 'Acme', 'https://scrum.atlassian.net', 'api_token', 'protected', 'active', now(), now())
+            """,
+            ("id", connection), ("owner", owner));
+        var project = TestData.NewProject(connection, owner);
+        db.Projects.Add(project);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         await Sql.ExecuteAsync(
             connectionString,

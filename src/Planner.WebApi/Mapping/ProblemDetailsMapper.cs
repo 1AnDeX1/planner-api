@@ -7,7 +7,10 @@ using Planner.Application.Common;
 
 namespace Planner.WebApi.Mapping;
 
-/// <summary>Builds RFC 9457 problem details carrying the extensions <c>code</c>, <c>traceId</c> and (validation) <c>errors</c>.</summary>
+/// <summary>
+/// Builds RFC 9457 problem details carrying the extensions <c>code</c>, <c>traceId</c>, (validation) <c>errors</c> and the additional
+/// members an error brings along (<see cref="Error.Extensions"/>).
+/// </summary>
 public static class ProblemDetailsMapper
 {
     public const string ContentType = "application/problem+json";
@@ -16,7 +19,8 @@ public static class ProblemDetailsMapper
         HttpContext httpContext,
         int status,
         string code,
-        IReadOnlyDictionary<string, string[]>? errors = null)
+        IReadOnlyDictionary<string, string[]>? errors = null,
+        IReadOnlyDictionary<string, object?>? extensions = null)
     {
         var problem = new ProblemDetails
         {
@@ -30,6 +34,12 @@ public static class ProblemDetailsMapper
         if (errors is { Count: > 0 })
         {
             problem.Extensions["errors"] = errors;
+        }
+
+        // The members above are the contract of every problem: an additional one never replaces them.
+        foreach (var (name, value) in extensions ?? new Dictionary<string, object?>())
+        {
+            problem.Extensions.TryAdd(name, value);
         }
 
         return problem;

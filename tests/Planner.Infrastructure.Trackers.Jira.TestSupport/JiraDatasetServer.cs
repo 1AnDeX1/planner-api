@@ -103,7 +103,7 @@ public sealed partial class JiraDatasetServer : IDisposable
             ("POST", "/rest/api/3/search/jql") => SearchJql(request),
             ("POST", "/rest/api/3/issue/bulkfetch") => BulkFetch(request),
             ("POST", "/rest/api/3/changelog/bulkfetch") => ChangelogBulkFetch(request),
-            _ => ProjectRoutes(method, path),
+            _ => CreateRoutes(request, method, path),
         };
     }
 

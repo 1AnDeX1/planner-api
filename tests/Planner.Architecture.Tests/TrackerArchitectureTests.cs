@@ -6,7 +6,7 @@ namespace Planner.Architecture.Tests;
 
 /// <summary>
 /// Independence from the tracker (CLAUDE.md rule 5) and read-only access (rule 6): everything specific to one tracker lives in
-/// <c>Planner.Infrastructure.Trackers.*</c>, and the port has no way to write.
+/// <c>Planner.Infrastructure.Trackers.*</c>, and the reading port has no way to write. Writing (plan 15, ADR 0016) is a port of its own.
 /// </summary>
 public class TrackerArchitectureTests
 {
@@ -183,6 +183,48 @@ public class TrackerArchitectureTests
             .ToArray();
 
         writing.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void TrackerPorts_ReadingAndWriting_AreSeparate_AndNoClassIsBoth()
+    {
+        var reader = typeof(Planner.Application.Abstractions.Trackers.ITrackerAdapter);
+        var writer = typeof(Planner.Application.Abstractions.Trackers.ITrackerIssueCreator);
+
+        reader.GetInterfaces().ShouldNotContain(writer);
+        writer.GetInterfaces().ShouldNotContain(reader);
+        Assemblies.All
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => type.IsClass && reader.IsAssignableFrom(type) && writer.IsAssignableFrom(type))
+            .ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void TrackerIssueCreator_OnlyCreates_AndIsImplementedOnlyInTrackerAssemblies()
+    {
+        var writer = typeof(Planner.Application.Abstractions.Trackers.ITrackerIssueCreator);
+
+        // One way to write and no other: nothing updates, deletes or moves anything in a tracker.
+        writer.GetMethods().Where(method => !method.IsSpecialName).Select(method => method.Name).ShouldBe(["CreateIssueAsync"]);
+        Assemblies.All
+            .Where(assembly => !assembly.GetName().Name!.StartsWith(TrackerAssemblyPrefix, StringComparison.Ordinal))
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => type is { IsClass: true, IsAbstract: false } && writer.IsAssignableFrom(type))
+            .ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void TrackerIssueCreator_IsUsedOnlyByTheCreationOfAnIssueFromAForecast()
+    {
+        // The import, the linking and every other use case see the reading port only.
+        var users = Assemblies.Application.GetTypes()
+            .Where(type => type.GetConstructors().Any(constructor => constructor.GetParameters().Any(parameter =>
+                parameter.ParameterType == typeof(Planner.Application.Abstractions.Trackers.ITrackerIssueCreatorFactory)
+                || parameter.ParameterType == typeof(Planner.Application.Abstractions.Trackers.ITrackerIssueCreator))))
+            .Select(type => type.Name)
+            .ToArray();
+
+        users.ShouldBe(["CreateTrackerIssueHandler"]);
     }
 
     [Fact]
