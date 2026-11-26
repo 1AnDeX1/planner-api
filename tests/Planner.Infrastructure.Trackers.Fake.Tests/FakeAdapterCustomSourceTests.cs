@@ -2,7 +2,6 @@ using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Abstractions.Trackers.Models;
 using Planner.Application.Common;
 using Planner.Domain.Integrations;
-using Planner.Domain.Projects;
 using Planner.Infrastructure.Trackers.Fake.Tests.Support;
 
 namespace Planner.Infrastructure.Trackers.Fake.Tests;
@@ -51,8 +50,8 @@ public class FakeAdapterCustomSourceTests
         ids.Count.ShouldBe(699);
         ids.ShouldNotContain(externalId);
         var issue = fetched.Value.ShouldHaveSingleItem();
-        issue.CurrentStatusCategory.ShouldBe(TrackerCategory.InProgress);
-        issue.Changes.Last(change => change.Field == TrackerFields.Status).ToId.ShouldBe("2");
+        issue.IsDone.ShouldBeFalse();
+        issue.CompletedAt.ShouldBeNull();
     }
 
     [Fact]

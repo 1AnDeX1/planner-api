@@ -18,21 +18,28 @@ internal sealed class RatioRow
 /// of the test, not against the code that makes them; and the profile is never anybody else's.
 /// </summary>
 [Collection(FeedbackTestGroup.Name)]
-public class AccuracyApiTests(FeedbackFixture fixture)
+public class AccuracyApiTests
 {
+    private readonly FeedbackFixture _fixture;
+
+    public AccuracyApiTests(FeedbackFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static string AccuracyUrl(FeedbackWorld w) => $"/api/v1/me/accuracy?projectId={w.ProjectId}";
 
     /// <summary>The usable issues the account is the primary person of that have an estimate: what the profile of its owner is made of.</summary>
     private Task<List<RatioRow>> RowsOfAsync(FeedbackWorld w, string account)
-        => fixture.Factory.QueryAsync(db => db.Database.SqlQuery<RatioRow>(
+        => _fixture.Factory.QueryAsync(db => db.Database.SqlQuery<RatioRow>(
                 $"""
-                SELECT i.active_minutes AS active, i.original_estimate_minutes AS estimate
+                SELECT i.time_spent_minutes AS active, i.original_estimate_minutes AS estimate
                 FROM planner.issue i
                 JOIN planner.tracker_person p ON p.id = i.primary_person_id
                 WHERE i.project_id = {w.ProjectId} AND p.external_account_id = {account}
-                  AND i.is_eligible AND NOT i.deleted_in_tracker AND i.original_estimate_minutes > 0
+                  AND i.is_eligible AND NOT i.deleted_in_tracker AND i.original_estimate_minutes > 0 AND i.target_source = 'worklog'
                 ORDER BY i.external_key
                 """)
             .ToListAsync(Ct));
@@ -48,11 +55,21 @@ public class AccuracyApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Profile_OfALinkedDeveloper_MatchesTheIndependentCount_ForEstimatesAndForecasts()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
         await w.LinkAccountAsync(dev, "acc-1");
         var rows = await RowsOfAsync(w, "acc-1");
         rows.Count.ShouldBeGreaterThanOrEqualTo(5, "the demo account has enough estimated issues");
+
+        // The profile is made of issues with a logged time only: the account also has usable issues with an estimate alone, and none of them is in it.
+        var estimateOnly = await _fixture.Factory.QueryAsync(db => db.Database.SqlQuery<int>(
+                $"""
+                SELECT count(*)::int AS "Value" FROM planner.issue i
+                JOIN planner.tracker_person p ON p.id = i.primary_person_id
+                WHERE i.project_id = {w.ProjectId} AND p.external_account_id = 'acc-1' AND i.is_eligible AND NOT i.deleted_in_tracker
+                  AND i.original_estimate_minutes > 0 AND i.target_source = 'estimate'
+                """).SingleAsync(Ct));
+        estimateOnly.ShouldBeGreaterThan(0, "the scenario needs estimate-only issues of the account, which must not be counted");
 
         // Six forecasts of the developer, linked to completed issues of very different lengths (so that some fall outside the range).
         var issues = await w.EligibleIssuesAsync();
@@ -63,8 +80,8 @@ public class AccuracyApiTests(FeedbackFixture fixture)
             var id = await w.CreateForecastIdAsync(dev);
             using var linked = await w.LinkOkAsync(dev, id, pick.Key);
             var root = linked.RootElement;
-            root.GetProperty("actual").GetProperty("activeMinutes").GetInt32().ShouldBe(pick.ActiveMinutes!.Value);
-            forecasts.Add((root.GetProperty("p15Minutes").GetInt32(), root.GetProperty("p50Minutes").GetInt32(), root.GetProperty("p85Minutes").GetInt32(), pick.ActiveMinutes.Value));
+            root.GetProperty("actual").GetProperty("effortMinutes").GetInt32().ShouldBe(pick.TargetMinutes!.Value);
+            forecasts.Add((root.GetProperty("p15Minutes").GetInt32(), root.GetProperty("p50Minutes").GetInt32(), root.GetProperty("p85Minutes").GetInt32(), pick.TargetMinutes.Value));
         }
 
         forecasts.Count(f => f.P15 <= f.Actual && f.Actual <= f.P85).ShouldBeInRange(1, 5, "the picks must tell a range that holds from one that does not");
@@ -88,7 +105,7 @@ public class AccuracyApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Profile_OfATeamLead_IsTheirOwn_NeverTheDevelopers_AndNothingInTheRequestChangesWhoseItIs()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
         await w.LinkAccountAsync(dev, "acc-1");
         var devRows = await RowsOfAsync(w, "acc-1");
@@ -131,7 +148,7 @@ public class AccuracyApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Profile_NeedsAMemberAndAProject()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var stranger = await w.World.Client.RegisterAsync();
 
         await (await w.SendAsync(stranger, HttpMethod.Get, AccuracyUrl(w))).AssertProblemAsync(HttpStatusCode.NotFound, "project.not_found");
@@ -142,7 +159,7 @@ public class AccuracyApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Profile_OfAMemberWithoutData_HasNoNumbers()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
 
         using var profile = await (await w.SendAsync(w.Developers[0], HttpMethod.Get, AccuracyUrl(w))).ExpectAsync(HttpStatusCode.OK);
 
@@ -154,7 +171,7 @@ public class AccuracyApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Profile_FourForecastsAreNotEnough_FiveAre()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
         var keys = FeedbackWorld.PlainCompletedKeys();
 
@@ -175,13 +192,13 @@ public class AccuracyApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Profile_EdgesOfTheFactor_AreInside_JustBeyondThemIsNot_AndFourEstimatesAreTooFew()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
         await w.LinkAccountAsync(dev, "acc-3");
 
         // Six issues of the account with exactly the numbers of the edge cases; its other issues lose their estimate and drop out.
         var crafted = new (int Active, int Estimate)[] { (450, 300), (200, 300), (449, 300), (451, 300), (199, 300), (300, 300) };
-        var ids = await fixture.Factory.QueryAsync(async db => await db.Database.SqlQuery<Guid>(
+        var ids = await _fixture.Factory.QueryAsync(async db => await db.Database.SqlQuery<Guid>(
                 $"""
                 SELECT i.id AS "Value" FROM planner.issue i
                 JOIN planner.tracker_person p ON p.id = i.primary_person_id
@@ -190,13 +207,13 @@ public class AccuracyApiTests(FeedbackFixture fixture)
                 """).ToListAsync(Ct));
         ids.Count.ShouldBeGreaterThanOrEqualTo(crafted.Length);
 
-        await fixture.Factory.QueryAsync(async db =>
+        await _fixture.Factory.QueryAsync(async db =>
         {
             await db.Database.ExecuteSqlAsync($"UPDATE planner.issue SET original_estimate_minutes = NULL WHERE id = ANY({ids.ToArray()})", Ct);
             for (var i = 0; i < crafted.Length; i++)
             {
                 await db.Database.ExecuteSqlAsync(
-                    $"UPDATE planner.issue SET active_minutes = {crafted[i].Active}, original_estimate_minutes = {crafted[i].Estimate} WHERE id = {ids[i]}",
+                    $"UPDATE planner.issue SET time_spent_minutes = {crafted[i].Active}, target_minutes = {crafted[i].Active}, target_source = 'worklog', original_estimate_minutes = {crafted[i].Estimate} WHERE id = {ids[i]}",
                     Ct);
             }
 
@@ -212,7 +229,7 @@ public class AccuracyApiTests(FeedbackFixture fixture)
         }
 
         // Five are enough, four are not.
-        await fixture.Factory.QueryAsync(async db =>
+        await _fixture.Factory.QueryAsync(async db =>
         {
             await db.Database.ExecuteSqlAsync($"UPDATE planner.issue SET original_estimate_minutes = NULL WHERE id = {ids[5]}", Ct);
             return 0;
@@ -222,7 +239,7 @@ public class AccuracyApiTests(FeedbackFixture fixture)
             ShouldMatchEstimates(five.RootElement.GetProperty("estimates"), rows.Take(5).ToList());
         }
 
-        await fixture.Factory.QueryAsync(async db =>
+        await _fixture.Factory.QueryAsync(async db =>
         {
             await db.Database.ExecuteSqlAsync($"UPDATE planner.issue SET original_estimate_minutes = NULL WHERE id = {ids[4]}", Ct);
             return 0;

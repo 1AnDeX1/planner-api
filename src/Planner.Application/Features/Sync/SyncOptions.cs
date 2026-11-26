@@ -5,9 +5,6 @@ public sealed class SyncOptions
 {
     public const string SectionName = "Sync";
 
-    /// <summary>Keep the cleaned change history of every issue (<c>issue_raw_history</c>); it lets a recomputation rebuild story points without the tracker.</summary>
-    public bool StoreRawHistory { get; set; } = true;
-
     public bool IncrementalEnabled { get; set; }
 
     public string IncrementalCron { get; set; } = "*/15 * * * *";

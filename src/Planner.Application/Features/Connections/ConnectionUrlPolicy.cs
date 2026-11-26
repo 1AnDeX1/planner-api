@@ -10,15 +10,22 @@ namespace Planner.Application.Features.Connections;
 /// an absolute http(s) URL without user info, query and fragment; for Jira https only and only a host with an allowed suffix;
 /// the demo tracker only while it is enabled; Azure DevOps is not available yet.
 /// </summary>
-public sealed class ConnectionUrlPolicy(IOptions<TrackersOptions> options)
+public sealed class ConnectionUrlPolicy
 {
     public const string BaseUrlField = "baseUrl";
     public const string TrackerTypeField = "trackerType";
 
+    private readonly IOptions<TrackersOptions> _options;
+
+    public ConnectionUrlPolicy(IOptions<TrackersOptions> options)
+    {
+        _options = options;
+    }
+
     /// <summary>Violations of the combination of tracker type and address; empty when the address is acceptable.</summary>
     public IReadOnlyList<Violation> Check(TrackerType type, string? baseUrl)
     {
-        var settings = options.Value;
+        var settings = _options.Value;
         var found = new List<Violation>();
 
         if (type == TrackerType.AzureDevOps || (type == TrackerType.Fake && !settings.EnableFake))

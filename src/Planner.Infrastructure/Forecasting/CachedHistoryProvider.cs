@@ -12,7 +12,7 @@ using Planner.Infrastructure.Persistence;
 namespace Planner.Infrastructure.Forecasting;
 
 /// <summary>
-/// The usable history of a project, cached in memory by <c>(project, index_version)</c> (docs/DATABASE.md, section 6, query 1).
+/// The usable history of a project (with the words of every issue, repeats kept, and its concepts), cached in memory by <c>(project, index_version)</c> (docs/DATABASE.md, section 6, query 1).
 /// <para>
 /// The version is read <b>before</b> the data: in the worst case a key then holds newer data than its version says (harmless: the
 /// next version will be loaded again), never older. Concurrent requests for one key wait for a single load. Loading a newer version of
@@ -20,11 +20,25 @@ namespace Planner.Infrastructure.Forecasting;
 /// A failed load is not cached.
 /// </para>
 /// </summary>
-public sealed class CachedHistoryProvider(
-    IMemoryCache cache,
-    IServiceScopeFactory scopes,
-    IOptions<ForecastingOptions> options) : IHistoryProvider
+public sealed class CachedHistoryProvider : IHistoryProvider
 {
+    private readonly IMemoryCache _cache;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly IOptions<ForecastingOptions> _options;
+    private readonly ITextConceptExtractor _concepts;
+
+    public CachedHistoryProvider(
+        IMemoryCache cache,
+        IServiceScopeFactory scopes,
+        IOptions<ForecastingOptions> options,
+        ITextConceptExtractor concepts)
+    {
+        _cache = cache;
+        _scopes = scopes;
+        _options = options;
+        _concepts = concepts;
+    }
+
     private readonly ConcurrentDictionary<(Guid ProjectId, int IndexVersion), Lazy<Task<HistorySnapshot>>> _loading = new();
     private readonly ConcurrentDictionary<Guid, int> _newestVersion = new();
     private readonly object _gate = new();
@@ -41,7 +55,7 @@ public sealed class CachedHistoryProvider(
         var version = await ReadIndexVersionAsync(projectId, ct);
         var key = (projectId, version);
 
-        if (cache.TryGetValue(CacheKey(projectId, version), out HistorySnapshot? cached) && cached is not null)
+        if (_cache.TryGetValue(CacheKey(projectId, version), out HistorySnapshot? cached) && cached is not null)
         {
             return cached;
         }
@@ -78,15 +92,15 @@ public sealed class CachedHistoryProvider(
                 return;
             }
 
-            cache.Set(
+            _cache.Set(
                 CacheKey(snapshot.ProjectId, snapshot.IndexVersion),
                 snapshot,
-                new MemoryCacheEntryOptions { SlidingExpiration = TimeSpan.FromMinutes(options.Value.HistoryCache.SlidingMinutes) });
+                new MemoryCacheEntryOptions { SlidingExpiration = TimeSpan.FromMinutes(_options.Value.HistoryCache.SlidingMinutes) });
 
             // The older version is of no use any more.
             if (known && newest != snapshot.IndexVersion)
             {
-                cache.Remove(CacheKey(snapshot.ProjectId, newest));
+                _cache.Remove(CacheKey(snapshot.ProjectId, newest));
             }
 
             _newestVersion[snapshot.ProjectId] = snapshot.IndexVersion;
@@ -95,7 +109,7 @@ public sealed class CachedHistoryProvider(
 
     private async Task<int> ReadIndexVersionAsync(Guid projectId, CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var version = await db.Projects.AsNoTracking()
@@ -110,7 +124,7 @@ public sealed class CachedHistoryProvider(
     {
         Interlocked.Increment(ref _loads);
 
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         // The snapshot of the features, never the current fields of the issue (rule 9 of the project): nothing the issue became later
@@ -126,10 +140,12 @@ public sealed class CachedHistoryProvider(
                 i.Features!.IssueType,
                 i.Features!.Labels,
                 i.Features!.Components,
-                i.Features!.Complexity,
                 i.Features!.Tokens,
+                i.Features!.Concepts,
+                i.Features!.ConceptsVersion,
                 i.CompletedAt,
-                i.ActiveMinutes,
+                i.TargetMinutes,
+                i.TargetSource,
                 i.OriginalEstimateMinutes,
             })
             .ToListAsync(CancellationToken.None);
@@ -143,11 +159,14 @@ public sealed class CachedHistoryProvider(
                 FeatureNormalizer.NormalizeType(row.IssueType),
                 new HashSet<string>(row.Labels, StringComparer.Ordinal),
                 new HashSet<string>(row.Components, StringComparer.Ordinal),
-                row.Complexity,
-                new HashSet<string>(row.Tokens, StringComparer.Ordinal),
+                row.Tokens,
+
+                // Concepts of another version (an older prompt) are as good as none: they are extracted again.
+                string.Equals(row.ConceptsVersion, _concepts.Version, StringComparison.Ordinal) ? row.Concepts : null,
                 row.CompletedAt!.Value,
-                row.ActiveMinutes!.Value,
-                row.OriginalEstimateMinutes));
+                row.TargetMinutes!.Value,
+                row.OriginalEstimateMinutes,
+                row.TargetSource!.Value));
         }
 
         return new HistorySnapshot(projectId, indexVersion, issues);

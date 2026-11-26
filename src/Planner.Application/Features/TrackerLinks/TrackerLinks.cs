@@ -49,21 +49,28 @@ public sealed class SearchTrackerPersonsValidator : AbstractValidator<SearchTrac
 /// Asks the tracker, with the credentials of the project's connection, for the people whose name matches. Bots are left out. The names are
 /// passed through and forgotten: the use case keeps none of them and logs none (the logging decorators never print content).
 /// </summary>
-public sealed class SearchTrackerPersonsHandler(
-    IProjectAccess access,
-    ProjectTrackerResolver tracker) : IQueryHandler<SearchTrackerPersonsQuery, IReadOnlyList<TrackerPersonCandidateDto>>
+public sealed class SearchTrackerPersonsHandler : IQueryHandler<SearchTrackerPersonsQuery, IReadOnlyList<TrackerPersonCandidateDto>>
 {
     public const int MaxCandidates = 20;
 
+    private readonly IProjectAccess _access;
+    private readonly ProjectTrackerResolver _tracker;
+
+    public SearchTrackerPersonsHandler(IProjectAccess access, ProjectTrackerResolver tracker)
+    {
+        _access = access;
+        _tracker = tracker;
+    }
+
     public async Task<Result<IReadOnlyList<TrackerPersonCandidateDto>>> HandleAsync(SearchTrackerPersonsQuery query, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(query.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(query.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
-        var resolved = await tracker.ResolveAsync(query.ProjectId, ct);
+        var resolved = await _tracker.ResolveAsync(query.ProjectId, ct);
         if (resolved.IsFailure)
         {
             return resolved.Error!;
@@ -90,27 +97,40 @@ public sealed class SearchTrackerPersonsHandler(
 
 public sealed record GetTrackerLinkQuery(Guid ProjectId) : IQuery<TrackerLinkDto>;
 
-public sealed class GetTrackerLinkHandler(
-    IProjectAccess access,
-    IProjectQueries projects,
-    ICurrentUser currentUser,
-    ITrackerLinkQueries links) : IQueryHandler<GetTrackerLinkQuery, TrackerLinkDto>
+public sealed class GetTrackerLinkHandler : IQueryHandler<GetTrackerLinkQuery, TrackerLinkDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectQueries _projects;
+    private readonly ICurrentUser _currentUser;
+    private readonly ITrackerLinkQueries _links;
+
+    public GetTrackerLinkHandler(
+        IProjectAccess access,
+        IProjectQueries projects,
+        ICurrentUser currentUser,
+        ITrackerLinkQueries links)
+    {
+        _access = access;
+        _projects = projects;
+        _currentUser = currentUser;
+        _links = links;
+    }
+
     public async Task<Result<TrackerLinkDto>> HandleAsync(GetTrackerLinkQuery query, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(query.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(query.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
-        var project = await projects.GetDetailsAsync(query.ProjectId, ct);
+        var project = await _projects.GetDetailsAsync(query.ProjectId, ct);
         if (project is null)
         {
             return Error.NotFound("project.not_found");
         }
 
-        return new TrackerLinkDto(await links.HasLinkAsync(project.ConnectionId, currentUser.RequireUserId(), ct));
+        return new TrackerLinkDto(await _links.HasLinkAsync(project.ConnectionId, _currentUser.RequireUserId(), ct));
     }
 }
 
@@ -138,33 +158,52 @@ public sealed class PutTrackerLinkValidator : AbstractValidator<PutTrackerLinkCo
 /// No check can tell that the user really is that person: this is a known, accepted risk (docs/privacy.md, ADR 0011). The account is
 /// created in Planner's list of people if the import has not met it yet; whether it is a bot is known from the imports.
 /// </remarks>
-public sealed class PutTrackerLinkHandler(
-    IProjectAccess access,
-    IProjectQueries projects,
-    ICurrentUser currentUser,
-    ITrackerPersonRepository people,
-    IUnitOfWork unitOfWork,
-    IAuditLog audit,
-    TimeProvider timeProvider) : ICommandHandler<PutTrackerLinkCommand, TrackerLinkDto>
+public sealed class PutTrackerLinkHandler : ICommandHandler<PutTrackerLinkCommand, TrackerLinkDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectQueries _projects;
+    private readonly ICurrentUser _currentUser;
+    private readonly ITrackerPersonRepository _people;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditLog _audit;
+    private readonly TimeProvider _timeProvider;
+
+    public PutTrackerLinkHandler(
+        IProjectAccess access,
+        IProjectQueries projects,
+        ICurrentUser currentUser,
+        ITrackerPersonRepository people,
+        IUnitOfWork unitOfWork,
+        IAuditLog audit,
+        TimeProvider timeProvider)
+    {
+        _access = access;
+        _projects = projects;
+        _currentUser = currentUser;
+        _people = people;
+        _unitOfWork = unitOfWork;
+        _audit = audit;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<TrackerLinkDto>> HandleAsync(PutTrackerLinkCommand command, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(command.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(command.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
-        var project = await projects.GetDetailsAsync(command.ProjectId, ct);
+        var project = await _projects.GetDetailsAsync(command.ProjectId, ct);
         if (project is null)
         {
             return Error.NotFound("project.not_found");
         }
 
-        var userId = currentUser.RequireUserId();
+        var userId = _currentUser.RequireUserId();
         var accountId = command.ExternalAccountId!.Trim();
 
-        var found = await people.GetOrCreateAsync(project.ConnectionId, [accountId], [], timeProvider.GetUtcNow(), ct);
+        var found = await _people.GetOrCreateAsync(project.ConnectionId, [accountId], [], _timeProvider.GetUtcNow(), ct);
         var person = found[accountId];
 
         if (person.IsBot)
@@ -183,14 +222,14 @@ public sealed class PutTrackerLinkHandler(
         }
 
         // One account per user and connection (a unique index): the old one is let go, and that is written before the new one is taken.
-        if (await people.GetLinkedAsync(project.ConnectionId, userId, ct) is { } previous)
+        if (await _people.GetLinkedAsync(project.ConnectionId, userId, ct) is { } previous)
         {
             previous.Unlink();
-            await unitOfWork.FlushAsync(ct);
+            await _unitOfWork.FlushAsync(ct);
         }
 
         person.LinkTo(userId);
-        audit.Record(new AuditRecord(
+        _audit.Record(new AuditRecord(
             AuditActions.TrackerLinkConfirmed,
             command.ProjectId,
             "tracker_link",
@@ -204,32 +243,47 @@ public sealed class PutTrackerLinkHandler(
 public sealed record DeleteTrackerLinkCommand(Guid ProjectId) : ICommand<Unit>;
 
 /// <summary>The user lets their own account go. Nothing to let go is not an error.</summary>
-public sealed class DeleteTrackerLinkHandler(
-    IProjectAccess access,
-    IProjectQueries projects,
-    ICurrentUser currentUser,
-    ITrackerPersonRepository people,
-    IAuditLog audit) : ICommandHandler<DeleteTrackerLinkCommand, Unit>
+public sealed class DeleteTrackerLinkHandler : ICommandHandler<DeleteTrackerLinkCommand, Unit>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectQueries _projects;
+    private readonly ICurrentUser _currentUser;
+    private readonly ITrackerPersonRepository _people;
+    private readonly IAuditLog _audit;
+
+    public DeleteTrackerLinkHandler(
+        IProjectAccess access,
+        IProjectQueries projects,
+        ICurrentUser currentUser,
+        ITrackerPersonRepository people,
+        IAuditLog audit)
+    {
+        _access = access;
+        _projects = projects;
+        _currentUser = currentUser;
+        _people = people;
+        _audit = audit;
+    }
+
     public async Task<Result<Unit>> HandleAsync(DeleteTrackerLinkCommand command, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(command.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(command.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
-        var project = await projects.GetDetailsAsync(command.ProjectId, ct);
+        var project = await _projects.GetDetailsAsync(command.ProjectId, ct);
         if (project is null)
         {
             return Error.NotFound("project.not_found");
         }
 
-        var userId = currentUser.RequireUserId();
-        if (await people.GetLinkedAsync(project.ConnectionId, userId, ct) is { } person)
+        var userId = _currentUser.RequireUserId();
+        if (await _people.GetLinkedAsync(project.ConnectionId, userId, ct) is { } person)
         {
             person.Unlink();
-            audit.Record(new AuditRecord(
+            _audit.Record(new AuditRecord(
                 AuditActions.TrackerLinkRemoved,
                 command.ProjectId,
                 "tracker_link",
@@ -246,21 +300,32 @@ public sealed class DeleteTrackerLinkHandler(
 public sealed record ListProjectTrackerLinksQuery(Guid ProjectId) : IQuery<IReadOnlyList<TrackerLinkMemberDto>>;
 
 /// <summary>Which members have confirmed an account: names of members only, never an account (team lead).</summary>
-public sealed class ListProjectTrackerLinksHandler(
-    IProjectAccess access,
-    ITrackerLinkQueries links,
-    IIdentityService identity) : IQueryHandler<ListProjectTrackerLinksQuery, IReadOnlyList<TrackerLinkMemberDto>>
+public sealed class ListProjectTrackerLinksHandler : IQueryHandler<ListProjectTrackerLinksQuery, IReadOnlyList<TrackerLinkMemberDto>>
 {
+    private readonly IProjectAccess _access;
+    private readonly ITrackerLinkQueries _links;
+    private readonly IIdentityService _identity;
+
+    public ListProjectTrackerLinksHandler(
+        IProjectAccess access,
+        ITrackerLinkQueries links,
+        IIdentityService identity)
+    {
+        _access = access;
+        _links = links;
+        _identity = identity;
+    }
+
     public async Task<Result<IReadOnlyList<TrackerLinkMemberDto>>> HandleAsync(ListProjectTrackerLinksQuery query, CancellationToken ct)
     {
-        var teamLead = await access.RequireTeamLeadAsync(query.ProjectId, ct);
+        var teamLead = await _access.RequireTeamLeadAsync(query.ProjectId, ct);
         if (teamLead.IsFailure)
         {
             return teamLead.Error!;
         }
 
-        var userIds = await links.ListLinkedMemberIdsAsync(query.ProjectId, ct);
-        var users = await identity.ListByIdsAsync([.. userIds], ct);
+        var userIds = await _links.ListLinkedMemberIdsAsync(query.ProjectId, ct);
+        var users = await _identity.ListByIdsAsync([.. userIds], ct);
 
         IReadOnlyList<TrackerLinkMemberDto> items =
         [
@@ -280,38 +345,53 @@ public sealed record RevokeTrackerLinkCommand(Guid ProjectId, Guid UserId) : ICo
 /// A team lead takes away the link of a member (the remedy against somebody else's account claimed by mistake or on purpose). Only the
 /// members of this project can be touched, and a member without a link is not an error.
 /// </summary>
-public sealed class RevokeTrackerLinkHandler(
-    IProjectAccess access,
-    IProjectQueries projects,
-    ITrackerLinkQueries links,
-    ITrackerPersonRepository people,
-    IAuditLog audit) : ICommandHandler<RevokeTrackerLinkCommand, Unit>
+public sealed class RevokeTrackerLinkHandler : ICommandHandler<RevokeTrackerLinkCommand, Unit>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectQueries _projects;
+    private readonly ITrackerLinkQueries _links;
+    private readonly ITrackerPersonRepository _people;
+    private readonly IAuditLog _audit;
+
+    public RevokeTrackerLinkHandler(
+        IProjectAccess access,
+        IProjectQueries projects,
+        ITrackerLinkQueries links,
+        ITrackerPersonRepository people,
+        IAuditLog audit)
+    {
+        _access = access;
+        _projects = projects;
+        _links = links;
+        _people = people;
+        _audit = audit;
+    }
+
     public async Task<Result<Unit>> HandleAsync(RevokeTrackerLinkCommand command, CancellationToken ct)
     {
-        var teamLead = await access.RequireTeamLeadAsync(command.ProjectId, ct);
+        var teamLead = await _access.RequireTeamLeadAsync(command.ProjectId, ct);
         if (teamLead.IsFailure)
         {
             return teamLead.Error!;
         }
 
-        var project = await projects.GetDetailsAsync(command.ProjectId, ct);
+        var project = await _projects.GetDetailsAsync(command.ProjectId, ct);
         if (project is null)
         {
             return Error.NotFound("project.not_found");
         }
 
         // The connection may serve other projects: only the members of this one can be touched from here.
-        var linkedMembers = await links.ListLinkedMemberIdsAsync(command.ProjectId, ct);
+        var linkedMembers = await _links.ListLinkedMemberIdsAsync(command.ProjectId, ct);
         if (!linkedMembers.Contains(command.UserId))
         {
             return Unit.Value;
         }
 
-        if (await people.GetLinkedAsync(project.ConnectionId, command.UserId, ct) is { } person)
+        if (await _people.GetLinkedAsync(project.ConnectionId, command.UserId, ct) is { } person)
         {
             person.Unlink();
-            audit.Record(new AuditRecord(
+            _audit.Record(new AuditRecord(
                 AuditActions.TrackerLinkRemoved,
                 command.ProjectId,
                 "tracker_link",

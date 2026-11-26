@@ -34,8 +34,15 @@ internal sealed class DeleteCounter : DbCommandInterceptor
 
 /// <summary>The recurring cleanup jobs of plan 11 (<c>RefreshTokenCleanupJob</c>, <c>SyncRunRetentionJob</c>) against a real database.</summary>
 [Collection(PostgresCollectionDefinition.Name)]
-public class CleanupJobsTests(PostgresFixture postgres) : IDisposable
+public class CleanupJobsTests : IDisposable
 {
+    private readonly PostgresFixture _postgres;
+
+    public CleanupJobsTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose()
@@ -78,7 +85,7 @@ public class CleanupJobsTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task RefreshTokens_OnlyExpiredAndRevokedOlderThanTheThresholdAreRemoved()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var time = new FakeTimeProvider(TestData.Now);
         var now = time.GetUtcNow();
         await using var db = Context(connectionString);
@@ -123,7 +130,7 @@ public class CleanupJobsTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task RefreshTokens_CleanupIsIdempotent_AndRespectsTheConfiguredRetention()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var time = new FakeTimeProvider(TestData.Now);
         var now = time.GetUtcNow();
         await using var db = Context(connectionString);
@@ -139,7 +146,7 @@ public class CleanupJobsTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task RefreshTokens_3500Rows_AreRemovedInBatches()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var time = new FakeTimeProvider(TestData.Now);
         var now = time.GetUtcNow();
         await using (var seed = Context(connectionString))
@@ -192,7 +199,7 @@ public class CleanupJobsTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task SyncRuns_TheNewest20AndEveryActiveRunStay_OldFinishedOnesGo()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var time = new FakeTimeProvider(TestData.Now);
         var now = time.GetUtcNow();
 
@@ -235,7 +242,7 @@ public class CleanupJobsTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task SyncRuns_3520OldRuns_AreRemovedInBatches_Leaving20()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var time = new FakeTimeProvider(TestData.Now);
         var now = time.GetUtcNow();
         var project = await AddProjectAsync(connectionString, "MANY");

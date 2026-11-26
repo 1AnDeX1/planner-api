@@ -1,15 +1,13 @@
 using System.Globalization;
-using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Abstractions.Trackers.Models;
 using Planner.Domain.Issues;
-using Planner.Domain.Projects;
 using Planner.Infrastructure.Trackers.Fake.Data;
 
 namespace Planner.Infrastructure.Trackers.Fake.Tests.Support;
 
 /// <summary>
 /// Small data sources for tests of the adapter: start from the standard projects or from nothing, then re-cut an issue into a
-/// reopened one, remove it, or add a new one. Never changes the shared standard dataset (records are copied).
+/// reopened one, remove it, add a new one, give it a worklog or an estimate. Never changes the shared standard dataset (records are copied).
 /// </summary>
 internal sealed class FakeSourceBuilder : IFakeDataSource
 {
@@ -25,49 +23,36 @@ internal sealed class FakeSourceBuilder : IFakeDataSource
     /// <summary>The two standard projects as they are.</summary>
     public static FakeSourceBuilder FromStandard() => new(DatasetAccess.Dataset.Projects);
 
-    /// <summary>One project with the six listed statuses and the given issues.</summary>
+    /// <summary>One project with the given issues.</summary>
     public static FakeSourceBuilder With(string projectKey, params TrackerIssue[] issues)
-        => new([new FakeProjectData("20001", projectKey, projectKey + " project", DatasetAccess.Project("DEMO").Statuses, issues)]);
+        => new([new FakeProjectData("20001", projectKey, projectKey + " project", issues)]);
 
-    /// <summary>A completed issue with the plain path To Do, In Progress, Done; the last update is <paramref name="updatedAt"/>.</summary>
-    public static TrackerIssue Completed(string projectKey, int number, DateTimeOffset updatedAt)
+    /// <summary>A completed issue (done a hour before <paramref name="updatedAt"/>) with a worklog of 120 minutes and an estimate of 90.</summary>
+    public static TrackerIssue Completed(string projectKey, int number, DateTimeOffset updatedAt, int? timeSpentMinutes = 120, int? estimateMinutes = 90)
     {
         var created = updatedAt.AddDays(-3);
-        var started = created.AddDays(1);
-        var done = updatedAt.AddHours(-1);
-
-        return Build(projectKey, number, created, updatedAt, new TrackerStatusRef("6", "Done"), TrackerCategory.Done, "Done",
-        [
-            Move(started, "1", "To Do", "2", "In Progress"),
-            Move(done, "2", "In Progress", "6", "Done"),
-        ]);
+        return Build(projectKey, number, created, updatedAt, isDone: true, completedAt: updatedAt.AddHours(-1), "Done", timeSpentMinutes, estimateMinutes);
     }
 
-    /// <summary>An issue that is still in "To Do".</summary>
+    /// <summary>An issue that is still open.</summary>
     public static TrackerIssue Open(string projectKey, int number, DateTimeOffset createdAt)
-        => Build(projectKey, number, createdAt, createdAt.AddHours(1), new TrackerStatusRef("1", "To Do"), TrackerCategory.ToDo, null, []);
+        => Build(projectKey, number, createdAt, createdAt.AddHours(1), isDone: false, completedAt: null, null, null, null);
 
-    /// <summary>Moves a completed issue back to "In Progress" at <paramref name="at"/> (the case of plan 06: a reopened issue).</summary>
+    /// <summary>Takes a completed issue back to work at <paramref name="at"/> (the case of plan 06: a reopened issue).</summary>
     public FakeSourceBuilder Reopen(string projectKey, string issueKey, DateTimeOffset at)
-        => Replace(projectKey, issueKey, issue => issue with
-        {
-            CurrentStatus = new TrackerStatusRef("2", "In Progress"),
-            CurrentStatusCategory = TrackerCategory.InProgress,
-            Resolution = null,
-            UpdatedAt = at,
-            Changes = [.. issue.Changes, Move(at, "6", "Done", "2", "In Progress")],
-        });
+        => Replace(projectKey, issueKey, issue => issue with { IsDone = false, CompletedAt = null, Resolution = null, UpdatedAt = at });
 
-    /// <summary>Moves an open issue to "Done" at <paramref name="at"/>: the status chain stays whole and the issue counts as updated then.</summary>
+    /// <summary>Completes an open issue at <paramref name="at"/>: it counts as updated then.</summary>
     public FakeSourceBuilder Complete(string projectKey, string issueKey, DateTimeOffset at)
-        => Replace(projectKey, issueKey, issue => issue with
-        {
-            CurrentStatus = new TrackerStatusRef("6", "Done"),
-            CurrentStatusCategory = TrackerCategory.Done,
-            Resolution = "Done",
-            UpdatedAt = at,
-            Changes = [.. issue.Changes, Move(at, issue.CurrentStatus.ExternalId, issue.CurrentStatus.Name, "6", "Done")],
-        });
+        => Replace(projectKey, issueKey, issue => issue with { IsDone = true, CompletedAt = at, Resolution = "Done", UpdatedAt = at });
+
+    /// <summary>Sets (or clears) the logged time of an issue; it counts as updated at <paramref name="at"/>.</summary>
+    public FakeSourceBuilder WithTimeSpent(string projectKey, string issueKey, int? minutes, DateTimeOffset at)
+        => Replace(projectKey, issueKey, issue => issue with { TimeSpentMinutes = minutes, UpdatedAt = at });
+
+    /// <summary>Sets (or clears) the original estimate of an issue; it counts as updated at <paramref name="at"/>.</summary>
+    public FakeSourceBuilder WithEstimate(string projectKey, string issueKey, int? minutes, DateTimeOffset at)
+        => Replace(projectKey, issueKey, issue => issue with { OriginalEstimateMinutes = minutes, UpdatedAt = at });
 
     public FakeSourceBuilder Remove(string projectKey, string issueKey)
     {
@@ -95,18 +80,16 @@ internal sealed class FakeSourceBuilder : IFakeDataSource
 
     private int IndexOf(string projectKey) => _projects.FindIndex(project => project.Key == projectKey);
 
-    private static TrackerChange Move(DateTimeOffset at, string fromId, string from, string toId, string to)
-        => new(at, "status", TrackerFields.Status, fromId, from, toId, to, "acc-1");
-
     private static TrackerIssue Build(
         string projectKey,
         int number,
         DateTimeOffset createdAt,
         DateTimeOffset updatedAt,
-        TrackerStatusRef current,
-        TrackerCategory category,
+        bool isDone,
+        DateTimeOffset? completedAt,
         string? resolution,
-        IReadOnlyList<TrackerChange> changes)
+        int? timeSpentMinutes,
+        int? estimateMinutes)
         => new(
             ExternalId: (30000 + number).ToString(CultureInfo.InvariantCulture),
             Key: $"{projectKey}-{number}",
@@ -119,17 +102,17 @@ internal sealed class FakeSourceBuilder : IFakeDataSource
             Labels: ["test"],
             CreatedAt: createdAt,
             UpdatedAt: updatedAt,
+            IsDone: isDone,
+            CompletedAt: completedAt,
+            CompletionBeforeCreated: false,
             Resolution: resolution,
-            OriginalEstimateMinutes: null,
-            TimeSpentMinutes: null,
+            OriginalEstimateMinutes: estimateMinutes,
+            TimeSpentMinutes: timeSpentMinutes,
             StoryPoints: null,
-            CurrentStatus: current,
-            CurrentStatusCategory: category,
             Snapshot: new CreationSnapshot("Task", ["api"], ["test"], $"Task number {number}", "A hand-made issue."),
             SnapshotQuality: SnapshotQuality.Reliable,
-            InitialStatus: new TrackerStatusRef("1", "To Do"),
             InitialAssigneeId: null,
             InitialStoryPoints: null,
             BotAccountIds: ["bot-automation"],
-            Changes: changes);
+            Changes: []);
 }

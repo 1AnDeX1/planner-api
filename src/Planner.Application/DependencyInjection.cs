@@ -28,10 +28,11 @@ public static class DependencyInjection
         services.AddScoped<ForecastDtoMapper>();
         services.AddScoped<ProjectTrackerResolver>();
 
-        // The engine is a pure function without state: one instance serves every request. The configuration names it; an unknown name
-        // stops the application (the options are validated at start by the host, and again here when the engine is first needed).
+        // The engine is a pure function without state: one instance serves every request. The options are validated at start by the host.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ForecastingOptions>, ForecastingOptionsValidator>());
-        services.TryAddSingleton<IForecastEngine>(provider => ForecastEngineFactory.Create(provider.GetRequiredService<IOptions<ForecastingOptions>>().Value));
+        services.TryAddSingleton<IForecastEngine, ClusterForecastEngine>();
+        services.AddScoped<ForecastCalculator>();
+        services.AddScoped<Features.Analytics.HistoricalCoverageCalculator>();
 
         // The import pipeline. A run is many transactions, so its handler is a plain service, not an ICommandHandler.
         services.AddScoped<IssueImporter>();

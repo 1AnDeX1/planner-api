@@ -12,28 +12,36 @@ public sealed record MeDto(Guid Id, string DisplayName, IReadOnlyList<Membership
 
 public sealed record GetMeQuery : IQuery<MeDto>;
 
-public sealed class GetMeHandler(
-    ICurrentUser currentUser,
-    IIdentityService identity,
-    IMeQueries queries) : IQueryHandler<GetMeQuery, MeDto>
+public sealed class GetMeHandler : IQueryHandler<GetMeQuery, MeDto>
 {
     public const string UnauthorizedCode = "auth.unauthorized";
 
+    private readonly ICurrentUser _currentUser;
+    private readonly IIdentityService _identity;
+    private readonly IMeQueries _queries;
+
+    public GetMeHandler(ICurrentUser currentUser, IIdentityService identity, IMeQueries queries)
+    {
+        _currentUser = currentUser;
+        _identity = identity;
+        _queries = queries;
+    }
+
     public async Task<Result<MeDto>> HandleAsync(GetMeQuery query, CancellationToken ct)
     {
-        if (!currentUser.IsAuthenticated)
+        if (!_currentUser.IsAuthenticated)
         {
             return Error.Unauthorized(UnauthorizedCode);
         }
 
-        var userId = currentUser.RequireUserId();
-        var user = await identity.FindByIdAsync(userId, ct);
+        var userId = _currentUser.RequireUserId();
+        var user = await _identity.FindByIdAsync(userId, ct);
         if (user is not { IsActive: true })
         {
             return Error.Unauthorized(UnauthorizedCode);
         }
 
-        var memberships = await queries.GetMembershipsAsync(userId, ct);
+        var memberships = await _queries.GetMembershipsAsync(userId, ct);
         return new MeDto(user.Id, user.DisplayName, memberships);
     }
 }

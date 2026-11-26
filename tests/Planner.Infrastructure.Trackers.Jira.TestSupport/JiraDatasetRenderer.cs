@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Abstractions.Trackers.Models;
-using Planner.Domain.Projects;
+
 using Planner.Infrastructure.Trackers.Fake.Data;
 
 namespace Planner.Infrastructure.Trackers.Jira.TestSupport;
@@ -14,7 +14,7 @@ namespace Planner.Infrastructure.Trackers.Jira.TestSupport;
 /// Differences from the demo tracker that Jira forces: ids are unique across projects (the demo numbers every project alike, so the ids of the
 /// second project are shifted by one million per project), the description is an Atlassian Document Format document with a mention that must
 /// be dropped, the people carry names and e-mail addresses that must never reach the model, and the history of an issue always holds one edit
-/// by the automation account (a priority edit when it authored nothing else), because Jira shows the bot only as the author of an edit.
+/// by the automation account (a no-op edit of the story points when it authored nothing else), because Jira shows the bot only as the author of an edit.
 /// </para>
 /// </summary>
 public static class JiraDatasetRenderer
@@ -34,13 +34,8 @@ public static class JiraDatasetRenderer
     public static string Stamp(DateTimeOffset moment)
         => moment.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture) + "+0000";
 
-    public static string StatusCategoryKey(TrackerCategory category) => category switch
-    {
-        TrackerCategory.ToDo => "new",
-        TrackerCategory.InProgress => "indeterminate",
-        TrackerCategory.Done => "done",
-        _ => "undefined",
-    };
+    /// <summary>The key of the status category Jira reports: <c>done</c> for a done issue, <c>new</c> for an open one (the demo tracker has no other).</summary>
+    public static string StatusCategoryKey(bool isDone) => isDone ? "done" : "new";
 
     public static JsonObject Project(FakeProjectData project) => new()
     {
@@ -51,28 +46,6 @@ public static class JiraDatasetRenderer
         ["projectTypeKey"] = "software",
     };
 
-    /// <summary>One entry per issue type, each with its own statuses; the second type lists them in another order, with a repeat.</summary>
-    public static JsonArray StatusesByIssueType(FakeProjectData project)
-    {
-        JsonArray Statuses(IEnumerable<TrackerStatus> statuses) => new([.. statuses.Select(status => (JsonNode)new JsonObject
-        {
-            ["id"] = status.ExternalId,
-            ["name"] = status.Name,
-            ["description"] = string.Empty,
-            ["statusCategory"] = new JsonObject
-            {
-                ["id"] = (int)status.Category + 1,
-                ["key"] = StatusCategoryKey(status.Category),
-                ["name"] = status.Category.ToString(),
-            },
-        })]);
-
-        return
-        [
-            new JsonObject { ["id"] = "10000", ["name"] = "Task", ["subtask"] = false, ["statuses"] = Statuses(project.Statuses) },
-            new JsonObject { ["id"] = "10001", ["name"] = "Bug", ["subtask"] = false, ["statuses"] = Statuses(project.Statuses.Reverse().Take(4)) },
-        ];
-    }
 
     public static JsonArray Fields() =>
     [
@@ -101,11 +74,13 @@ public static class JiraDatasetRenderer
             ["parent"] = issue.ParentKey is null ? null : new JsonObject { ["key"] = issue.ParentKey },
             ["status"] = new JsonObject
             {
-                ["id"] = issue.CurrentStatus.ExternalId,
-                ["name"] = issue.CurrentStatus.Name,
-                ["statusCategory"] = new JsonObject { ["key"] = StatusCategoryKey(issue.CurrentStatusCategory) },
+                ["id"] = issue.IsDone ? "6" : "1",
+                ["name"] = issue.IsDone ? "Done" : "To Do",
+                ["statusCategory"] = new JsonObject { ["key"] = StatusCategoryKey(issue.IsDone) },
             },
             ["resolution"] = issue.Resolution is null ? null : new JsonObject { ["name"] = issue.Resolution },
+            ["resolutiondate"] = issue.CompletedAt is { } completed ? Stamp(completed) : null,
+            ["statuscategorychangedate"] = issue.CompletedAt is { } changed ? Stamp(changed) : Stamp(issue.CreatedAt),
             ["created"] = Stamp(issue.CreatedAt),
             ["updated"] = Stamp(issue.UpdatedAt),
             ["timeoriginalestimate"] = issue.OriginalEstimateMinutes is { } estimate ? estimate * 60 : null,
@@ -196,10 +171,10 @@ public static class JiraDatasetRenderer
             return issue.Changes;
         }
 
-        var current = issue.Priority ?? "Medium";
-        var previous = string.Equals(current, "Medium", StringComparison.Ordinal) ? "Low" : "Medium";
+        // The edit is a no-op of the story points (from the value at creation to the same value): it shows the bot to the reader of the history
+        // and changes nothing the snapshot or the model is built from.
         var edit = new TrackerChange(
-            issue.CreatedAt.AddMinutes(1), "priority", TrackerFields.Priority, null, previous, null, current, issue.BotAccountIds.First());
+            issue.CreatedAt.AddMinutes(1), StoryPointsFieldId, TrackerFields.StoryPoints, null, AsInvariant(issue.InitialStoryPoints), null, AsInvariant(issue.InitialStoryPoints), issue.BotAccountIds.First());
 
         return [.. issue.Changes.Append(edit).OrderBy(change => change.At)];
     }
@@ -231,17 +206,6 @@ public static class JiraDatasetRenderer
     {
         switch (change.Field)
         {
-            case TrackerFields.Status:
-                return new JsonObject
-                {
-                    ["field"] = "status",
-                    ["fieldId"] = "status",
-                    ["fieldtype"] = "jira",
-                    ["from"] = change.FromId,
-                    ["fromString"] = change.From,
-                    ["to"] = change.ToId,
-                    ["toString"] = change.To,
-                };
             case TrackerFields.Assignee:
                 return new JsonObject
                 {
@@ -264,21 +228,12 @@ public static class JiraDatasetRenderer
                     ["to"] = null,
                     ["toString"] = AsJiraNumber(change.To),
                 };
-            case TrackerFields.Priority:
-                return new JsonObject
-                {
-                    ["field"] = "priority",
-                    ["fieldId"] = "priority",
-                    ["fieldtype"] = "jira",
-                    ["from"] = null,
-                    ["fromString"] = change.From,
-                    ["to"] = null,
-                    ["toString"] = change.To,
-                };
             default:
                 return null;
         }
     }
+
+    private static string? AsInvariant(decimal? value) => value?.ToString("0.####", CultureInfo.InvariantCulture);
 
     /// <summary>Jira writes a number field as <c>5.0</c>.</summary>
     private static string? AsJiraNumber(string? invariantNumber)

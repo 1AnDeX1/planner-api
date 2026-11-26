@@ -117,7 +117,8 @@ public static class DemoFeedbackSpec
     private static readonly int[] LeadInShown = [3, 2, 3, 3];
 
     // The invented authors' forecasts in those months, for the first three of them; further ones repeat the pattern.
-    private static readonly int[][] GhostInShown = [[2, 1, 1], [2, 2, 2], [2, 2, 2], [3, 3, 2]];
+    // Plan 13: only an issue with a worklog gives a fact, so there are fewer candidates per month (the newest month of DEMO has 17); the last month asks for no more than that allows for a group of five.
+    private static readonly int[][] GhostInShown = [[2, 1, 1], [2, 2, 2], [2, 2, 2], [2, 2, 2]];
 
     /// <summary>The account of the demo tracker of the author with this index (0 is the team lead).</summary>
     public static string AccountId(int authorIndex) => $"acc-{authorIndex + 1}";

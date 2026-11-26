@@ -20,78 +20,67 @@ internal static class JsonColumn
         => JsonSerializer.Deserialize<T>(json, Options) ?? throw new InvalidOperationException($"The jsonb value is not a valid {typeof(T).Name}.");
 }
 
-internal sealed record WorkIntervalJson(string From, string To);
-
-internal sealed record WorkCalendarJson(string TimeZone, int[] WorkDays, WorkIntervalJson[] WorkHours, string[] Holidays)
-{
-    private const string TimeFormat = "HH:mm";
-    private const string DateFormat = "yyyy-MM-dd";
-
-    public static WorkCalendarJson From(WorkCalendar calendar) => new(
-        calendar.TimeZoneId,
-        [.. calendar.WorkDays],
-        [.. calendar.WorkHours.Select(h => new WorkIntervalJson(
-            h.From.ToString(TimeFormat, CultureInfo.InvariantCulture),
-            h.To.ToString(TimeFormat, CultureInfo.InvariantCulture)))],
-        [.. calendar.Holidays.Select(d => d.ToString(DateFormat, CultureInfo.InvariantCulture))]);
-
-    public WorkCalendar ToDomain() => WorkCalendar.Create(
-        TimeZone,
-        WorkDays,
-        WorkHours.Select(h => new WorkInterval(
-            TimeOnly.ParseExact(h.From, TimeFormat, CultureInfo.InvariantCulture),
-            TimeOnly.ParseExact(h.To, TimeFormat, CultureInfo.InvariantCulture))),
-        Holidays.Select(d => DateOnly.ParseExact(d, DateFormat, CultureInfo.InvariantCulture)));
-}
-
-internal sealed record OmegaJson(double Type, double Labels, double Components, double Complexity, double Text);
-
+/// <summary>
+/// The stored form of the forecast parameters. Every member may be missing: a project's value is reset by the migration of plan 14, but
+/// a forecast saved before it keeps the keys of the earlier engine, which are ignored here, and the new ones are filled in from the
+/// defaults. Reading never fails for the keys of an older version.
+/// </summary>
 internal sealed record ForecastParametersJson(
-    int? TauDays,
-    double Kappa,
-    int K,
-    OmegaJson Omega,
-    double KernelMinBandwidth,
-    int NEffMin,
-    int NMin,
-    int WMax,
-    double NominalCoverage,
-    int CalibrationWindow,
-    int CalibrationMin,
-    double TrustHighFrom,
-    double TrustMediumFrom,
-    double RiskMediumFrom,
-    double RiskHighFrom,
-    double RhoDefault,
-    int RhoMinGroups,
-    int RhoWindow,
-    int McRuns,
-    double Lambda,
-    int KMinGroup,
-    int MinTypeCount,
-    double Ridge)
+    double? AlphaText,
+    double? AlphaLabels,
+    double? AlphaArea,
+    int? NMin,
+    double? SMin,
+    int? WMax,
+    double? EpsBorder,
+    int? NCl,
+    int? AnalogsShown,
+    double? RiskMediumFrom,
+    double? RiskHighFrom,
+    int? TrustHighN,
+    double? TrustHighRatio,
+    int? TrustMediumN,
+    double? TrustMediumRatio,
+    string? TextMode,
+    long? Seed,
+    int? KMinGroup)
 {
     public static ForecastParametersJson From(ForecastParameters p) => new(
-        p.TauDays, p.Kappa, p.K,
-        new OmegaJson(p.Omega.Type, p.Omega.Labels, p.Omega.Components, p.Omega.Complexity, p.Omega.Text),
-        p.KernelMinBandwidth, p.NEffMin, p.NMin, p.WMax, p.NominalCoverage, p.CalibrationWindow, p.CalibrationMin,
-        p.TrustHighFrom, p.TrustMediumFrom, p.RiskMediumFrom, p.RiskHighFrom, p.RhoDefault, p.RhoMinGroups, p.RhoWindow,
-        p.McRuns, p.Lambda, p.KMinGroup, p.MinTypeCount, p.Ridge);
+        p.AlphaText, p.AlphaLabels, p.AlphaArea, p.NMin, p.SMin, p.WMax, p.EpsBorder, p.NCl, p.AnalogsShown,
+        p.RiskMediumFrom, p.RiskHighFrom, p.TrustHighN, p.TrustHighRatio, p.TrustMediumN, p.TrustMediumRatio,
+        ForecastParameters.TextModeName(p.TextMode), p.Seed, p.KMinGroup);
 
-    public ForecastParameters ToDomain() => new(
-        TauDays, Kappa, K,
-        new Omega(Omega.Type, Omega.Labels, Omega.Components, Omega.Complexity, Omega.Text),
-        KernelMinBandwidth, NEffMin, NMin, WMax, NominalCoverage, CalibrationWindow, CalibrationMin,
-        TrustHighFrom, TrustMediumFrom, RiskMediumFrom, RiskHighFrom, RhoDefault, RhoMinGroups, RhoWindow,
-        McRuns, Lambda, KMinGroup, MinTypeCount, Ridge);
+    public ForecastParameters ToDomain()
+    {
+        var d = ForecastParameters.Default;
+        return new ForecastParameters(
+            AlphaText ?? d.AlphaText,
+            AlphaLabels ?? d.AlphaLabels,
+            AlphaArea ?? d.AlphaArea,
+            NMin ?? d.NMin,
+            SMin ?? d.SMin,
+            WMax ?? d.WMax,
+            EpsBorder ?? d.EpsBorder,
+            NCl ?? d.NCl,
+            AnalogsShown ?? d.AnalogsShown,
+            RiskMediumFrom ?? d.RiskMediumFrom,
+            RiskHighFrom ?? d.RiskHighFrom,
+            TrustHighN ?? d.TrustHighN,
+            TrustHighRatio ?? d.TrustHighRatio,
+            TrustMediumN ?? d.TrustMediumN,
+            TrustMediumRatio ?? d.TrustMediumRatio,
+            string.Equals(TextMode, "claude", StringComparison.Ordinal) ? Planner.Domain.Forecasting.Model.TextMode.Claude : Planner.Domain.Forecasting.Model.TextMode.Words,
+            Seed ?? d.Seed,
+            KMinGroup ?? d.KMinGroup);
+    }
 }
 
-internal sealed record EligibilitySettingsJson(int MinActiveMinutes, string[] ExcludedResolutions)
+internal sealed record EligibilitySettingsJson(int MinTargetMinutes, string[] ExcludedResolutions)
 {
     public static EligibilitySettingsJson From(EligibilitySettings settings)
-        => new(settings.MinActiveMinutes, [.. settings.ExcludedResolutions]);
+        => new(settings.MinTargetMinutes, [.. settings.ExcludedResolutions]);
 
-    public EligibilitySettings ToDomain() => EligibilitySettings.Create(MinActiveMinutes, ExcludedResolutions);
+    public EligibilitySettings ToDomain() => EligibilitySettings.Create(MinTargetMinutes, ExcludedResolutions);
 }
 
 internal sealed record ComplexityRuleJson(decimal From, decimal To, int Level);

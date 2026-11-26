@@ -2,20 +2,26 @@ using Microsoft.EntityFrameworkCore;
 using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Features.Issues;
 using Planner.Domain.Issues;
-using Planner.Domain.Projects;
-using Planner.Infrastructure.Persistence.Rows;
 
 namespace Planner.Infrastructure.Persistence.Queries;
 
 /// <summary>
 /// The numbers of the data quality report (docs/DATABASE.md, section 6, query 4). Issues deleted in the tracker are not counted anywhere.
-/// Each number is its own small query: the report is read rarely, and every one of them can use an index.
+/// Each number is its own small query: the report is read rarely, and every one of them can use an index. Only counts and shares are
+/// reported: nothing about people.
 /// </summary>
-public sealed class DataQualityQueries(AppDbContext db) : IDataQualityQueries
+public sealed class DataQualityQueries : IDataQualityQueries
 {
+    private readonly AppDbContext _db;
+
+    public DataQualityQueries(AppDbContext db)
+    {
+        _db = db;
+    }
+
     public async Task<DataQualityData> GetAsync(Guid projectId, CancellationToken ct)
     {
-        var stored = db.Issues.AsNoTracking().Where(issue => issue.ProjectId == projectId && !issue.DeletedInTracker);
+        var stored = _db.Issues.AsNoTracking().Where(issue => issue.ProjectId == projectId && !issue.DeletedInTracker);
         var completed = stored.Where(issue => issue.CompletedAt != null);
         var eligible = stored.Where(issue => issue.IsEligible);
 
@@ -41,68 +47,63 @@ public sealed class DataQualityQueries(AppDbContext db) : IDataQualityQueries
 
         var withComplexity = await eligible.CountAsync(issue => issue.Features != null && issue.Features.Complexity != null, ct);
 
-        var types = await FacetsQueries.EligibleTypesAsync(db, projectId, ct);
-        var components = await FacetsQueries.EligibleComponentsAsync(db, projectId, ct);
+        // Completed issues by the source of the target time (an issue with neither is "none"), and how many of each are eligible.
+        var bySource = await completed
+            .GroupBy(issue => new { issue.TargetSource, issue.IsEligible })
+            .Select(group => new { group.Key.TargetSource, group.Key.IsEligible, Count = group.Count() })
+            .ToListAsync(ct);
 
-        var versions = await db.Projects.AsNoTracking()
+        var origins = await eligible
+            .Where(issue => issue.Features != null)
+            .GroupBy(issue => issue.Features!.StoryPointsOrigin)
+            .Select(group => new StoryPointsOriginCountDto(group.Key, group.Count()))
+            .ToListAsync(ct);
+
+        var noCompletedAt = await stored
+            .Where(issue => issue.IneligibleReason == IneligibleReason.NoCompletedAt)
+            .GroupBy(issue => issue.CompletionBeforeCreated)
+            .Select(group => new { BeforeCreated = group.Key, Count = group.Count() })
+            .ToListAsync(ct);
+
+        var types = await FacetsQueries.EligibleTypesAsync(_db, projectId, ct);
+        var components = await FacetsQueries.EligibleComponentsAsync(_db, projectId, ct);
+
+        var complexityVersion = await _db.Projects.AsNoTracking()
             .Where(project => project.Id == projectId)
-            .Select(project => new ProjectVersions(project.MappingVersion, project.ComplexityMappingVersion))
+            .Select(project => project.ComplexityMappingVersion)
             .SingleAsync(ct);
-        var stale = await ImportQueries.StaleIssues(db, projectId, versions.MappingVersion, versions.ComplexityMappingVersion).CountAsync(ct);
+        var stale = await ImportQueries.StaleIssues(_db, projectId, complexityVersion).CountAsync(ct);
 
-        var lastSync = await db.SyncRuns.AsNoTracking()
+        var lastSync = await _db.SyncRuns.AsNoTracking()
             .Where(run => run.ProjectId == projectId)
             .OrderByDescending(run => run.StartedAt)
             .ThenByDescending(run => run.Id)
             .Select(run => new LastSyncDto(run.Kind, run.Status, run.FinishedAt))
             .FirstOrDefaultAsync(ct);
 
-        var withRawHistory = await db.Set<IssueRawHistoryRow>().AsNoTracking()
-            .Join(completed, row => row.IssueId, issue => issue.Id, (row, _) => row.IssueId)
-            .CountAsync(ct);
+        int Count(TargetSource? source, bool? eligibleOnly = null)
+            => bySource.Where(row => row.TargetSource == source && (eligibleOnly is null || row.IsEligible == eligibleOnly)).Sum(row => row.Count);
+
+        TargetSourceCountDto Source(TargetSourceKind kind, TargetSource? source)
+        {
+            var count = Count(source);
+            return new TargetSourceCountDto(kind, count, completedCount == 0 ? 0 : (double)count / completedCount, Count(source, true));
+        }
 
         return new DataQualityData(
             completedCount,
             eligibleCount,
+            new EligibleBySource(Count(TargetSource.Worklog, true), Count(TargetSource.Estimate, true)),
             [.. ineligible.OrderByDescending(item => item.Count).ThenBy(item => item.Reason)],
             [.. snapshotQuality.OrderByDescending(item => item.Count).ThenBy(item => item.Quality)],
             range,
             eligibleCount == 0 ? 0 : (double)withComplexity / eligibleCount,
-            await UnconfirmedStatusesAsync(projectId, stored, ct),
+            [Source(TargetSourceKind.Worklog, TargetSource.Worklog), Source(TargetSourceKind.Estimate, TargetSource.Estimate), Source(TargetSourceKind.None, null)],
+            [.. origins.OrderBy(item => item.Origin)],
+            new NoCompletedAtDto(noCompletedAt.Sum(row => row.Count), noCompletedAt.Where(row => row.BeforeCreated).Sum(row => row.Count)),
             [.. types.Select(row => new EligibleGroupDto(row.Value, row.Count, row.Count < DataQualityData.LowDataBelow))],
             [.. components.Select(row => new EligibleGroupDto(row.Value, row.Count, row.Count < DataQualityData.LowDataBelow))],
             lastSync,
-            stale,
-            completedCount == 0 ? 0 : (double)withRawHistory / completedCount);
-    }
-
-    // Statuses whose role is still the system's guess and that some issue actually passed through (a status nobody was ever in does not matter).
-    private async Task<IReadOnlyList<UnconfirmedStatusDto>> UnconfirmedStatusesAsync(Guid projectId, IQueryable<Issue> stored, CancellationToken ct)
-    {
-        var statuses = await db.Set<ProjectStatus>().AsNoTracking()
-            .Where(status => status.ProjectId == projectId && status.RoleSource == RoleSource.Auto)
-            .ToListAsync(ct);
-        if (statuses.Count == 0)
-        {
-            return [];
-        }
-
-        var statusIds = statuses.Select(status => status.Id).ToArray();
-        var counts = await db.Set<StatusInterval>().AsNoTracking()
-            .Where(interval => statusIds.Contains(interval.ProjectStatusId))
-            .Join(stored, interval => interval.IssueId, issue => issue.Id, (interval, _) => new { interval.ProjectStatusId, interval.IssueId })
-            .GroupBy(pair => pair.ProjectStatusId)
-            .Select(group => new { StatusId = group.Key, Issues = group.Select(pair => pair.IssueId).Distinct().Count() })
-            .ToListAsync(ct);
-
-        var issueCounts = counts.ToDictionary(item => item.StatusId, item => item.Issues);
-        return
-        [
-            .. statuses
-                .Where(status => issueCounts.ContainsKey(status.Id))
-                .OrderByDescending(status => issueCounts[status.Id])
-                .ThenBy(status => status.Name, StringComparer.Ordinal)
-                .Select(status => new UnconfirmedStatusDto(status.Id, status.Name, status.TrackerCategory, status.Role, issueCounts[status.Id])),
-        ];
+            stale);
     }
 }

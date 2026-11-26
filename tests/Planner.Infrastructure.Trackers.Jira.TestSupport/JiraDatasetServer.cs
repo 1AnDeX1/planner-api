@@ -121,9 +121,7 @@ public sealed partial class JiraDatasetServer : IDisposable
             return Json(404, new JsonObject { ["errorMessages"] = new JsonArray("No project could be found") });
         }
 
-        return match.Groups["statuses"].Success
-            ? Json(200, JiraDatasetRenderer.StatusesByIssueType(project))
-            : Json(200, JiraDatasetRenderer.Project(project));
+        return Json(200, JiraDatasetRenderer.Project(project));
     }
 
     /// <summary>The failure of the connection's account, if its e-mail names one. Basic credentials are decoded exactly as a server would.</summary>
@@ -226,7 +224,7 @@ public sealed partial class JiraDatasetServer : IDisposable
 
         var wanted = jql.Contains("statusCategory = Done", StringComparison.Ordinal);
         var all = project.Issues
-            .Where(issue => !wanted || issue.CurrentStatusCategory == TrackerCategory.Done)
+            .Where(issue => !wanted || issue.IsDone)
             .Where(issue => since is null || Minute(issue.UpdatedAt) >= since)
             .OrderBy(issue => issue.UpdatedAt)
             .ThenBy(issue => KeyNumber(issue.Key))

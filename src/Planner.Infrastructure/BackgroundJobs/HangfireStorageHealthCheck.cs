@@ -15,12 +15,19 @@ namespace Planner.Infrastructure.BackgroundJobs;
 /// Hangfire's own calls are synchronous and retry a dead database for a long time, so the probe runs on a worker, is given
 /// <see cref="Limit"/> to answer, and is not started again while the previous attempt is still stuck (a stuck probe is "not ready").
 /// </summary>
-public sealed class HangfireStorageHealthCheck(IConfiguration configuration) : IHealthCheck
+public sealed class HangfireStorageHealthCheck : IHealthCheck
 {
     public const string Name = "job-storage";
 
     /// <summary>How long the storage has to answer.</summary>
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
+
+    private readonly IConfiguration _configuration;
+
+    public HangfireStorageHealthCheck(IConfiguration configuration)
+    {
+        _configuration = configuration;
+    }
 
     private readonly object _gate = new();
     private PostgreSqlStorage? _storage;
@@ -71,7 +78,7 @@ public sealed class HangfireStorageHealthCheck(IConfiguration configuration) : I
             }
         }
 
-        var connectionString = configuration.GetConnectionString(PersistenceConfiguration.ConnectionStringName)
+        var connectionString = _configuration.GetConnectionString(PersistenceConfiguration.ConnectionStringName)
             ?? throw new InvalidOperationException($"ConnectionStrings:{PersistenceConfiguration.ConnectionStringName} is not configured.");
         var options = HangfireHosting.StorageOptions();
         var storage = new PostgreSqlStorage(new NpgsqlConnectionFactory(connectionString, options, _ => { }), options);

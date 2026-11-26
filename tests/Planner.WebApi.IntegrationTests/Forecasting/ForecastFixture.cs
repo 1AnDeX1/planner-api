@@ -81,7 +81,6 @@ public sealed class ForecastFixture : IAsyncLifetime
 
         foreach (var world in new[] { Demo, Small })
         {
-            await ConfirmWorkflowRolesAsync(world);
             await world.StartSyncAcceptedAsync("full");
         }
 
@@ -98,22 +97,11 @@ public sealed class ForecastFixture : IAsyncLifetime
     {
         await using var scope = Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var project = await db.Projects.Include(p => p.Members).Include(p => p.Statuses).SingleAsync(p => p.Id == projectId, TestContext.Current.CancellationToken);
+        var project = await db.Projects.Include(p => p.Members).SingleAsync(p => p.Id == projectId, TestContext.Current.CancellationToken);
         change(project);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
-    private static async Task ConfirmWorkflowRolesAsync(SyncWorld world)
-    {
-        using var statuses = await world.GetJsonAsync("/statuses");
-        var confirmations = statuses.RootElement.EnumerateArray()
-            .Where(status => status.GetProperty("inWorkflow").GetBoolean())
-            .Select(status => new { statusId = status.GetProperty("id").GetGuid(), role = status.GetProperty("suggestedRole").GetString() })
-            .ToArray();
-
-        var response = await world.SendAsync(HttpMethod.Put, "/status-mapping", new { statuses = confirmations });
-        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-    }
 }
 
 [CollectionDefinition(Name)]

@@ -10,22 +10,22 @@ public static class EligibilityPolicy
         ArgumentNullException.ThrowIfNull(facts);
         ArgumentNullException.ThrowIfNull(settings);
 
-        if (facts.CompletedAt is null)
+        if (!facts.IsDone)
         {
             return (false, IneligibleReason.NotCompleted);
         }
 
-        if (!facts.HasTimeline)
+        if (facts.CompletedAt is null)
         {
-            return (false, IneligibleReason.NoHistory);
+            return (false, IneligibleReason.NoCompletedAt);
         }
 
-        if (facts.ActiveMinutes == 0)
+        if (facts.TargetMinutes is null)
         {
-            return (false, IneligibleReason.NoInWorkTime);
+            return (false, IneligibleReason.NoTarget);
         }
 
-        if (facts.ActiveMinutes < settings.MinActiveMinutes)
+        if (facts.TargetMinutes < settings.MinTargetMinutes)
         {
             return (false, IneligibleReason.BelowMinThreshold);
         }

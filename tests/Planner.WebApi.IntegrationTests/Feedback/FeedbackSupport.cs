@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Planner.Application.Abstractions.Trackers.Models;
+using Planner.Domain.Issues;
 using Planner.Domain.Projects;
 using Planner.Infrastructure.Trackers.Fake.Data;
 using Planner.WebApi.IntegrationTests.Administration;
@@ -40,6 +41,9 @@ public sealed class FeedbackFixture : IAsyncLifetime
             _connectionId = world.ConnectionId;
             _projectId = world.ProjectId;
             _template = seed.DatabaseConnectionString;
+
+            // The scenarios of these tests are written for groups of three people (the default before plan 14, now 5): the project says so itself.
+            (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { kMinGroup = 3 })).StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
 
             // The connection of the project was encrypted with the keys of the seed application; the copies need them to read it.
             _keysPath = Path.Combine(Path.GetTempPath(), "planner-api-tests-keys-shared-" + Guid.NewGuid().ToString("N"));
@@ -103,24 +107,31 @@ public sealed class FeedbackTestGroup : ICollectionFixture<FeedbackFixture>
 }
 
 /// <summary>An imported issue as the database holds it.</summary>
-internal sealed record StoredIssue(Guid Id, string Key, bool IsEligible, bool DeletedInTracker, DateTimeOffset? CompletedAt, int? ActiveMinutes, int? EstimateMinutes);
+internal sealed record StoredIssue(Guid Id, string Key, bool IsEligible, bool DeletedInTracker, DateTimeOffset? CompletedAt, int? TargetMinutes, TargetSource? TargetSource, int? EstimateMinutes);
 
 /// <summary>A project and the people in it, with the calls the scenarios of plan 10 make over and over.</summary>
-internal sealed class FeedbackWorld(ForecastApiFactory factory, SyncWorld world, IReadOnlyList<Registered> developers)
+internal sealed class FeedbackWorld
 {
     public static readonly DateTimeOffset CompletedAt = new(2026, 10, 5, 12, 0, 0, TimeSpan.Zero);
 
+    public FeedbackWorld(ForecastApiFactory factory, SyncWorld world, IReadOnlyList<Registered> developers)
+    {
+        Factory = factory;
+        World = world;
+        Developers = developers;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public ForecastApiFactory Factory { get; } = factory;
+    public ForecastApiFactory Factory { get; }
 
-    public SyncWorld World { get; } = world;
+    public SyncWorld World { get; }
 
     public Guid ProjectId => World.ProjectId;
 
     public Registered Lead => World.User;
 
-    public IReadOnlyList<Registered> Developers { get; } = developers;
+    public IReadOnlyList<Registered> Developers { get; }
 
     public string ForecastsUrl(string suffix = "") => $"/api/v1/projects/{ProjectId}/forecasts{suffix}";
 
@@ -137,7 +148,6 @@ internal sealed class FeedbackWorld(ForecastApiFactory factory, SyncWorld world,
         issueType = "story",
         components = new[] { "export" },
         labels = new[] { "export", "files" },
-        complexity = 5,
         userEstimateMinutes = estimate,
     };
 
@@ -167,16 +177,16 @@ internal sealed class FeedbackWorld(ForecastApiFactory factory, SyncWorld world,
         => Factory.QueryAsync(async db =>
         {
             var issue = await db.Issues.AsNoTracking().SingleAsync(i => i.ProjectId == ProjectId && i.ExternalKey == key, Ct);
-            return new StoredIssue(issue.Id, issue.ExternalKey, issue.IsEligible, issue.DeletedInTracker, issue.CompletedAt, issue.ActiveMinutes, issue.OriginalEstimateMinutes);
+            return new StoredIssue(issue.Id, issue.ExternalKey, issue.IsEligible, issue.DeletedInTracker, issue.CompletedAt, issue.TargetMinutes, issue.TargetSource, issue.OriginalEstimateMinutes);
         });
 
-    /// <summary>Usable completed issues of the project, shortest active time first (the order is the one of the database, not of the code under test).</summary>
+    /// <summary>Usable completed issues of the project with a worklog (they give a fact), shortest time first (the order is the one of the database, not of the code under test).</summary>
     public Task<List<StoredIssue>> EligibleIssuesAsync()
         => Factory.QueryAsync(async db => (await db.Issues.AsNoTracking()
-                .Where(i => i.ProjectId == ProjectId && i.IsEligible && !i.DeletedInTracker && i.CompletedAt != null)
-                .OrderBy(i => i.ActiveMinutes).ThenBy(i => i.ExternalKey)
+                .Where(i => i.ProjectId == ProjectId && i.IsEligible && i.TargetSource == TargetSource.Worklog && !i.DeletedInTracker && i.CompletedAt != null)
+                .OrderBy(i => i.TargetMinutes).ThenBy(i => i.ExternalKey)
                 .ToListAsync(Ct))
-            .Select(issue => new StoredIssue(issue.Id, issue.ExternalKey, issue.IsEligible, issue.DeletedInTracker, issue.CompletedAt, issue.ActiveMinutes, issue.OriginalEstimateMinutes))
+            .Select(issue => new StoredIssue(issue.Id, issue.ExternalKey, issue.IsEligible, issue.DeletedInTracker, issue.CompletedAt, issue.TargetMinutes, issue.TargetSource, issue.OriginalEstimateMinutes))
             .ToList());
 
     /// <summary>The prediction row as it is in the table.</summary>
@@ -184,18 +194,22 @@ internal sealed class FeedbackWorld(ForecastApiFactory factory, SyncWorld world,
         => Factory.QueryAsync(async db =>
         {
             var row = await db.Predictions.AsNoTracking().SingleAsync(p => p.Id == forecastId, Ct);
-            return (row.LinkedIssueId, row.LinkedExternalKey, row.ActualActiveMinutes, row.ActualFilledAt);
+            return (row.LinkedIssueId, row.LinkedExternalKey, row.ActualEffortMinutes, row.ActualFilledAt);
         });
 
     /// <summary>Keys of the issues of DEMO that are open in the tracker, in the order of the generator.</summary>
-    public static IReadOnlyList<string> OpenKeys(bool inProgress = true)
+    public static IReadOnlyList<string> OpenKeys()
         => [.. StandardFakeDataSource.Dataset.Projects.Single(project => project.Key == "DEMO").Issues
-            .Where(issue => inProgress ? issue.CurrentStatusCategory == TrackerCategory.InProgress : issue.CurrentStatusCategory == TrackerCategory.ToDo)
+            .Where(issue => !issue.IsDone)
             .Select(issue => issue.Key)];
 
-    /// <summary>Usable, never reopened, not through the historical status: a completed issue whose active time the generator knows exactly.</summary>
+    /// <summary>Usable completed issues with a worklog: the fact of their forecast is known exactly (the generator built the logged time).</summary>
     public static IReadOnlyList<string> PlainCompletedKeys()
-        => [.. Truth.Eligible("DEMO").Where(truth => !truth.Reopened && !truth.UsesHistoricalStatus).Select(truth => truth.Key)];
+        => [.. Truth.Eligible("DEMO").Where(truth => truth.TargetSource == TargetSource.Worklog).Select(truth => truth.Key)];
+
+    /// <summary>Usable completed issues without a worklog (the target is the estimate): they never give a fact.</summary>
+    public static IReadOnlyList<string> EstimateOnlyCompletedKeys()
+        => [.. Truth.Eligible("DEMO").Where(truth => truth.TargetSource == TargetSource.Estimate).Select(truth => truth.Key)];
 
     public async Task IncrementalAsync() => await World.StartSyncAcceptedAsync("incremental");
 

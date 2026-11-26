@@ -8,12 +8,19 @@ using Planner.Infrastructure.Persistence.Conversions;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
-public partial class SchemaTests(PostgresFixture postgres)
+public partial class SchemaTests
 {
+    private readonly PostgresFixture _postgres;
+
+    public SchemaTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     [DockerFact]
     public async Task Migrations_ApplyToAnEmptyDatabase()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
 
         var applied = await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken);
@@ -27,7 +34,7 @@ public partial class SchemaTests(PostgresFixture postgres)
     public async Task Migrations_AreAppliedToABrandNewDatabaseByMigrateAsync()
     {
         // The template database is migrated by the fixture; this proves the same path works from a database with nothing in it.
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await Sql.ExecuteAsync(connectionString, "DROP SCHEMA planner CASCADE; DROP SCHEMA identity CASCADE;");
         await using var db = PostgresFixture.CreateContext(connectionString);
 
@@ -39,7 +46,7 @@ public partial class SchemaTests(PostgresFixture postgres)
     [DockerFact]
     public async Task EfModel_HasNoPendingChangesComparedToMigrations()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
 
         db.Database.HasPendingModelChanges().ShouldBeFalse("add a migration for the model change (dotnet ef migrations add ...)");
@@ -48,7 +55,7 @@ public partial class SchemaTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AllTablesOfThePlanExist_AndThereAreNoRoleTables()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var tables = await Sql.ColumnAsync(
             connectionString,
@@ -57,7 +64,6 @@ public partial class SchemaTests(PostgresFixture postgres)
         tables.ShouldContain("planner.tracker_connection");
         tables.ShouldContain("planner.tracker_person");
         tables.ShouldContain("planner.project");
-        tables.ShouldContain("planner.project_status");
         tables.ShouldContain("planner.project_member");
         tables.ShouldContain("planner.audit_log");
         tables.ShouldContain("identity.asp_net_users");
@@ -68,8 +74,6 @@ public partial class SchemaTests(PostgresFixture postgres)
         tables.ShouldNotContain(table => table.Contains("role", StringComparison.OrdinalIgnoreCase) && table.StartsWith("identity.", StringComparison.Ordinal));
         tables.ShouldContain("planner.issue");
         tables.ShouldContain("planner.issue_features");
-        tables.ShouldContain("planner.status_interval");
-        tables.ShouldContain("planner.issue_raw_history");
         tables.ShouldContain("planner.sync_run");
         tables.ShouldContain("planner.prediction");
         tables.ShouldContain("planner.prediction_analog");
@@ -82,7 +86,7 @@ public partial class SchemaTests(PostgresFixture postgres)
     [DockerFact]
     public async Task PgTrgmExtension_IsInstalled()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         (await Sql.ScalarAsync<string>(connectionString, "SELECT extname FROM pg_extension WHERE extname = 'pg_trgm'")).ShouldBe("pg_trgm");
     }
@@ -90,7 +94,7 @@ public partial class SchemaTests(PostgresFixture postgres)
     [DockerFact]
     public async Task IdentityUsers_HaveTheDocumentedExtraColumns()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var columns = await Sql.ColumnAsync(
             connectionString,
@@ -105,7 +109,7 @@ public partial class SchemaTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AuditLog_IdColumn_IsGeneratedAlwaysAsIdentity()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var generation = await Sql.ScalarAsync<string>(
             connectionString,
@@ -119,9 +123,6 @@ public partial class SchemaTests(PostgresFixture postgres)
         { "tracker_connection", "tracker_type", typeof(TrackerType) },
         { "tracker_connection", "auth_mode", typeof(AuthMode) },
         { "tracker_connection", "status", typeof(ConnectionStatus) },
-        { "project_status", "tracker_category", typeof(TrackerCategory) },
-        { "project_status", "role", typeof(StatusRole) },
-        { "project_status", "role_source", typeof(RoleSource) },
         { "project_member", "role", typeof(ProjectRole) },
     };
 
@@ -129,7 +130,7 @@ public partial class SchemaTests(PostgresFixture postgres)
     [MemberData(nameof(EnumColumnCases))]
     public async Task CheckConstraint_AllowsExactlyTheValuesOfTheEnum(string table, string column, Type enumType)
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var definition = await Sql.ScalarAsync<string>(
             connectionString,
@@ -150,9 +151,6 @@ public partial class SchemaTests(PostgresFixture postgres)
         DatabaseEnums.Values<TrackerType>().ShouldBe(["jira", "azure_devops", "fake"]);
         DatabaseEnums.Values<AuthMode>().ShouldBe(["api_token", "oauth", "pat", "none"]);
         DatabaseEnums.Values<ConnectionStatus>().ShouldBe(["active", "invalid", "revoked"]);
-        DatabaseEnums.Values<TrackerCategory>().ShouldBe(["to_do", "in_progress", "done", "unknown"]);
-        DatabaseEnums.Values<StatusRole>().ShouldBe(["in_work", "waiting", "not_counted"]);
-        DatabaseEnums.Values<RoleSource>().ShouldBe(["auto", "confirmed"]);
         DatabaseEnums.Values<ProjectRole>().ShouldBe(["developer", "team_lead"]);
     }
 

@@ -15,21 +15,28 @@ public sealed record FacetsDto(
 public sealed record GetFacetsQuery(Guid ProjectId) : IQuery<FacetsDto>;
 
 /// <summary>Facets of the project, for any member: they feed the forecast form.</summary>
-public sealed class GetFacetsHandler(
-    IProjectAccess access,
-    IFacetsQueries queries) : IQueryHandler<GetFacetsQuery, FacetsDto>
+public sealed class GetFacetsHandler : IQueryHandler<GetFacetsQuery, FacetsDto>
 {
     /// <summary>The most frequent labels returned; a project may have thousands.</summary>
     public const int MaxLabels = 100;
 
+    private readonly IProjectAccess _access;
+    private readonly IFacetsQueries _queries;
+
+    public GetFacetsHandler(IProjectAccess access, IFacetsQueries queries)
+    {
+        _access = access;
+        _queries = queries;
+    }
+
     public async Task<Result<FacetsDto>> HandleAsync(GetFacetsQuery query, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(query.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(query.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
-        return await queries.GetAsync(query.ProjectId, MaxLabels, ct);
+        return await _queries.GetAsync(query.ProjectId, MaxLabels, ct);
     }
 }

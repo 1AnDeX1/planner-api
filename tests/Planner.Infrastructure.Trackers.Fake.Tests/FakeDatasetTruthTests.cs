@@ -1,152 +1,116 @@
-using Planner.Application.Abstractions.Trackers.Models;
 using Planner.Domain.Issues;
-using Planner.Domain.Issues.ActiveTime;
-using Planner.Domain.Projects;
 using Planner.Infrastructure.Trackers.Fake.Data;
 using Planner.Infrastructure.Trackers.Fake.Tests.Support;
 
 namespace Planner.Infrastructure.Trackers.Fake.Tests;
 
 /// <summary>
-/// The "truth" of the generator against the real domain code: the timeline of every generated issue goes through
-/// <see cref="TimelineBuilder"/> and <see cref="ActiveTimeCalculator"/> (default calendar, default roles), and the result must
-/// be exactly the active time the generator promised. The generator's own <see cref="WorkClock"/> shares no code with the calculator.
+/// The "truth" of the generator against the real domain code: the chain that gives the target time (logged time, else the estimate) is
+/// applied by the domain's <see cref="TargetTimeResolver"/> to the numbers every generated issue carries, and must give exactly what the
+/// generator promised in its truth; the story points of the snapshot likewise through <see cref="StoryPointsResolver"/>.
 /// </summary>
 public class FakeDatasetTruthTests
 {
-    private static readonly Dictionary<string, StatusInfo> Statuses = new()
-    {
-        ["1"] = new(Guid.Parse("00000000-0000-0000-0000-000000000001"), StatusRole.NotCounted, TrackerCategory.ToDo),
-        ["2"] = new(Guid.Parse("00000000-0000-0000-0000-000000000002"), StatusRole.InWork, TrackerCategory.InProgress),
-        ["3"] = new(Guid.Parse("00000000-0000-0000-0000-000000000003"), StatusRole.Waiting, TrackerCategory.InProgress),
-        ["4"] = new(Guid.Parse("00000000-0000-0000-0000-000000000004"), StatusRole.Waiting, TrackerCategory.InProgress),
-        ["5"] = new(Guid.Parse("00000000-0000-0000-0000-000000000005"), StatusRole.Waiting, TrackerCategory.InProgress),
-        ["6"] = new(Guid.Parse("00000000-0000-0000-0000-000000000006"), StatusRole.NotCounted, TrackerCategory.Done),
-        ["7"] = new(Guid.Parse("00000000-0000-0000-0000-000000000007"), StatusRole.NotCounted, TrackerCategory.InProgress),
-    };
-
-    private static readonly IReadOnlyDictionary<Guid, StatusInfo> ById = Statuses.Values.ToDictionary(status => status.Id);
-
-    private static Guid Person(string accountId) => new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, byte.Parse(accountId[^1..], System.Globalization.CultureInfo.InvariantCulture));
-
-    private static ActiveTimeResult Calculate(TrackerIssue issue, out IReadOnlyList<IntervalDraft> intervals)
-    {
-        var transitions = issue.Changes
-            .Where(change => change.Field == TrackerFields.Status)
-            .Select(change => new StatusTransition(change.At, Statuses[change.ToId!].Id))
-            .ToArray();
-        var assignees = issue.Changes
-            .Where(change => change.Field == TrackerFields.Assignee)
-            .Select(change => new AssigneeChange(change.At, change.ToId is null ? null : Person(change.ToId)))
-            .ToArray();
-
-        intervals = TimelineBuilder.Build(
-            issue.CreatedAt,
-            Statuses[issue.InitialStatus.ExternalId].Id,
-            issue.InitialAssigneeId is null ? null : Person(issue.InitialAssigneeId),
-            transitions,
-            assignees);
-
-        return ActiveTimeCalculator.Calculate(intervals, ById, WorkCalendar.Default);
-    }
-
     public static TheoryData<string> ProjectKeys => ["DEMO", "SMALL"];
 
     [Theory]
     [MemberData(nameof(ProjectKeys))]
-    public void ActiveMinutes_OfEveryCompletedIssue_EqualTheTruth_WithNoExceptions(string key)
+    public void TargetTime_OfEveryIssue_EqualsTheTruth_WithNoExceptions(string key)
     {
         var mismatches = new List<string>();
 
-        foreach (var (issue, truth) in DatasetAccess.Pairs(key).Where(pair => pair.Truth.Category != FakeIssueCategory.Open))
+        foreach (var (issue, truth) in DatasetAccess.Pairs(key))
         {
-            var result = Calculate(issue, out _);
-            if (result.ActiveMinutes != truth.ActiveMinutes)
+            var target = TargetTimeResolver.Resolve(issue.TimeSpentMinutes, issue.OriginalEstimateMinutes);
+
+            if (target?.Minutes != truth.TargetMinutes || target?.Source != truth.TargetSource)
             {
-                mismatches.Add($"{issue.Key}: calculator {result.ActiveMinutes}, truth {truth.ActiveMinutes} ({truth.Category})");
+                mismatches.Add($"{issue.Key}: resolver {target} / truth {truth.TargetMinutes} {truth.TargetSource}");
             }
         }
 
-        mismatches.ShouldBeEmpty();
+        mismatches.ShouldBeEmpty(string.Join(Environment.NewLine, mismatches.Take(10)));
     }
 
     [Theory]
     [MemberData(nameof(ProjectKeys))]
-    public void ReopenedFlag_OfEveryIssue_EqualsTheTruth(string key)
+    public void TargetSource_FollowsWhatTheIssueCarries(string key)
     {
         foreach (var (issue, truth) in DatasetAccess.Pairs(key))
         {
-            Calculate(issue, out _).Reopened.ShouldBe(truth.Reopened, issue.Key);
-        }
-    }
-
-    [Theory]
-    [MemberData(nameof(ProjectKeys))]
-    public void Eligibility_OfEveryCompletedIssue_MatchesTheCategoryOfTheTruth(string key)
-    {
-        foreach (var (issue, truth) in DatasetAccess.Pairs(key).Where(pair => pair.Truth.Category != FakeIssueCategory.Open))
-        {
-            var result = Calculate(issue, out _);
-            var facts = new IssueFacts(issue.CompletedAt(), HasTimeline: true, result.ActiveMinutes, issue.Resolution, issue.SnapshotQuality);
-
-            var (isEligible, reason) = EligibilityPolicy.Evaluate(facts, EligibilitySettings.Default);
-
-            isEligible.ShouldBe(truth.Category == FakeIssueCategory.Eligible, issue.Key);
-            reason.ShouldBe(
-                truth.Category switch
-                {
-                    FakeIssueCategory.Eligible => null,
-                    FakeIssueCategory.ExcludedResolution => IneligibleReason.ExcludedResolution,
-                    FakeIssueCategory.BelowMinThreshold => IneligibleReason.BelowMinThreshold,
-                    FakeIssueCategory.NoInWorkTime => IneligibleReason.NoInWorkTime,
-                    FakeIssueCategory.SnapshotInconsistent => IneligibleReason.SnapshotInconsistent,
-                    _ => throw new InvalidOperationException(),
-                },
-                issue.Key);
-        }
-    }
-
-    [Theory]
-    [MemberData(nameof(ProjectKeys))]
-    public void OpenIssues_HaveNoClosedWorkYet_AndAreNotCompleted(string key)
-    {
-        foreach (var (issue, truth) in DatasetAccess.Pairs(key).Where(pair => pair.Truth.Category == FakeIssueCategory.Open))
-        {
-            truth.ActiveMinutes.ShouldBe(0, issue.Key);
-            Calculate(issue, out var intervals).ActiveMinutes.ShouldBe(0, issue.Key);
-            intervals[^1].EndAt.ShouldBeNull(issue.Key);
-
-            var facts = new IssueFacts(issue.CompletedAt(), HasTimeline: true, 0, issue.Resolution, issue.SnapshotQuality);
-            EligibilityPolicy.Evaluate(facts, EligibilitySettings.Default).Reason.ShouldBe(IneligibleReason.NotCompleted, issue.Key);
-        }
-    }
-
-    [Fact]
-    public void Timelines_AreAcceptedByTheBuilder_WithoutEmptyOrOverlappingIntervals()
-    {
-        foreach (var issue in DatasetAccess.Project("DEMO").Issues)
-        {
-            Calculate(issue, out var intervals);
-
-            intervals[0].StartAt.ShouldBe(issue.CreatedAt, issue.Key);
-            for (var i = 0; i < intervals.Count - 1; i++)
+            if (issue.TimeSpentMinutes is > 0)
             {
-                intervals[i].EndAt.ShouldBe(intervals[i + 1].StartAt, issue.Key);
-                intervals[i].EndAt!.Value.ShouldBeGreaterThan(intervals[i].StartAt, issue.Key);
+                truth.TargetSource.ShouldBe(TargetSource.Worklog, issue.Key);
+                truth.TargetMinutes.ShouldBe(issue.TimeSpentMinutes, issue.Key);
+            }
+            else if (issue.OriginalEstimateMinutes is > 0)
+            {
+                truth.TargetSource.ShouldBe(TargetSource.Estimate, issue.Key);
+                truth.TargetMinutes.ShouldBe(issue.OriginalEstimateMinutes, issue.Key);
+            }
+            else
+            {
+                truth.TargetSource.ShouldBeNull(issue.Key);
+                truth.TargetMinutes.ShouldBeNull(issue.Key);
             }
         }
     }
 
-    [Fact]
-    public void Episodes_SplitIssues_HaveTwoEpisodes()
+    [Theory]
+    [MemberData(nameof(ProjectKeys))]
+    public void Eligibility_OfEveryCompletedIssue_FollowsTheCategoryOfTheTruth(string key)
     {
-        var episodes = DatasetAccess.Project("DEMO").Issues
-            .Where(issue => issue.CurrentStatusCategory == TrackerCategory.Done)
-            .Select(issue => Calculate(issue, out _).Episodes)
+        var settings = Planner.Domain.Projects.EligibilitySettings.Default;
+
+        foreach (var (issue, truth) in DatasetAccess.Pairs(key))
+        {
+            var target = TargetTimeResolver.Resolve(issue.TimeSpentMinutes, issue.OriginalEstimateMinutes);
+            var (eligible, reason) = EligibilityPolicy.Evaluate(
+                new IssueFacts(issue.IsDone, issue.CompletedAt, target?.Minutes, issue.Resolution, issue.SnapshotQuality),
+                settings);
+
+            eligible.ShouldBe(truth.Category == FakeIssueCategory.Eligible, issue.Key);
+            reason.ShouldBe(truth.Category switch
+            {
+                FakeIssueCategory.Eligible => null,
+                FakeIssueCategory.ExcludedResolution => IneligibleReason.ExcludedResolution,
+                FakeIssueCategory.BelowMinThreshold => IneligibleReason.BelowMinThreshold,
+                FakeIssueCategory.NoTarget => IneligibleReason.NoTarget,
+                FakeIssueCategory.SnapshotInconsistent => IneligibleReason.SnapshotInconsistent,
+                _ => IneligibleReason.NotCompleted,
+            }, issue.Key);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ProjectKeys))]
+    public void StoryPointsOfTheSnapshot_FollowTheTruth(string key)
+    {
+        foreach (var (issue, truth) in DatasetAccess.Pairs(key))
+        {
+            var changes = issue.Changes
+                .Where(change => change.Field == "storyPoints")
+                .Select(change => (change.At, Value: decimal.TryParse(change.To, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var v) ? (decimal?)v : null))
+                .ToArray();
+
+            StoryPointsResolver.Resolve(issue.InitialStoryPoints, changes).Origin.ShouldBe(truth.StoryPointsOrigin, issue.Key);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ProjectKeys))]
+    public void AnEstimate_IsUsuallyLowerThanTheEffort_SoAnEstimateOnlyPoolShiftsDown(string key)
+    {
+        // Issues that carry both a worklog and an estimate: the estimate is the effort with a planning error (about 0.78 of it on the median).
+        var pairs = DatasetAccess.Pairs(key)
+            .Where(pair => pair.Issue.TimeSpentMinutes is > 0 && pair.Issue.OriginalEstimateMinutes is > 0 && pair.Truth.Category == FakeIssueCategory.Eligible)
+            .Select(pair => (double)pair.Issue.OriginalEstimateMinutes!.Value / pair.Issue.TimeSpentMinutes!.Value)
+            .Order()
             .ToArray();
 
-        // A quarter of the issues is split by "Blocked"; reopened issues add one more episode.
-        episodes.Count(count => count >= 2).ShouldBeInRange(120, 260);
-        episodes.ShouldAllBe(count => count <= 3);
+        if (pairs.Length >= 5)
+        {
+            pairs[pairs.Length / 2].ShouldBeLessThan(1.0);
+        }
     }
 }

@@ -4,11 +4,16 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 
 namespace Planner.WebApi.IntegrationTests;
 
-public class SystemEndpointTests(PlannerApiFactory factory) : IClassFixture<PlannerApiFactory>
+public class SystemEndpointTests : IClassFixture<PlannerApiFactory>
 {
     private const string CorrelationHeader = "X-Correlation-Id";
 
-    private readonly HttpClient _client = factory.CreateClient();
+    public SystemEndpointTests(PlannerApiFactory factory)
+    {
+        _client = factory.CreateClient();
+    }
+
+    private readonly HttpClient _client;
 
     [Fact]
     public async Task Ping_Anonymous_Returns200WithStatusOkAndUtcTime()

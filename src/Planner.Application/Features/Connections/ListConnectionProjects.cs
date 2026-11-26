@@ -18,31 +18,46 @@ public sealed class ListConnectionProjectsValidator : AbstractValidator<ListConn
         => RuleFor(x => x.Q).MaximumLength(MaxFilterLength).WithErrorCode("too_long");
 }
 
-public sealed class ListConnectionProjectsHandler(
-    ICurrentUser currentUser,
-    ITrackerConnectionRepository connections,
-    IConnectionQueries queries,
-    ITrackerAdapterFactory adapters,
-    IConnectionInfoFactory infos) : IQueryHandler<ListConnectionProjectsQuery, IReadOnlyList<ConnectionProjectDto>>
+public sealed class ListConnectionProjectsHandler : IQueryHandler<ListConnectionProjectsQuery, IReadOnlyList<ConnectionProjectDto>>
 {
     public const int MaxItems = 200;
 
+    private readonly ICurrentUser _currentUser;
+    private readonly ITrackerConnectionRepository _connections;
+    private readonly IConnectionQueries _queries;
+    private readonly ITrackerAdapterFactory _adapters;
+    private readonly IConnectionInfoFactory _infos;
+
+    public ListConnectionProjectsHandler(
+        ICurrentUser currentUser,
+        ITrackerConnectionRepository connections,
+        IConnectionQueries queries,
+        ITrackerAdapterFactory adapters,
+        IConnectionInfoFactory infos)
+    {
+        _currentUser = currentUser;
+        _connections = connections;
+        _queries = queries;
+        _adapters = adapters;
+        _infos = infos;
+    }
+
     public async Task<Result<IReadOnlyList<ConnectionProjectDto>>> HandleAsync(ListConnectionProjectsQuery query, CancellationToken ct)
     {
-        var owned = await ConnectionAccess.GetOwnedAsync(currentUser, connections, query.ConnectionId, ct);
+        var owned = await ConnectionAccess.GetOwnedAsync(_currentUser, _connections, query.ConnectionId, ct);
         if (owned.IsFailure)
         {
             return owned.Error!;
         }
 
         var connection = owned.Value;
-        var adapter = adapters.Get(connection.Type);
+        var adapter = _adapters.Get(connection.Type);
         if (adapter is null)
         {
             return TrackerErrors.Unavailable();
         }
 
-        var info = infos.Create(connection);
+        var info = _infos.Create(connection);
         if (info.IsFailure)
         {
             return info.Error!;
@@ -55,7 +70,7 @@ public sealed class ListConnectionProjectsHandler(
         }
 
         var filter = query.Q?.Trim();
-        var linked = await queries.ListLinkedProjectsAsync(connection.Id, ct);
+        var linked = await _queries.ListLinkedProjectsAsync(connection.Id, ct);
         var linkedIds = linked.Select(project => project.ExternalId).ToHashSet(StringComparer.Ordinal);
         var linkedKeys = linked.Select(project => project.ExternalKey).ToHashSet(StringComparer.Ordinal);
 

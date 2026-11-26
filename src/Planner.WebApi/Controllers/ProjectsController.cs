@@ -41,64 +41,6 @@ public sealed class ProjectsController : ApiControllerBase
         CancellationToken ct)
         => (await handler.HandleAsync(new GetProjectQuery(id), ct)).ToActionResult(this);
 
-    /// <summary>The statuses of the project with their roles and the role suggested by the system. Team leads only.</summary>
-    [TeamLeadOnly]
-    [HttpGet("{id:guid}/statuses", Name = "listProjectStatuses")]
-    [ProducesResponseType<IReadOnlyList<ProjectStatusDto>>(StatusCodes.Status200OK)]
-    public async Task<IActionResult> ListStatuses(
-        Guid id,
-        [FromServices] IQueryHandler<ListProjectStatusesQuery, IReadOnlyList<ProjectStatusDto>> handler,
-        CancellationToken ct)
-        => (await handler.HandleAsync(new ListProjectStatusesQuery(id), ct)).ToActionResult(this);
-
-    /// <summary>Confirms or changes the role of some statuses. Team leads only; at least one status must stay <c>inWork</c>.</summary>
-    [TeamLeadOnly]
-    [HttpPut("{id:guid}/status-mapping", Name = "updateStatusMapping")]
-    [ProducesResponseType<StatusMappingResult>(StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateStatusMapping(
-        Guid id,
-        [FromBody] UpdateStatusMappingRequest request,
-        [FromServices] ICommandHandler<UpdateStatusMappingCommand, StatusMappingResult> handler,
-        CancellationToken ct)
-    {
-        var changes = request.Statuses?.Select(status => new StatusRoleChange(status?.StatusId, status?.Role)).ToArray();
-        return (await handler.HandleAsync(new UpdateStatusMappingCommand(id, changes), ct)).ToActionResult(this);
-    }
-
-    /// <summary>Replaces the working calendar of the project. Team leads only.</summary>
-    [TeamLeadOnly]
-    [HttpPut("{id:guid}/calendar", Name = "updateCalendar")]
-    [ProducesResponseType<ProjectDto>(StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateCalendar(
-        Guid id,
-        [FromBody] UpdateCalendarRequest request,
-        [FromServices] ICommandHandler<UpdateCalendarCommand, ProjectDto> handler,
-        CancellationToken ct)
-    {
-        var hours = request.WorkHours?.Select(item => new WorkHoursInput(item?.From, item?.To)).ToArray();
-        var command = new UpdateCalendarCommand(id, request.TimeZone, request.WorkDays, hours, request.Holidays);
-        return (await handler.HandleAsync(command, ct)).ToActionResult(this);
-    }
-
-    /// <summary>
-    /// Replaces the rules that turn story points into a complexity level 1..10 (source becomes <c>manual</c>). Team leads only. Gaps between
-    /// ranges are allowed: story points outside every range have no complexity. The same rules again change nothing. A change raises
-    /// <c>version</c> and the stored issues get their complexity again in the background (a <c>recompute</c> run of <c>GET /projects/{id}/sync-runs</c>);
-    /// active time is not affected and the tracker is not called.
-    /// </summary>
-    [TeamLeadOnly]
-    [HttpPut("{id:guid}/complexity-mapping", Name = "updateComplexityMapping")]
-    [ProducesResponseType<ComplexityMappingUpdateDto>(StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateComplexityMapping(
-        Guid id,
-        [FromBody] UpdateComplexityMappingRequest request,
-        [FromServices] ICommandHandler<UpdateComplexityMappingCommand, ComplexityMappingUpdateDto> handler,
-        CancellationToken ct)
-    {
-        var rules = request.Rules?.Select(rule => rule is null ? new ComplexityRuleInput(null, null, null) : new ComplexityRuleInput(rule.From, rule.To, rule.Level)).ToArray();
-        return (await handler.HandleAsync(new UpdateComplexityMappingCommand(id, rules), ct)).ToActionResult(this);
-    }
-
     /// <summary>
     /// The forecast parameters of the project with what a settings screen needs. Team leads only. Read only: nothing is changed or recorded.
     /// Every map is keyed by the same flat keys, and the weights of <c>omega</c> are <c>omega.type</c>, <c>omega.labels</c>, … (the keys of

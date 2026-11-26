@@ -11,11 +11,17 @@ internal sealed class FakeIdentityService : IIdentityService
 {
     public const int MaxFailures = 5;
 
-    private sealed class Account(UserInfo info, string password)
+    private sealed class Account
     {
-        public UserInfo Info { get; set; } = info;
+        public Account(UserInfo info, string password)
+        {
+            Info = info;
+            Password = password;
+        }
 
-        public string Password { get; } = password;
+        public UserInfo Info { get; set; }
+
+        public string Password { get; }
 
         public int Failures { get; set; }
     }

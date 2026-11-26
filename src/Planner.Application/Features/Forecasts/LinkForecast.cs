@@ -52,20 +52,43 @@ internal static class IssueKeys
 /// issue is already completed and usable its active time becomes the actual time at once. Only the author can do it, and only while
 /// the forecast has no actual time.
 /// </summary>
-public sealed class LinkForecastHandler(
-    IProjectAccess access,
-    IProjectQueries projects,
-    IPredictionRepository predictions,
-    IIssueQueries issues,
-    ProjectTrackerResolver tracker,
-    ForecastDtoMapper mapper,
-    IAuditLog audit,
-    IUnitOfWork unitOfWork,
-    TimeProvider timeProvider) : ICommandHandler<LinkForecastCommand, ForecastDto>
+public sealed class LinkForecastHandler : ICommandHandler<LinkForecastCommand, ForecastDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectQueries _projects;
+    private readonly IPredictionRepository _predictions;
+    private readonly IIssueQueries _issues;
+    private readonly ProjectTrackerResolver _tracker;
+    private readonly ForecastDtoMapper _mapper;
+    private readonly IAuditLog _audit;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly TimeProvider _timeProvider;
+
+    public LinkForecastHandler(
+        IProjectAccess access,
+        IProjectQueries projects,
+        IPredictionRepository predictions,
+        IIssueQueries issues,
+        ProjectTrackerResolver tracker,
+        ForecastDtoMapper mapper,
+        IAuditLog audit,
+        IUnitOfWork unitOfWork,
+        TimeProvider timeProvider)
+    {
+        _access = access;
+        _projects = projects;
+        _predictions = predictions;
+        _issues = issues;
+        _tracker = tracker;
+        _mapper = mapper;
+        _audit = audit;
+        _unitOfWork = unitOfWork;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<ForecastDto>> HandleAsync(LinkForecastCommand command, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(command.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(command.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
@@ -74,7 +97,7 @@ public sealed class LinkForecastHandler(
         // The validator has accepted the key already.
         IssueKeys.TryNormalize(command.IssueKey, out var key);
 
-        var project = await projects.GetDetailsAsync(command.ProjectId, ct);
+        var project = await _projects.GetDetailsAsync(command.ProjectId, ct);
         if (project is null)
         {
             return Error.NotFound("project.not_found");
@@ -85,18 +108,18 @@ public sealed class LinkForecastHandler(
             return FieldError("wrong_project");
         }
 
-        var current = await predictions.GetOwnedAsync(command.ProjectId, command.ForecastId, member.Value.UserId, track: false, ct);
+        var current = await _predictions.GetOwnedAsync(command.ProjectId, command.ForecastId, member.Value.UserId, track: false, ct);
         if (current is null)
         {
             return Error.NotFound(ForecastErrors.NotFoundCode);
         }
 
-        if (current.ActualActiveMinutes is not null)
+        if (current.ActualEffortMinutes is not null)
         {
             return Error.Conflict(ForecastErrors.AlreadyResolvedCode);
         }
 
-        var stored = await issues.FindByKeyAsync(command.ProjectId, key, ct);
+        var stored = await _issues.FindByKeyAsync(command.ProjectId, key, ct);
         if (stored is null)
         {
             var failure = await AskTrackerAsync(command.ProjectId, project.ExternalKey, key, ct);
@@ -106,7 +129,7 @@ public sealed class LinkForecastHandler(
             }
         }
 
-        var result = await unitOfWork.ExecuteAsync(token => WriteAsync(command, member.Value.UserId, key, stored, token), ct);
+        var result = await _unitOfWork.ExecuteAsync(token => WriteAsync(command, member.Value.UserId, key, stored, token), ct);
         return result.Error is { Code: CommonErrors.ConcurrencyConflictCode }
             ? Error.Conflict(ForecastErrors.ConcurrentUpdateCode)
             : result;
@@ -115,7 +138,7 @@ public sealed class LinkForecastHandler(
     // Null: the tracker knows the issue. Otherwise the answer to give.
     private async Task<Error?> AskTrackerAsync(Guid projectId, string projectKey, string key, CancellationToken ct)
     {
-        var resolved = await tracker.ResolveAsync(projectId, ct);
+        var resolved = await _tracker.ResolveAsync(projectId, ct);
         if (resolved.IsFailure)
         {
             return resolved.Error;
@@ -132,18 +155,18 @@ public sealed class LinkForecastHandler(
 
     private async Task<Result<ForecastDto>> WriteAsync(LinkForecastCommand command, Guid userId, string key, IssueLinkTarget? stored, CancellationToken ct)
     {
-        var prediction = await predictions.GetOwnedAsync(command.ProjectId, command.ForecastId, userId, track: true, ct);
+        var prediction = await _predictions.GetOwnedAsync(command.ProjectId, command.ForecastId, userId, track: true, ct);
         if (prediction is null)
         {
             return Error.NotFound(ForecastErrors.NotFoundCode);
         }
 
-        if (prediction.ActualActiveMinutes is not null)
+        if (prediction.ActualEffortMinutes is not null)
         {
             return Error.Conflict(ForecastErrors.AlreadyResolvedCode);
         }
 
-        var now = Prediction.ToStoredPrecision(timeProvider.GetUtcNow());
+        var now = Prediction.ToStoredPrecision(_timeProvider.GetUtcNow());
         prediction.LinkTo(key, stored?.Id, now);
         if (stored?.ActualMinutes is { } minutes)
         {
@@ -151,7 +174,7 @@ public sealed class LinkForecastHandler(
         }
 
         // The key and whether the fact is in. Never the text of the forecast.
-        audit.Record(new AuditRecord(
+        _audit.Record(new AuditRecord(
             AuditActions.PredictionLinked,
             command.ProjectId,
             "prediction",
@@ -159,10 +182,10 @@ public sealed class LinkForecastHandler(
             new Dictionary<string, object?>
             {
                 ["issueKey"] = key,
-                ["resolved"] = prediction.ActualActiveMinutes is not null,
+                ["resolved"] = prediction.ActualEffortMinutes is not null,
             }));
 
-        return await mapper.MapAsync(prediction, ct);
+        return await _mapper.MapAsync(prediction, ct);
     }
 
     private static Error FieldError(string code)
@@ -175,17 +198,34 @@ public sealed record UnlinkForecastCommand(Guid ProjectId, Guid ForecastId) : IC
 /// Takes the link away. Refused once the forecast has an actual time (the fact belongs to the link). A forecast that is not linked is
 /// returned as it is.
 /// </summary>
-public sealed class UnlinkForecastHandler(
-    IProjectAccess access,
-    IPredictionRepository predictions,
-    ForecastDtoMapper mapper,
-    IAuditLog audit,
-    IUnitOfWork unitOfWork,
-    TimeProvider timeProvider) : ICommandHandler<UnlinkForecastCommand, ForecastDto>
+public sealed class UnlinkForecastHandler : ICommandHandler<UnlinkForecastCommand, ForecastDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly IPredictionRepository _predictions;
+    private readonly ForecastDtoMapper _mapper;
+    private readonly IAuditLog _audit;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly TimeProvider _timeProvider;
+
+    public UnlinkForecastHandler(
+        IProjectAccess access,
+        IPredictionRepository predictions,
+        ForecastDtoMapper mapper,
+        IAuditLog audit,
+        IUnitOfWork unitOfWork,
+        TimeProvider timeProvider)
+    {
+        _access = access;
+        _predictions = predictions;
+        _mapper = mapper;
+        _audit = audit;
+        _unitOfWork = unitOfWork;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<ForecastDto>> HandleAsync(UnlinkForecastCommand command, CancellationToken ct)
     {
-        var result = await unitOfWork.ExecuteAsync(token => UnlinkAsync(command, token), ct);
+        var result = await _unitOfWork.ExecuteAsync(token => UnlinkAsync(command, token), ct);
         return result.Error is { Code: CommonErrors.ConcurrencyConflictCode }
             ? Error.Conflict(ForecastErrors.ConcurrentUpdateCode)
             : result;
@@ -193,27 +233,27 @@ public sealed class UnlinkForecastHandler(
 
     private async Task<Result<ForecastDto>> UnlinkAsync(UnlinkForecastCommand command, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(command.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(command.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
-        var prediction = await predictions.GetOwnedAsync(command.ProjectId, command.ForecastId, member.Value.UserId, track: true, ct);
+        var prediction = await _predictions.GetOwnedAsync(command.ProjectId, command.ForecastId, member.Value.UserId, track: true, ct);
         if (prediction is null)
         {
             return Error.NotFound(ForecastErrors.NotFoundCode);
         }
 
-        if (prediction.ActualActiveMinutes is not null)
+        if (prediction.ActualEffortMinutes is not null)
         {
             return Error.Conflict(ForecastErrors.AlreadyResolvedCode);
         }
 
         if (prediction.LinkedExternalKey is { } key)
         {
-            prediction.Unlink(Prediction.ToStoredPrecision(timeProvider.GetUtcNow()));
-            audit.Record(new AuditRecord(
+            prediction.Unlink(Prediction.ToStoredPrecision(_timeProvider.GetUtcNow()));
+            _audit.Record(new AuditRecord(
                 AuditActions.PredictionUnlinked,
                 command.ProjectId,
                 "prediction",
@@ -221,6 +261,6 @@ public sealed class UnlinkForecastHandler(
                 new Dictionary<string, object?> { ["issueKey"] = key }));
         }
 
-        return await mapper.MapAsync(prediction, ct);
+        return await _mapper.MapAsync(prediction, ct);
     }
 }

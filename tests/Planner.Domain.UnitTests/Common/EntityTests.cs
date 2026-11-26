@@ -4,9 +4,21 @@ namespace Planner.Domain.UnitTests.Common;
 
 public class EntityTests
 {
-    private sealed class Sample(Guid id) : Entity(id);
+    private sealed class Sample : Entity
+    {
+        public Sample(Guid id)
+            : base(id)
+        {
+        }
+    }
 
-    private sealed class OtherSample(Guid id) : Entity(id);
+    private sealed class OtherSample : Entity
+    {
+        public OtherSample(Guid id)
+            : base(id)
+        {
+        }
+    }
 
     private sealed class Transient : Entity;
 

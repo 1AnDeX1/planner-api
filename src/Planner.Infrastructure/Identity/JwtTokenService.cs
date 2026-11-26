@@ -19,18 +19,31 @@ namespace Planner.Infrastructure.Identity;
 /// as a SHA-256 hash, rotated on every use. Reuse of a rotated token outside the grace window is treated as theft and
 /// revokes every active token of the user (ADR 0004). Saves its own changes.
 /// </summary>
-public sealed class JwtTokenService(
-    IOptions<JwtOptions> jwtOptions,
-    IOptions<AuthOptions> authOptions,
-    AppDbContext db,
-    TimeProvider timeProvider) : ITokenService
+public sealed class JwtTokenService : ITokenService
 {
-    private static readonly JsonWebTokenHandler Handler = new();
+    private static readonly JsonWebTokenHandler _handler = new();
+
+    private readonly IOptions<JwtOptions> _jwtOptions;
+    private readonly IOptions<AuthOptions> _authOptions;
+    private readonly AppDbContext _db;
+    private readonly TimeProvider _timeProvider;
+
+    public JwtTokenService(
+        IOptions<JwtOptions> jwtOptions,
+        IOptions<AuthOptions> authOptions,
+        AppDbContext db,
+        TimeProvider timeProvider)
+    {
+        _jwtOptions = jwtOptions;
+        _authOptions = authOptions;
+        _db = db;
+        _timeProvider = timeProvider;
+    }
 
     public AccessToken CreateAccessToken(UserInfo user)
     {
-        var jwt = jwtOptions.Value;
-        var now = timeProvider.GetUtcNow();
+        var jwt = _jwtOptions.Value;
+        var now = _timeProvider.GetUtcNow();
         var expiresAt = now.AddMinutes(jwt.AccessTokenMinutes);
 
         var descriptor = new SecurityTokenDescriptor
@@ -51,23 +64,23 @@ public sealed class JwtTokenService(
                 SecurityAlgorithms.HmacSha256),
         };
 
-        return new AccessToken(Handler.CreateToken(descriptor), expiresAt);
+        return new AccessToken(_handler.CreateToken(descriptor), expiresAt);
     }
 
     public async Task<IssuedRefreshToken> IssueRefreshTokenAsync(Guid userId, CancellationToken ct)
     {
         var (raw, token) = NewRefreshToken(userId);
-        db.RefreshTokens.Add(token);
-        await db.SaveChangesAsync(ct);
+        _db.RefreshTokens.Add(token);
+        await _db.SaveChangesAsync(ct);
         return new IssuedRefreshToken(raw, token.ExpiresAt);
     }
 
     public async Task<Result<RotatedRefreshToken>> RotateRefreshTokenAsync(string rawValue, CancellationToken ct)
     {
-        var now = timeProvider.GetUtcNow();
+        var now = _timeProvider.GetUtcNow();
         var hash = Hash(rawValue);
 
-        var current = await db.RefreshTokens.AsNoTracking().FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
+        var current = await _db.RefreshTokens.AsNoTracking().FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
         if (current is null)
         {
             return InvalidToken();
@@ -76,7 +89,7 @@ public sealed class JwtTokenService(
         if (current.RevokedAt is { } revokedAt)
         {
             // A token that was rotated and is shown again after the grace window has leaked (or is being replayed).
-            var grace = TimeSpan.FromSeconds(authOptions.Value.RefreshReuseGraceSeconds);
+            var grace = TimeSpan.FromSeconds(_authOptions.Value.RefreshReuseGraceSeconds);
             if (current.ReplacedById is not null && now - revokedAt > grace)
             {
                 await RevokeAllAsync(current.UserId, now, ct);
@@ -93,10 +106,10 @@ public sealed class JwtTokenService(
         // The successor is written first (the old row points at it), then the old token is claimed atomically:
         // of two concurrent refreshes exactly one wins, the other removes its successor and fails.
         var (raw, successor) = NewRefreshToken(current.UserId);
-        db.RefreshTokens.Add(successor);
-        await db.SaveChangesAsync(ct);
+        _db.RefreshTokens.Add(successor);
+        await _db.SaveChangesAsync(ct);
 
-        var claimed = await db.RefreshTokens
+        var claimed = await _db.RefreshTokens
             .Where(t => t.Id == current.Id && t.RevokedAt == null)
             .ExecuteUpdateAsync(
                 set => set.SetProperty(t => t.RevokedAt, now).SetProperty(t => t.ReplacedById, successor.Id),
@@ -104,8 +117,8 @@ public sealed class JwtTokenService(
 
         if (claimed == 0)
         {
-            await db.RefreshTokens.Where(t => t.Id == successor.Id).ExecuteDeleteAsync(ct);
-            db.Entry(successor).State = EntityState.Detached;
+            await _db.RefreshTokens.Where(t => t.Id == successor.Id).ExecuteDeleteAsync(ct);
+            _db.Entry(successor).State = EntityState.Detached;
             return InvalidToken();
         }
 
@@ -114,22 +127,22 @@ public sealed class JwtTokenService(
 
     public async Task RevokeRefreshTokenAsync(string rawValue, CancellationToken ct)
     {
-        var now = timeProvider.GetUtcNow();
+        var now = _timeProvider.GetUtcNow();
         var hash = Hash(rawValue);
 
-        await db.RefreshTokens
+        await _db.RefreshTokens
             .Where(t => t.TokenHash == hash && t.RevokedAt == null)
             .ExecuteUpdateAsync(set => set.SetProperty(t => t.RevokedAt, now), ct);
     }
 
     private Task<int> RevokeAllAsync(Guid userId, DateTimeOffset now, CancellationToken ct)
-        => db.RefreshTokens
+        => _db.RefreshTokens
             .Where(t => t.UserId == userId && t.RevokedAt == null)
             .ExecuteUpdateAsync(set => set.SetProperty(t => t.RevokedAt, now), ct);
 
     private (string Raw, RefreshToken Token) NewRefreshToken(Guid userId)
     {
-        var now = timeProvider.GetUtcNow();
+        var now = _timeProvider.GetUtcNow();
         var raw = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
         return (raw, new RefreshToken
@@ -138,7 +151,7 @@ public sealed class JwtTokenService(
             UserId = userId,
             TokenHash = Hash(raw),
             CreatedAt = now,
-            ExpiresAt = now.AddDays(authOptions.Value.RefreshTokenDays),
+            ExpiresAt = now.AddDays(_authOptions.Value.RefreshTokenDays),
         });
     }
 

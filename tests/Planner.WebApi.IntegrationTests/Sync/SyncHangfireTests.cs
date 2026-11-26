@@ -9,16 +9,23 @@ namespace Planner.WebApi.IntegrationTests.Sync;
 /// The whole way with the real job server: the request is answered at once, Hangfire picks the job up in the same process, and the run
 /// shows its progress through the API. Nothing here is replaced.
 /// </summary>
-public class SyncHangfireTests(HangfireApiFactory factory) : IClassFixture<HangfireApiFactory>
+public class SyncHangfireTests : IClassFixture<HangfireApiFactory>
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
+
+    private readonly HangfireApiFactory _factory;
+
+    public SyncHangfireTests(HangfireApiFactory factory)
+    {
+        _factory = factory;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [DockerFact]
     public async Task StartSync_IsAnsweredAtOnce_AndTheRunEndsInTheBackground()
     {
-        var world = await SyncWorld.SetUpAsync(factory, "SMALL");
+        var world = await SyncWorld.SetUpAsync(_factory, "SMALL");
 
         var response = await world.StartSyncAsync("full");
 
@@ -37,24 +44,9 @@ public class SyncHangfireTests(HangfireApiFactory factory) : IClassFixture<Hangf
         run.GetProperty("errorCode").ValueKind.ShouldBe(JsonValueKind.Null);
 
         // The id of the Hangfire job was remembered, and the data is in.
-        var jobId = await factory.QueryAsync(db => db.SyncRuns.Where(r => r.Id == runId).Select(r => r.HangfireJobId).SingleAsync(Ct));
+        var jobId = await _factory.QueryAsync(db => db.SyncRuns.Where(r => r.Id == runId).Select(r => r.HangfireJobId).SingleAsync(Ct));
         jobId.ShouldNotBeNullOrWhiteSpace();
-        (await factory.QueryAsync(db => db.Issues.CountAsync(issue => issue.ProjectId == world.ProjectId, Ct))).ShouldBe(Truth.Completed("SMALL").Count);
-    }
-
-    [DockerFact]
-    public async Task ARecomputationAskedForByAChangeOfRoles_IsAlsoDoneByTheJobServer()
-    {
-        var world = await SyncWorld.SetUpAsync(factory, "SMALL");
-        (await WaitForEndAsync(world, await world.StartSyncAcceptedAsync("full"))).ShouldBe("succeeded");
-
-        using var statuses = await world.GetJsonAsync("/statuses");
-        var codeReview = statuses.RootElement.EnumerateArray().Single(status => status.GetProperty("name").GetString() == "Code Review").GetProperty("id").GetGuid();
-        var response = await world.SendAsync(HttpMethod.Put, "/status-mapping", new { statuses = new[] { new { statusId = codeReview, role = "inWork" } } });
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-        var recomputeId = await WaitForRunAsync(world, kind: "recompute");
-        (await WaitForEndAsync(world, recomputeId)).ShouldBe("succeeded");
+        (await _factory.QueryAsync(db => db.Issues.CountAsync(issue => issue.ProjectId == world.ProjectId, Ct))).ShouldBe(Truth.Completed("SMALL").Count);
     }
 
     private static async Task<string> WaitForEndAsync(SyncWorld world, Guid runId)
@@ -78,23 +70,4 @@ public class SyncHangfireTests(HangfireApiFactory factory) : IClassFixture<Hangf
         }
     }
 
-    private static async Task<Guid> WaitForRunAsync(SyncWorld world, string kind)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        timeout.CancelAfter(Timeout);
-
-        while (true)
-        {
-            using var runs = await world.GetJsonAsync("/sync-runs");
-            foreach (var item in runs.RootElement.GetProperty("items").EnumerateArray())
-            {
-                if (item.GetProperty("kind").GetString() == kind)
-                {
-                    return item.GetProperty("id").GetGuid();
-                }
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(300), timeout.Token);
-        }
-    }
 }

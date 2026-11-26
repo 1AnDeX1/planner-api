@@ -8,9 +8,14 @@ using Planner.WebApi.Mapping;
 
 namespace Planner.WebApi.IntegrationTests;
 
-public class ErrorMappingTests(PlannerApiFactory factory) : IClassFixture<PlannerApiFactory>
+public class ErrorMappingTests : IClassFixture<PlannerApiFactory>
 {
-    private readonly HttpClient _client = factory.CreateClient();
+    public ErrorMappingTests(PlannerApiFactory factory)
+    {
+        _client = factory.CreateClient();
+    }
+
+    private readonly HttpClient _client;
 
     [Fact]
     public async Task NotFound_ReturnsProblemDetails404WithCodeAndTraceId()

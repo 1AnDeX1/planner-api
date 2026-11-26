@@ -11,6 +11,14 @@
     <PackageReference Include="Shouldly" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Testcontainers.PostgreSql" />
+
+    <!-- The service that extracts concepts (plan 14) is imitated: no test ever reaches api.anthropic.com. -->
+    <PackageReference Include="WireMock.Net" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- WireMock.Net brings an old Microsoft.AspNetCore.WebUtilities (a known vulnerability); the shared framework supplies the current one instead. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <ItemGroup>

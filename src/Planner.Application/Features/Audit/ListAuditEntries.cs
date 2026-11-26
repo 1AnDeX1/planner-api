@@ -31,9 +31,7 @@ public static class AuditVisibility
     [
         AuditActions.ProjectCreated,
         AuditActions.ProjectDeleted,
-        AuditActions.StatusMappingChanged,
         AuditActions.ComplexityMappingChanged,
-        AuditActions.CalendarChanged,
         AuditActions.ParametersChanged,
         AuditActions.MemberAdded,
         AuditActions.MemberRoleChanged,
@@ -68,19 +66,26 @@ public sealed class ListAuditEntriesValidator : AbstractValidator<ListAuditEntri
     }
 }
 
-public sealed class ListAuditEntriesHandler(
-    IProjectAccess access,
-    IAuditQueries queries) : IQueryHandler<ListAuditEntriesQuery, PagedResult<AuditEntryDto>>
+public sealed class ListAuditEntriesHandler : IQueryHandler<ListAuditEntriesQuery, PagedResult<AuditEntryDto>>
 {
+    private readonly IProjectAccess _access;
+    private readonly IAuditQueries _queries;
+
+    public ListAuditEntriesHandler(IProjectAccess access, IAuditQueries queries)
+    {
+        _access = access;
+        _queries = queries;
+    }
+
     public async Task<Result<PagedResult<AuditEntryDto>>> HandleAsync(ListAuditEntriesQuery query, CancellationToken ct)
     {
-        var teamLead = await access.RequireTeamLeadAsync(query.ProjectId, ct);
+        var teamLead = await _access.RequireTeamLeadAsync(query.ProjectId, ct);
         if (teamLead.IsFailure)
         {
             return teamLead.Error!;
         }
 
-        return Result.Success(await queries.ListAsync(
+        return Result.Success(await _queries.ListAsync(
             query.ProjectId,
             AuditVisibility.ProjectActions,
             query.Action,

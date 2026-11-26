@@ -6,13 +6,20 @@ using Planner.Infrastructure.IntegrationTests.Support;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
-public class IdentityServiceTests(PostgresFixture postgres)
+public class IdentityServiceTests
 {
     private const string Password = "correct horse battery";
 
+    private readonly PostgresFixture _postgres;
+
+    public IdentityServiceTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private async Task<(InfrastructureHarness Harness, string ConnectionString)> StartAsync()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         return (InfrastructureHarness.Create(connectionString), connectionString);
     }
 

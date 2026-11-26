@@ -9,32 +9,29 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary><c>GET /projects/{id}/forecast-parameters</c>: who may read it, what it says, that its bounds are the ones <c>PATCH</c> enforces, and that it writes nothing.</summary>
 [Collection(AdminTestGroup.Name)]
-public class ForecastParametersReadApiTests(AdminFixture fixture)
+public class ForecastParametersReadApiTests
 {
+    private readonly AdminFixture _fixture;
+
+    public ForecastParametersReadApiTests(AdminFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private const string Forbidden = "project.team_lead_required";
     private const string Path = "/forecast-parameters";
 
-    private static readonly string[] BoundFields = ["min", "max", "minExclusive", "maxExclusive", "nullable", "mustBeLessThan", "mustNotExceed"];
+    private static readonly string[] BoundFields = ["min", "max", "minExclusive", "maxExclusive", "mustBeLessThan"];
 
-    /// <summary>The values of a project (the nested <c>omega</c> of the project and of <c>/meta</c>) as the flat keys of the new answer.</summary>
-    private static SortedDictionary<string, double?> Flatten(JsonElement nested)
+    /// <summary>The numeric values of a project (the project and <c>/meta</c> show them next to <c>textMode</c>, which is not a number) as the keys of the answer.</summary>
+    private static SortedDictionary<string, double?> Flatten(JsonElement parameters)
     {
         var flat = new SortedDictionary<string, double?>(StringComparer.Ordinal);
-        foreach (var property in nested.EnumerateObject())
+        foreach (var property in parameters.EnumerateObject().Where(property => property.Value.ValueKind == JsonValueKind.Number))
         {
-            if (property.Value.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var child in property.Value.EnumerateObject())
-                {
-                    flat[$"{property.Name}.{child.Name}"] = child.Value.GetDouble();
-                }
-            }
-            else
-            {
-                flat[property.Name] = property.Value.ValueKind == JsonValueKind.Null ? null : property.Value.GetDouble();
-            }
+            flat[property.Name] = property.Value.GetDouble();
         }
 
         return flat;
@@ -47,41 +44,15 @@ public class ForecastParametersReadApiTests(AdminFixture fixture)
 
     private static string[] Keys(JsonElement map) => [.. map.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal)];
 
-    /// <summary>A body for PATCH from flat keys: <c>omega.*</c> go inside <c>omega</c>.</summary>
+    /// <summary>A body for PATCH from the keys of the answer.</summary>
     private static Dictionary<string, object?> Nested(IEnumerable<KeyValuePair<string, object?>> flat)
-    {
-        var body = new Dictionary<string, object?>(StringComparer.Ordinal);
-        var omega = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var (key, value) in flat)
-        {
-            if (key.StartsWith("omega.", StringComparison.Ordinal))
-            {
-                omega[key["omega.".Length..]] = value;
-            }
-            else
-            {
-                body[key] = value;
-            }
-        }
-
-        if (omega.Count > 0)
-        {
-            body["omega"] = omega;
-        }
-
-        return body;
-    }
+        => new(flat, StringComparer.Ordinal);
 
     /// <summary>Whether the property of <see cref="ForecastParameters"/> behind the key is an integer (PATCH takes only whole numbers for it).</summary>
     private static bool IsInteger(string key)
     {
-        if (key.StartsWith("omega.", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
         var property = typeof(ForecastParameters).GetProperty(char.ToUpperInvariant(key[0]) + key[1..])!;
-        return (Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType) == typeof(int);
+        return property.PropertyType == typeof(int) || property.PropertyType == typeof(long);
     }
 
     /// <summary>The value just outside one side of a bound: the edge itself when the bound is exclusive, else one step beyond it (whole numbers for integers).</summary>
@@ -101,7 +72,7 @@ public class ForecastParametersReadApiTests(AdminFixture fixture)
         return lower ? Math.BitDecrement(edge) : Math.BitIncrement(edge);
     }
 
-    private async Task<SyncWorld> NewWorldAsync() => await SyncWorld.SetUpAsync(fixture.Factory, "SMALL");
+    private async Task<SyncWorld> NewWorldAsync() => await SyncWorld.SetUpAsync(_fixture.Factory, "SMALL");
 
     // ---- who may read it
 
@@ -133,65 +104,86 @@ public class ForecastParametersReadApiTests(AdminFixture fixture)
     // ---- the shape
 
     [DockerFact]
-    public async Task Get_ReturnsEngineValuesDefaultsActiveKeysAndBounds_OnOneSetOfKeys()
+    public async Task Get_ReturnsEngineValuesDefaultsBoundsAndTheTextMode_OnOneSetOfKeys()
     {
         var world = await NewWorldAsync();
 
         using var answer = await (await world.SendAsync(HttpMethod.Get, Path)).ExpectAsync(HttpStatusCode.OK);
         var root = answer.RootElement;
 
-        root.EnumerateObject().Select(property => property.Name).ShouldBe(["engine", "parameters", "defaults", "activeInCurrentEngine", "bounds"]);
+        root.EnumerateObject().Select(property => property.Name).ShouldBe(
+            ["engine", "parameters", "defaults", "bounds", "textMode", "defaultTextMode", "availableTextModes", "textIndex"]);
 
         // The engine and the defaults are those of /meta; the values are those of the project.
         using var meta = await (await SyncWorld.SendAsync(world.Client, HttpMethod.Get, "/api/v1/meta", null)).ExpectAsync(HttpStatusCode.OK);
+        root.GetProperty("engine").GetString().ShouldBe("cluster");
         root.GetProperty("engine").GetString().ShouldBe(meta.RootElement.GetProperty("engine").GetString());
         Values(root.GetProperty("defaults")).ShouldBe(Flatten(meta.RootElement.GetProperty("forecastParameterDefaults")));
 
         using var project = await world.GetJsonAsync(string.Empty);
         Values(root.GetProperty("parameters")).ShouldBe(Flatten(project.RootElement.GetProperty("forecastParameters")));
 
-        // One set of keys in all four maps: the 27 keys of the parameters, omega flattened as omega.<weight>.
+        // One set of keys in the three maps: the numeric keys of the parameters.
         var keys = Keys(root.GetProperty("parameters"));
         keys.Length.ShouldBe(ForecastParameterRules.All.Count);
         keys.ShouldBe([.. ForecastParameterRules.All.Select(rule => rule.Key).Order(StringComparer.Ordinal)]);
         Keys(root.GetProperty("defaults")).ShouldBe(keys);
-        Keys(root.GetProperty("activeInCurrentEngine")).ShouldBe(keys);
         Keys(root.GetProperty("bounds")).ShouldBe(keys);
 
-        // Numbers are numbers; tauDays has a value in a fresh project; the booleans are booleans; every bound has the same fields.
-        root.GetProperty("parameters").GetProperty("k").GetInt32().ShouldBe(10);
-        root.GetProperty("parameters").GetProperty("tauDays").GetInt32().ShouldBe(365);
-        root.GetProperty("activeInCurrentEngine").EnumerateObject().All(property => property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False).ShouldBeTrue();
+        // Numbers are numbers; every bound has the same fields.
+        root.GetProperty("parameters").GetProperty("nMin").GetInt32().ShouldBe(5);
+        root.GetProperty("parameters").GetProperty("alphaText").GetDouble().ShouldBe(0.6);
+        root.GetProperty("parameters").GetProperty("seed").GetInt64().ShouldBe(42);
         foreach (var bound in root.GetProperty("bounds").EnumerateObject())
         {
             bound.Value.EnumerateObject().Select(field => field.Name).ShouldBe(BoundFields, ignoreOrder: true, $"fields of {bound.Name}");
         }
 
-        // The keys the current engine reads are the ones PATCH names as active (omega as a whole).
-        var active = root.GetProperty("activeInCurrentEngine").EnumerateObject().Where(property => property.Value.GetBoolean())
-            .Select(property => property.Name.Split('.')[0]).Distinct().Order(StringComparer.Ordinal).ToArray();
+        // The text mode: words by default, claude only when the server has a key (the tests run without one).
+        root.GetProperty("textMode").GetString().ShouldBe("words");
+        root.GetProperty("defaultTextMode").GetString().ShouldBe("words");
+        root.GetProperty("availableTextModes").EnumerateArray().Select(mode => mode.GetString()).ShouldBe(["words"]);
+        meta.RootElement.GetProperty("availableTextModes").EnumerateArray().Select(mode => mode.GetString()).ShouldBe(["words"]);
+        var index = root.GetProperty("textIndex");
+        index.GetProperty("mode").GetString().ShouldBe("words");
+        index.GetProperty("extracted").GetInt32().ShouldBe(0);
+        index.GetProperty("eligible").GetInt32().ShouldBe(0, "this project has not been imported yet");
+
+        // PATCH answers with the whole set of the parameters, the text mode included.
         using var patched = await (await world.SendAsync(HttpMethod.Patch, Path, new { })).ExpectAsync(HttpStatusCode.OK);
-        active.ShouldBe([.. patched.RootElement.GetProperty("activeInCurrentEngine").EnumerateArray().Select(key => key.GetString()!).Order(StringComparer.Ordinal)]);
+        patched.RootElement.GetProperty("textMode").GetString().ShouldBe("words");
+        patched.RootElement.TryGetProperty("activeInCurrentEngine", out _).ShouldBeFalse("every key of the cluster method is in use");
     }
 
     [DockerFact]
-    public async Task Get_FollowsAnUpdate_ValuesChange_DefaultsStay_NoDecayIsNull()
+    public async Task Get_FollowsAnUpdate_ValuesChange_DefaultsStay()
     {
         var world = await NewWorldAsync();
-        (await world.SendAsync(HttpMethod.Patch, Path, new { k = 5, tauDays = (int?)null, omega = new { text = 3 } })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await world.SendAsync(HttpMethod.Patch, Path, new { nMin = 8, sMin = 0.3, seed = -7 })).StatusCode.ShouldBe(HttpStatusCode.OK);
 
         using var answer = await (await world.SendAsync(HttpMethod.Get, Path)).ExpectAsync(HttpStatusCode.OK);
         var parameters = answer.RootElement.GetProperty("parameters");
         var defaults = answer.RootElement.GetProperty("defaults");
 
-        parameters.GetProperty("k").GetInt32().ShouldBe(5);
-        parameters.GetProperty("tauDays").ValueKind.ShouldBe(JsonValueKind.Null);
-        parameters.GetProperty("omega.text").GetDouble().ShouldBe(3);
-        parameters.GetProperty("omega.type").GetDouble().ShouldBe(1);
-        defaults.GetProperty("k").GetInt32().ShouldBe(10);
-        defaults.GetProperty("tauDays").GetInt32().ShouldBe(365);
-        defaults.GetProperty("omega.text").GetDouble().ShouldBe(2);
-        answer.RootElement.GetProperty("bounds").GetProperty("tauDays").GetProperty("nullable").GetBoolean().ShouldBeTrue();
+        parameters.GetProperty("nMin").GetInt32().ShouldBe(8);
+        parameters.GetProperty("sMin").GetDouble().ShouldBe(0.3);
+        parameters.GetProperty("seed").GetInt64().ShouldBe(-7);
+        parameters.GetProperty("alphaText").GetDouble().ShouldBe(0.6);
+        defaults.GetProperty("nMin").GetInt32().ShouldBe(5);
+        defaults.GetProperty("sMin").GetDouble().ShouldBe(0.2);
+        defaults.GetProperty("seed").GetInt64().ShouldBe(42);
+    }
+
+    [DockerFact]
+    public async Task Patch_TextModeClaude_WithoutAKeyOnTheServer_IsRefused()
+    {
+        var world = await NewWorldAsync();
+
+        await (await world.SendAsync(HttpMethod.Patch, Path, new { textMode = "claude" }))
+            .AssertProblemAsync(HttpStatusCode.BadRequest, "project.text_mode_unavailable", "textMode", "unavailable");
+
+        using var answer = await (await world.SendAsync(HttpMethod.Get, Path)).ExpectAsync(HttpStatusCode.OK);
+        answer.RootElement.GetProperty("textMode").GetString().ShouldBe("words");
     }
 
     // ---- the same rules as PATCH
@@ -219,12 +211,8 @@ public class ForecastParametersReadApiTests(AdminFixture fixture)
             }
         }
 
-        // Just outside the upper bound. A key that is bounded by another key (the minimum of the calibration) is refused with the code of
-        // that rule and on its own; the others are all in one body (the window above its maximum would hide the relation, so it is left out).
-        var related = bounds.Where(pair => pair.Value.GetProperty("mustNotExceed").ValueKind == JsonValueKind.String).Select(pair => pair.Key).ToArray();
-        related.ShouldBe(["calibrationMin"]);
-
-        var above = bounds.Where(pair => !related.Contains(pair.Key)).ToDictionary(
+        // Just outside the upper bound.
+        var above = bounds.ToDictionary(
             pair => pair.Key,
             pair => (object?)Outside(pair.Value, lower: false, integerKeys.Contains(pair.Key)));
         using (var refused = await (await world.SendAsync(HttpMethod.Patch, Path, Nested(above))).ExpectAsync(HttpStatusCode.BadRequest))
@@ -237,17 +225,20 @@ public class ForecastParametersReadApiTests(AdminFixture fixture)
             }
         }
 
-        var calibrationMax = bounds["calibrationMin"].GetProperty("max").GetInt64();
-        await (await world.SendAsync(HttpMethod.Patch, Path, new { calibrationMin = calibrationMax + 1 }))
-            .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "calibrationMin", "must_not_exceed_window");
-        bounds["calibrationMin"].GetProperty("mustNotExceed").GetString().ShouldBe("calibrationWindow");
+        // The relation: the medium risk threshold must stay below the high one.
+        bounds.Where(pair => pair.Value.GetProperty("mustBeLessThan").ValueKind == JsonValueKind.String).Select(pair => (pair.Key, pair.Value.GetProperty("mustBeLessThan").GetString()))
+            .ShouldBe([("riskMediumFrom", "riskHighFrom")]);
+        await (await world.SendAsync(HttpMethod.Patch, Path, new { riskMediumFrom = 0.6 }))
+            .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "riskMediumFrom", "must_be_less_than_high");
+        await (await world.SendAsync(HttpMethod.Patch, Path, new { alphaText = 0.5 }))
+            .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "alphaText", "must_sum_to_one");
     }
 
     [DockerFact]
     public async Task Get_Values_AreAcceptedByPatchAsTheyAre_AndChangeNothing()
     {
         var world = await NewWorldAsync();
-        (await world.SendAsync(HttpMethod.Patch, Path, new { k = 6, tauDays = (int?)null, omega = new { text = 0.5 } })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await world.SendAsync(HttpMethod.Patch, Path, new { nMin = 6, sMin = 0.3 })).StatusCode.ShouldBe(HttpStatusCode.OK);
         var before = await SnapshotAsync(world);
 
         using var answer = await (await world.SendAsync(HttpMethod.Get, Path)).ExpectAsync(HttpStatusCode.OK);
@@ -256,7 +247,7 @@ public class ForecastParametersReadApiTests(AdminFixture fixture)
                 property.Name,
                 property.Value.ValueKind == JsonValueKind.Null ? null : property.Value.GetDouble()));
 
-        // Sending back what was read (the keys nested as PATCH wants them) is a successful no-op: no version, no journal entry.
+        // Sending back what was read is a successful no-op: no version, no journal entry.
         (await world.SendAsync(HttpMethod.Patch, Path, Nested(current))).StatusCode.ShouldBe(HttpStatusCode.OK);
 
         (await SnapshotAsync(world)).ShouldBe(before);
@@ -266,11 +257,11 @@ public class ForecastParametersReadApiTests(AdminFixture fixture)
 
     /// <summary>What a write would change: the stored parameters, the versions, the version of the row itself (<c>xmin</c>) and the journal.</summary>
     private async Task<string[]> SnapshotAsync(SyncWorld world)
-        => await fixture.Factory.QueryAsync(async db =>
+        => await _fixture.Factory.QueryAsync(async db =>
         {
             var row = await db.Database.SqlQuery<string>(
                 $"""
-                 SELECT forecast_parameters::text || '|' || index_version || '|' || mapping_version || '|' || complexity_mapping_version || '|' || xmin::text || '|' || updated_at::text AS "Value"
+                 SELECT forecast_parameters::text || '|' || index_version || '|' || complexity_mapping_version || '|' || xmin::text || '|' || updated_at::text AS "Value"
                  FROM planner.project WHERE id = {world.ProjectId}
                  """).SingleAsync(Ct);
             var journal = await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM planner.audit_log WHERE project_id = {world.ProjectId}").SingleAsync(Ct);

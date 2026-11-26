@@ -7,6 +7,7 @@ namespace Planner.Domain.Forecasting.Model;
 public sealed class HistorySnapshot
 {
     private readonly Lazy<IReadOnlyDictionary<Guid, HistoricalIssue>> _byId;
+    private readonly Lazy<DateTimeOffset?> _newest;
 
     public HistorySnapshot(Guid projectId, int indexVersion, IReadOnlyList<HistoricalIssue> issues)
     {
@@ -18,6 +19,9 @@ public sealed class HistorySnapshot
         _byId = new Lazy<IReadOnlyDictionary<Guid, HistoricalIssue>>(
             () => issues.ToDictionary(issue => issue.Id),
             LazyThreadSafetyMode.ExecutionAndPublication);
+        _newest = new Lazy<DateTimeOffset?>(
+            () => issues.Count == 0 ? null : issues.Max(issue => issue.CompletedAt),
+            LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     public Guid ProjectId { get; }
@@ -25,6 +29,9 @@ public sealed class HistorySnapshot
     public int IndexVersion { get; }
 
     public IReadOnlyList<HistoricalIssue> Issues { get; }
+
+    /// <summary>The completion time of the newest issue; null for an empty history. A model built from the whole history is valid for every moment after it.</summary>
+    public DateTimeOffset? NewestCompletedAt => _newest.Value;
 
     public HistoricalIssue? Find(Guid id) => _byId.Value.GetValueOrDefault(id);
 }

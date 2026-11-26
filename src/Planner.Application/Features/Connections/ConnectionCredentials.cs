@@ -88,16 +88,23 @@ public interface IConnectionInfoFactory
     ConnectionInfo Create(TrackerConnection connection, TrackerCredentials credentials);
 }
 
-public sealed class ConnectionInfoFactory(ISecretProtector protector) : IConnectionInfoFactory
+public sealed class ConnectionInfoFactory : IConnectionInfoFactory
 {
     public const string CredentialsUnreadableCode = "connection.credentials_unreadable";
+
+    private readonly ISecretProtector _protector;
+
+    public ConnectionInfoFactory(ISecretProtector protector)
+    {
+        _protector = protector;
+    }
 
     public Result<ConnectionInfo> Create(TrackerConnection connection)
     {
         string json;
         try
         {
-            json = protector.Unprotect(connection.EncryptedCredentials);
+            json = _protector.Unprotect(connection.EncryptedCredentials);
         }
         catch (CryptographicException)
         {

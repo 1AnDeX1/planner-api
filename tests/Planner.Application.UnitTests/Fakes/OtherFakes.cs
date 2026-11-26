@@ -8,24 +8,43 @@ using Planner.Domain.Integrations;
 
 namespace Planner.Application.UnitTests.Fakes;
 
-internal sealed class FakeCurrentUser(Guid? userId = null) : ICurrentUser
+internal sealed class FakeCurrentUser : ICurrentUser
 {
-    public Guid? UserId { get; } = userId;
+    public FakeCurrentUser(Guid? userId = null)
+    {
+        UserId = userId;
+    }
+
+    public Guid? UserId { get; }
 
     public bool IsAuthenticated => UserId is not null;
 
     public Guid RequireUserId() => UserId ?? throw new InvalidOperationException("Not authenticated.");
 }
 
-internal sealed class FakeMeQueries(params MembershipDto[] memberships) : IMeQueries
+internal sealed class FakeMeQueries : IMeQueries
 {
+    private readonly MembershipDto[] _memberships;
+
+    public FakeMeQueries(params MembershipDto[] memberships)
+    {
+        _memberships = memberships;
+    }
+
     public Task<IReadOnlyList<MembershipDto>> GetMembershipsAsync(Guid userId, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<MembershipDto>>(memberships);
+        => Task.FromResult<IReadOnlyList<MembershipDto>>(_memberships);
 }
 
-internal sealed class FakeTrackerCatalog(params TrackerDescriptor[] trackers) : ITrackerCatalog
+internal sealed class FakeTrackerCatalog : ITrackerCatalog
 {
-    public IReadOnlyList<TrackerDescriptor> List() => trackers;
+    private readonly TrackerDescriptor[] _trackers;
+
+    public FakeTrackerCatalog(params TrackerDescriptor[] trackers)
+    {
+        _trackers = trackers;
+    }
+
+    public IReadOnlyList<TrackerDescriptor> List() => _trackers;
 
     public static FakeTrackerCatalog Default() => new(
         new TrackerDescriptor(TrackerType.Jira, false),

@@ -14,11 +14,18 @@ namespace Planner.WebApi.IntegrationTests.Forecasting;
 /// history is checked against <see cref="Truth"/> (what the generator built the data to be), not against a constant.
 /// </summary>
 [Collection(ForecastTestGroup.Name)]
-public class ForecastApiTests(ForecastFixture fixture)
+public class ForecastApiTests
 {
     private const string PrivateTitle = "Export download csv archive for the Zebra-Private-Project";
     private const string PrivateDescription = "Confidential description with the word quokkaquokka in it";
     private const string PrivateNote = "a very private note about the anomaly 7731";
+
+    private readonly ForecastFixture _fixture;
+
+    public ForecastApiTests(ForecastFixture fixture)
+    {
+        _fixture = fixture;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -30,14 +37,13 @@ public class ForecastApiTests(ForecastFixture fixture)
         issueType = "story",
         components = new[] { "export" },
         labels = new[] { "export", "files" },
-        complexity = 5,
         userEstimateMinutes = estimate,
     };
 
     private static string ForecastsUrl(SyncWorld world, string suffix = "") => $"/api/v1/projects/{world.ProjectId}/forecasts{suffix}";
 
     private Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, string? token, object? body = null)
-        => SyncWorld.SendAsync(fixture.Demo.Client, method, url, token, body);
+        => SyncWorld.SendAsync(_fixture.Demo.Client, method, url, token, body);
 
     private async Task<JsonDocument> CreateAsync(SyncWorld world, string token, object? body = null)
     {
@@ -69,7 +75,7 @@ public class ForecastApiTests(ForecastFixture fixture)
     {
         var truth = Truth.Of("DEMO");
 
-        var response = await SendAsync(HttpMethod.Post, ForecastsUrl(fixture.Demo), fixture.Demo.Token, ExportRequest());
+        var response = await SendAsync(HttpMethod.Post, ForecastsUrl(_fixture.Demo), _fixture.Demo.Token, ExportRequest());
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync(Ct));
         using var json = await response.ReadJsonAsync();
@@ -83,12 +89,22 @@ public class ForecastApiTests(ForecastFixture fixture)
         var p85 = root.GetProperty("p85Minutes").GetInt32();
         p15.ShouldBeLessThanOrEqualTo(p50);
         p50.ShouldBeLessThanOrEqualTo(p85);
-        root.GetProperty("source").GetString().ShouldBe("simple");
-        root.GetProperty("z").ValueKind.ShouldBe(JsonValueKind.Null);
-        root.GetProperty("breakdown").ValueKind.ShouldBe(JsonValueKind.Null);
-        root.GetProperty("calibration").GetProperty("applied").GetBoolean().ShouldBeFalse();
-        root.GetProperty("model").GetProperty("engine").GetString().ShouldBe("simple");
-        root.GetProperty("model").GetProperty("version").GetString().ShouldBe("simple-1.0");
+        root.GetProperty("source").GetString().ShouldBe("cluster");
+        foreach (var gone in new[] { "z", "breakdown", "calibration", "effectiveAnalogCount" })
+        {
+            root.TryGetProperty(gone, out _).ShouldBeFalse($"{gone} is gone with the earlier engine");
+        }
+
+        root.GetProperty("model").GetProperty("engine").GetString().ShouldBe("cluster");
+        root.GetProperty("model").GetProperty("version").GetString().ShouldBe("cluster-1.0");
+        root.GetProperty("textMode").GetProperty("requested").GetString().ShouldBe("words");
+        root.GetProperty("textMode").GetProperty("used").GetString().ShouldBe("words");
+        root.GetProperty("textMode").GetProperty("fallbackReason").ValueKind.ShouldBe(JsonValueKind.Null);
+        var cluster = root.GetProperty("cluster");
+        cluster.GetProperty("size").GetInt32().ShouldBeGreaterThanOrEqualTo(5);
+        cluster.GetProperty("similarity").GetDouble().ShouldBeInRange(0.2, 1.0);
+        cluster.GetProperty("merged").ValueKind.ShouldBeOneOf(JsonValueKind.True, JsonValueKind.False);
+        root.GetProperty("analogCount").GetInt32().ShouldBe(cluster.GetProperty("size").GetInt32(), "nothing was excluded");
         root.GetProperty("nominalCoverage").GetDouble().ShouldBe(0.7);
         root.GetProperty("abstain").ValueKind.ShouldBe(JsonValueKind.Null);
         root.GetProperty("previous").ValueKind.ShouldBe(JsonValueKind.Null);
@@ -97,27 +113,40 @@ public class ForecastApiTests(ForecastFixture fixture)
 
         var asOf = root.GetProperty("asOf").GetDateTimeOffset();
         var analogs = root.GetProperty("analogs").EnumerateArray().ToArray();
-        analogs.Length.ShouldBe(10);
-        analogs.Sum(a => a.GetProperty("weight").GetDouble()).ShouldBe(1.0, 1e-9);
+        analogs.Length.ShouldBe(Math.Min(10, cluster.GetProperty("size").GetInt32()));
+        analogs.Select(a => a.GetProperty("similarity").GetDouble()).ShouldBe(analogs.Select(a => a.GetProperty("similarity").GetDouble()).OrderDescending());
 
         var themed = 0;
         foreach (var analog in analogs)
         {
             var key = analog.GetProperty("key").GetString()!;
             var fact = truth.ByKey(key);
-            analog.GetProperty("activeMinutes").GetInt32().ShouldBe(fact.ActiveMinutes, key);
+            analog.GetProperty("targetMinutes").GetInt32().ShouldBe(fact.TargetMinutes!.Value, key);
+            analog.GetProperty("targetSource").GetString().ShouldBe(fact.TargetSource == Planner.Domain.Issues.TargetSource.Worklog ? "worklog" : "estimate", key);
             analog.GetProperty("completedAt").GetDateTimeOffset().ShouldBeLessThan(asOf, key);
             analog.GetProperty("url").GetString().ShouldNotBeNullOrEmpty();
+            analog.TryGetProperty("weight", out _).ShouldBeFalse("there are no weights: the analogs of a cluster count alike");
+            analog.TryGetProperty("distance", out _).ShouldBeFalse();
+            var why = analog.GetProperty("whySimilar");
+            foreach (var block in new[] { "text", "labels", "area" })
+            {
+                why.GetProperty(block).GetDouble().ShouldBeInRange(0.0, 1.0, $"{key} {block}");
+            }
+
             if (fact.Theme == "export")
             {
                 themed++;
-                analog.GetProperty("whySimilar").EnumerateArray()
-                    .Any(reason => reason.GetProperty("code").GetString() == "sharedComponent" && reason.GetProperty("value").GetString() == "export")
-                    .ShouldBeTrue($"{key} is of the theme and shares the component");
+                why.GetProperty("area").GetDouble().ShouldBe(1.0, 1e-9, $"{key} is of the theme and shares the component");
             }
         }
 
-        themed.ShouldBeGreaterThanOrEqualTo(7, "at least 7 of the 10 analogs come from the theme of the request");
+        themed.ShouldBeGreaterThanOrEqualTo((analogs.Length * 7) / 10, "most of the analogs come from the theme of the request");
+
+        // The answer says how many of the analogs rest on a logged time and how many on an estimate (no weighting by source: only the counts).
+        var sources = root.GetProperty("analogSources");
+        sources.GetProperty("worklog").GetInt32().ShouldBe(analogs.Count(a => a.GetProperty("targetSource").GetString() == "worklog"));
+        sources.GetProperty("estimate").GetInt32().ShouldBe(analogs.Count(a => a.GetProperty("targetSource").GetString() == "estimate"));
+        (sources.GetProperty("worklog").GetInt32() + sources.GetProperty("estimate").GetInt32()).ShouldBe(analogs.Length);
     }
 
     // ---- 20. refusals -----------------------------------------------------------------------------------------------------------
@@ -125,7 +154,18 @@ public class ForecastApiTests(ForecastFixture fixture)
     [DockerFact]
     public async Task CreateForecast_OnSmall_RefusesWithTooFewIssues()
     {
-        using var json = await CreateAsync(fixture.Small, fixture.Small.Token);
+        // A project of its own with the minimum at the largest value the validation allows, straight through the aggregate: 12 usable issues are never enough.
+        var world = await SyncWorld.SetUpAsync(_fixture.Factory, "SMALL");
+        await world.StartSyncAcceptedAsync("full");
+        await _fixture.ChangeProjectAsync(world.ProjectId, project =>
+            project.ChangeForecastParameters(ForecastParameters.Default with { NMin = 500 }, DateTimeOffset.UtcNow).ShouldBeTrue());
+        var theme = await _fixture.QueryAsync(db => db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == world.ProjectId && i.IsEligible)
+            .Select(i => new { i.Features!.IssueType, i.Features.Summary }).FirstAsync(Ct));
+
+        var response = await SendAsync(HttpMethod.Post, ForecastsUrl(world), world.Token, new { title = theme.Summary, issueType = theme.IssueType });
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync(Ct));
+        using var json = await response.ReadJsonAsync();
         var root = json.RootElement;
 
         root.GetProperty("status").GetString().ShouldBe("abstained");
@@ -133,13 +173,13 @@ public class ForecastApiTests(ForecastFixture fixture)
         root.GetProperty("source").ValueKind.ShouldBe(JsonValueKind.Null);
         root.GetProperty("confidence").ValueKind.ShouldBe(JsonValueKind.Null);
         root.GetProperty("risk").ValueKind.ShouldBe(JsonValueKind.Null);
+        root.GetProperty("cluster").ValueKind.ShouldBe(JsonValueKind.Null);
         root.GetProperty("analogs").GetArrayLength().ShouldBe(0);
-        root.GetProperty("effectiveAnalogCount").GetDouble().ShouldBe(0);
 
         var abstain = root.GetProperty("abstain");
         abstain.GetProperty("reason").GetString().ShouldBe("tooFewIssues");
-        abstain.GetProperty("usableIssueCount").GetInt32().ShouldBe(Truth.Eligible("SMALL").Count);
-        abstain.GetProperty("requiredIssueCount").GetInt32().ShouldBe(20);
+        abstain.GetProperty("analogCount").GetInt32().ShouldBeInRange(1, Truth.Eligible("SMALL").Count);
+        abstain.GetProperty("requiredIssueCount").GetInt32().ShouldBe(500);
         var nearest = abstain.GetProperty("nearest").EnumerateArray().ToArray();
         nearest.Length.ShouldBeInRange(1, 5);
         nearest.Select(n => n.GetProperty("similarity").GetDouble()).ShouldBe(nearest.Select(n => n.GetProperty("similarity").GetDouble()).OrderDescending());
@@ -147,55 +187,74 @@ public class ForecastApiTests(ForecastFixture fixture)
     }
 
     [DockerFact]
+    public async Task CreateForecast_ForATypeNoIssueHas_RefusesWithNoHistory_EvenOnDemo()
+    {
+        using var json = await CreateAsync(_fixture.Demo, _fixture.Demo.Token, new { title = "Export download csv archive dump", issueType = "no-such-type" });
+
+        var abstain = json.RootElement.GetProperty("abstain");
+        abstain.GetProperty("reason").GetString().ShouldBe("noHistory");
+        abstain.GetProperty("analogCount").GetInt32().ShouldBe(0);
+        abstain.GetProperty("nearest").GetArrayLength().ShouldBe(0);
+    }
+
+    [DockerFact]
+    public async Task CreateForecast_ForANewIssueWithNothingInCommonWithTheType_RefusesWithNoSimilar()
+    {
+        // No word, label or component the history has seen: the vector of the new issue is empty.
+        List<string> labels = ["never-seen-label"];
+        List<string> components = ["never-seen-component"];
+        using var json = await CreateAsync(_fixture.Demo, _fixture.Demo.Token, new { title = "zzqq xxvv", issueType = "story", labels, components });
+
+        json.RootElement.GetProperty("status").GetString().ShouldBe("abstained");
+        json.RootElement.GetProperty("abstain").GetProperty("reason").GetString().ShouldBe("noSimilar");
+        json.RootElement.GetProperty("abstain").GetProperty("nearest").GetArrayLength().ShouldBe(0);
+    }
+
+    [DockerFact]
     public async Task CreateForecast_OnAProjectWithoutHistory_RefusesWithNoHistory()
     {
-        using var json = await CreateAsync(fixture.NoHistory, fixture.NoHistory.Token);
+        using var json = await CreateAsync(_fixture.NoHistory, _fixture.NoHistory.Token);
 
         json.RootElement.GetProperty("status").GetString().ShouldBe("abstained");
         var abstain = json.RootElement.GetProperty("abstain");
         abstain.GetProperty("reason").GetString().ShouldBe("noHistory");
-        abstain.GetProperty("usableIssueCount").GetInt32().ShouldBe(0);
+        abstain.GetProperty("analogCount").GetInt32().ShouldBe(0);
         abstain.GetProperty("nearest").GetArrayLength().ShouldBe(0);
     }
 
     [DockerFact]
     public async Task Recalculate_ExcludingEnoughIssues_EndsInATooFewIssuesRefusal()
     {
-        // A project of its own: the minimum is raised to the largest value the validation allows, straight through the aggregate.
-        var world = await SyncWorld.SetUpAsync(fixture.Factory, "DEMO");
-        using (var statuses = await world.GetJsonAsync("/statuses"))
-        {
-            var roles = statuses.RootElement.EnumerateArray().Where(s => s.GetProperty("inWorkflow").GetBoolean())
-                .Select(s => new { statusId = s.GetProperty("id").GetGuid(), role = s.GetProperty("suggestedRole").GetString() }).ToArray();
-            (await world.SendAsync(HttpMethod.Put, "/status-mapping", new { statuses = roles })).StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
-
+        // A project of its own. The first forecast shows how many analogs the cluster has; the minimum is then set to exactly that number,
+        // straight through the aggregate, so that excluding two of them is enough to end in a refusal.
+        var world = await SyncWorld.SetUpAsync(_fixture.Factory, "DEMO");
         await world.StartSyncAcceptedAsync("full");
-        await fixture.ChangeProjectAsync(world.ProjectId, project =>
-            project.ChangeForecastParameters(ForecastParameters.Default with { NMin = 500 }, DateTimeOffset.UtcNow).ShouldBeTrue());
+
+        using var probe = await CreateAsync(world, world.Token);
+        var count = probe.RootElement.GetProperty("analogCount").GetInt32();
+        count.ShouldBeGreaterThanOrEqualTo(5);
+        await _fixture.ChangeProjectAsync(world.ProjectId, project =>
+            project.ChangeForecastParameters(ForecastParameters.Default with { NMin = count }, DateTimeOffset.UtcNow).ShouldBeTrue());
 
         using var created = await CreateAsync(world, world.Token);
         created.RootElement.GetProperty("status").GetString().ShouldBe("ok");
+        created.RootElement.GetProperty("analogCount").GetInt32().ShouldBe(count);
         var id = created.RootElement.GetProperty("id").GetGuid();
-
-        var eligible = await fixture.QueryAsync(db => db.Issues.AsNoTracking()
-            .Where(i => i.ProjectId == world.ProjectId && i.IsEligible)
-            .OrderBy(i => i.ExternalKey).Select(i => i.Id).ToListAsync(Ct));
-        eligible.Count.ShouldBe(Truth.Eligible("DEMO").Count);
+        var excluded = created.RootElement.GetProperty("analogs").EnumerateArray().Take(2).Select(a => a.GetProperty("issueId").GetGuid()).ToArray();
 
         using var refused = await RecalculateAsync(
             world,
             world.Token,
             id,
-            new { excluded = eligible.Take(141).Select(issueId => new { issueId, reason = "other", note = (string?)null }).ToArray() });
+            new { excluded = excluded.Select(issueId => new { issueId, reason = "other", note = (string?)null }).ToArray() });
 
         refused.RootElement.GetProperty("status").GetString().ShouldBe("abstained");
         refused.RootElement.GetProperty("revision").GetInt32().ShouldBe(2);
         var abstain = refused.RootElement.GetProperty("abstain");
         abstain.GetProperty("reason").GetString().ShouldBe("tooFewIssues");
-        abstain.GetProperty("usableIssueCount").GetInt32().ShouldBe(eligible.Count - 141);
-        abstain.GetProperty("usableIssueCount").GetInt32().ShouldBe(499);
-        abstain.GetProperty("requiredIssueCount").GetInt32().ShouldBe(500);
+        abstain.GetProperty("analogCount").GetInt32().ShouldBe(count - 2);
+        abstain.GetProperty("requiredIssueCount").GetInt32().ShouldBe(count);
+        abstain.GetProperty("nearest").GetArrayLength().ShouldBe(5);
         refused.RootElement.GetProperty("previous").GetProperty("p50Minutes").GetInt32().ShouldBe(created.RootElement.GetProperty("p50Minutes").GetInt32());
 
         // GET gives the same answer.
@@ -205,26 +264,25 @@ public class ForecastApiTests(ForecastFixture fixture)
     // ---- 21. recalculation ---------------------------------------------------------------------------------------------------
 
     [DockerFact]
-    public async Task Recalculate_ExclusionHintAndForcedIssue_ChangeTheNumbers_AndGetReturnsTheSameJson()
+    public async Task Recalculate_ExclusionAndForcedIssue_ChangeTheNumbers_AndGetReturnsTheSameJson()
     {
-        using var created = await CreateAsync(fixture.Demo, fixture.Demo.Token);
+        using var created = await CreateAsync(_fixture.Demo, _fixture.Demo.Token);
         var id = created.RootElement.GetProperty("id").GetGuid();
         var analogs = created.RootElement.GetProperty("analogs").EnumerateArray().ToArray();
         var first = analogs[0].GetProperty("issueId").GetGuid();
-        var second = analogs[1].GetProperty("issueId").GetGuid();
-        var secondWeight = analogs[1].GetProperty("weight").GetDouble();
         var shown = analogs.Select(a => a.GetProperty("issueId").GetGuid()).ToHashSet();
-        var outsider = (await fixture.QueryAsync(db => db.Issues.AsNoTracking()
-            .Where(i => i.ProjectId == fixture.Demo.ProjectId && i.IsEligible).Select(i => i.Id).ToListAsync(Ct))).First(issue => !shown.Contains(issue));
+
+        // An issue of the same type that the user adds by hand (one of another type could not be an analog).
+        var outsider = (await _fixture.QueryAsync(db => db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == _fixture.Demo.ProjectId && i.IsEligible && i.Features!.IssueType == "story").Select(i => i.Id).ToListAsync(Ct))).First(issue => !shown.Contains(issue));
 
         using var revised = await RecalculateAsync(
-            fixture.Demo,
-            fixture.Demo.Token,
+            _fixture.Demo,
+            _fixture.Demo.Token,
             id,
             new
             {
                 excluded = new[] { new { issueId = first, reason = "anomaly", note = "one-off" } },
-                weightHints = new[] { new { issueId = second, hint = "more" } },
                 forced = new[] { outsider },
                 userEstimateMinutes = 240,
             });
@@ -239,48 +297,45 @@ public class ForecastApiTests(ForecastFixture fixture)
         previous.GetProperty("p85Minutes").GetInt32().ShouldBe(created.RootElement.GetProperty("p85Minutes").GetInt32());
         previous.GetProperty("riskLevel").GetString().ShouldBe(created.RootElement.GetProperty("risk").GetProperty("level").GetString());
 
+        // One analog out and one in: the count is the cluster minus the excluded plus the added.
+        root.GetProperty("analogCount").GetInt32().ShouldBe(created.RootElement.GetProperty("analogCount").GetInt32());
         var revisedAnalogs = root.GetProperty("analogs").EnumerateArray().ToArray();
         var excluded = revisedAnalogs.Single(a => a.GetProperty("issueId").GetGuid() == first);
         excluded.GetProperty("excluded").GetBoolean().ShouldBeTrue();
-        excluded.GetProperty("weight").GetDouble().ShouldBe(0.0);
         excluded.GetProperty("exclusionReason").GetString().ShouldBe("anomaly");
         excluded.GetProperty("exclusionNote").GetString().ShouldBe("one-off");
 
-        // The next issue by distance takes the place, and the one the user added is flagged.
-        revisedAnalogs.Length.ShouldBe(12);
+        // The one the user added is shown and flagged.
+        revisedAnalogs.Length.ShouldBeGreaterThanOrEqualTo(analogs.Length + 1);
         revisedAnalogs.Single(a => a.GetProperty("issueId").GetGuid() == outsider).GetProperty("addedManually").GetBoolean().ShouldBeTrue();
-        revisedAnalogs.Sum(a => a.GetProperty("weight").GetDouble()).ShouldBe(1.0, 1e-9);
-        var hinted = revisedAnalogs.Single(a => a.GetProperty("issueId").GetGuid() == second);
-        hinted.GetProperty("hint").GetString().ShouldBe("more");
-        hinted.GetProperty("weight").GetDouble().ShouldBeGreaterThan(secondWeight);
 
         // Reading it back is the same JSON as the answer of the recalculation.
-        JsonNode.DeepEquals(JsonNode.Parse(await GetRawAsync(fixture.Demo, fixture.Demo.Token, id)), JsonNode.Parse(root.GetRawText())).ShouldBeTrue();
+        JsonNode.DeepEquals(JsonNode.Parse(await GetRawAsync(_fixture.Demo, _fixture.Demo.Token, id)), JsonNode.Parse(root.GetRawText())).ShouldBeTrue();
 
         // The complete state, empty: every action is cancelled and the numbers of the first revision are back.
-        using var cancelled = await RecalculateAsync(fixture.Demo, fixture.Demo.Token, id, new { userEstimateMinutes = 300 });
+        using var cancelled = await RecalculateAsync(_fixture.Demo, _fixture.Demo.Token, id, new { userEstimateMinutes = 300 });
         var back = cancelled.RootElement;
         back.GetProperty("revision").GetInt32().ShouldBe(3);
-        foreach (var name in new[] { "p15Minutes", "p50Minutes", "p85Minutes" })
+        foreach (var name in new[] { "p15Minutes", "p50Minutes", "p85Minutes", "analogCount" })
         {
             back.GetProperty(name).GetInt32().ShouldBe(created.RootElement.GetProperty(name).GetInt32(), name);
         }
 
         back.GetProperty("analogs").EnumerateArray().Select(a => a.GetProperty("issueId").GetGuid())
             .ShouldBe(analogs.Select(a => a.GetProperty("issueId").GetGuid()));
-        back.GetProperty("analogs").EnumerateArray().ShouldAllBe(a => !a.GetProperty("excluded").GetBoolean() && !a.GetProperty("addedManually").GetBoolean() && a.GetProperty("hint").GetString() == "normal");
-        JsonNode.DeepEquals(JsonNode.Parse(await GetRawAsync(fixture.Demo, fixture.Demo.Token, id)), JsonNode.Parse(back.GetRawText())).ShouldBeTrue();
+        back.GetProperty("analogs").EnumerateArray().ShouldAllBe(a => !a.GetProperty("excluded").GetBoolean() && !a.GetProperty("addedManually").GetBoolean());
+        JsonNode.DeepEquals(JsonNode.Parse(await GetRawAsync(_fixture.Demo, _fixture.Demo.Token, id)), JsonNode.Parse(back.GetRawText())).ShouldBeTrue();
     }
 
     [DockerFact]
     public async Task Create_GetAndList_AgreeOnTheSameForecast()
     {
-        using var created = await CreateAsync(fixture.Demo, fixture.Demo.Token, ExportRequest("Export the quarterly archive"));
+        using var created = await CreateAsync(_fixture.Demo, _fixture.Demo.Token, ExportRequest("Export the quarterly archive"));
         var id = created.RootElement.GetProperty("id").GetGuid();
 
-        JsonNode.DeepEquals(JsonNode.Parse(await GetRawAsync(fixture.Demo, fixture.Demo.Token, id)), JsonNode.Parse(created.RootElement.GetRawText())).ShouldBeTrue();
+        JsonNode.DeepEquals(JsonNode.Parse(await GetRawAsync(_fixture.Demo, _fixture.Demo.Token, id)), JsonNode.Parse(created.RootElement.GetRawText())).ShouldBeTrue();
 
-        var list = await SendAsync(HttpMethod.Get, ForecastsUrl(fixture.Demo) + "?page=1&pageSize=100", fixture.Demo.Token);
+        var list = await SendAsync(HttpMethod.Get, ForecastsUrl(_fixture.Demo) + "?page=1&pageSize=100", _fixture.Demo.Token);
         list.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var listJson = await list.ReadJsonAsync();
         var item = listJson.RootElement.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetGuid() == id);
@@ -295,24 +350,24 @@ public class ForecastApiTests(ForecastFixture fixture)
     [DockerFact]
     public async Task Forecasts_WithoutAToken_AreUnauthorized()
     {
-        (await SendAsync(HttpMethod.Post, ForecastsUrl(fixture.Demo), null, ExportRequest())).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        (await SendAsync(HttpMethod.Get, ForecastsUrl(fixture.Demo), null)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        (await SendAsync(HttpMethod.Get, ForecastsUrl(fixture.Demo, $"/{Guid.NewGuid()}"), null)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        (await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/search?q=ab", null)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await SendAsync(HttpMethod.Post, ForecastsUrl(_fixture.Demo), null, ExportRequest())).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await SendAsync(HttpMethod.Get, ForecastsUrl(_fixture.Demo), null)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await SendAsync(HttpMethod.Get, ForecastsUrl(_fixture.Demo, $"/{Guid.NewGuid()}"), null)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/search?q=ab", null)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
 
     [DockerFact]
     public async Task Forecasts_OfAProjectOfSomebodyElse_AreProjectNotFound()
     {
-        var token = fixture.Stranger.AccessToken;
+        var token = _fixture.Stranger.AccessToken;
         var calls = new[]
         {
-            await SendAsync(HttpMethod.Post, ForecastsUrl(fixture.Demo), token, ExportRequest()),
-            await SendAsync(HttpMethod.Get, ForecastsUrl(fixture.Demo), token),
-            await SendAsync(HttpMethod.Get, ForecastsUrl(fixture.Demo, $"/{Guid.NewGuid()}"), token),
-            await SendAsync(HttpMethod.Post, ForecastsUrl(fixture.Demo, $"/{Guid.NewGuid()}/recalculate"), token, new { }),
-            await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/search?q=ab", token),
-            await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/{Guid.NewGuid()}", token),
+            await SendAsync(HttpMethod.Post, ForecastsUrl(_fixture.Demo), token, ExportRequest()),
+            await SendAsync(HttpMethod.Get, ForecastsUrl(_fixture.Demo), token),
+            await SendAsync(HttpMethod.Get, ForecastsUrl(_fixture.Demo, $"/{Guid.NewGuid()}"), token),
+            await SendAsync(HttpMethod.Post, ForecastsUrl(_fixture.Demo, $"/{Guid.NewGuid()}/recalculate"), token, new { }),
+            await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/search?q=ab", token),
+            await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/{Guid.NewGuid()}", token),
         };
 
         foreach (var call in calls)
@@ -327,30 +382,30 @@ public class ForecastApiTests(ForecastFixture fixture)
     public async Task AForecast_IsReadableAndChangeableByItsAuthorOnly_TeamLeadIncluded()
     {
         // A developer may forecast; the team lead cannot see it, and the developer cannot see the team lead's.
-        using var byDeveloper = await CreateAsync(fixture.Demo, fixture.Developer.AccessToken);
-        using var byLead = await CreateAsync(fixture.Demo, fixture.Demo.Token);
+        using var byDeveloper = await CreateAsync(_fixture.Demo, _fixture.Developer.AccessToken);
+        using var byLead = await CreateAsync(_fixture.Demo, _fixture.Demo.Token);
         var developerForecast = byDeveloper.RootElement.GetProperty("id").GetGuid();
         var leadForecast = byLead.RootElement.GetProperty("id").GetGuid();
 
-        foreach (var (token, foreign) in new[] { (fixture.Demo.Token, developerForecast), (fixture.Developer.AccessToken, leadForecast) })
+        foreach (var (token, foreign) in new[] { (_fixture.Demo.Token, developerForecast), (_fixture.Developer.AccessToken, leadForecast) })
         {
-            var read = await SendAsync(HttpMethod.Get, ForecastsUrl(fixture.Demo, $"/{foreign}"), token);
+            var read = await SendAsync(HttpMethod.Get, ForecastsUrl(_fixture.Demo, $"/{foreign}"), token);
             read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
             using (var json = await read.ReadJsonAsync())
             {
                 Code(json).ShouldBe("forecast.not_found");
             }
 
-            var recalculate = await SendAsync(HttpMethod.Post, ForecastsUrl(fixture.Demo, $"/{foreign}/recalculate"), token, new { });
+            var recalculate = await SendAsync(HttpMethod.Post, ForecastsUrl(_fixture.Demo, $"/{foreign}/recalculate"), token, new { });
             recalculate.StatusCode.ShouldBe(HttpStatusCode.NotFound);
             using var recalculated = await recalculate.ReadJsonAsync();
             Code(recalculated).ShouldBe("forecast.not_found");
         }
 
         // Each list holds the author's own forecasts only.
-        foreach (var (token, own, foreign) in new[] { (fixture.Demo.Token, leadForecast, developerForecast), (fixture.Developer.AccessToken, developerForecast, leadForecast) })
+        foreach (var (token, own, foreign) in new[] { (_fixture.Demo.Token, leadForecast, developerForecast), (_fixture.Developer.AccessToken, developerForecast, leadForecast) })
         {
-            var list = await SendAsync(HttpMethod.Get, ForecastsUrl(fixture.Demo) + "?pageSize=100", token);
+            var list = await SendAsync(HttpMethod.Get, ForecastsUrl(_fixture.Demo) + "?pageSize=100", token);
             using var json = await list.ReadJsonAsync();
             var ids = json.RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToArray();
             ids.ShouldContain(own);
@@ -358,7 +413,7 @@ public class ForecastApiTests(ForecastFixture fixture)
         }
 
         // And the foreign forecast was not touched.
-        JsonNode.Parse(await GetRawAsync(fixture.Demo, fixture.Developer.AccessToken, developerForecast))!["revision"]!.GetValue<int>().ShouldBe(1);
+        JsonNode.Parse(await GetRawAsync(_fixture.Demo, _fixture.Developer.AccessToken, developerForecast))!["revision"]!.GetValue<int>().ShouldBe(1);
     }
 
     // ---- 23. no leak of the future ----------------------------------------------------------------------------------------------
@@ -375,35 +430,35 @@ public class ForecastApiTests(ForecastFixture fixture)
         before.ShouldBeGreaterThanOrEqualTo(300);
         before.ShouldBeLessThan(completions.Length);
 
-        fixture.Factory.Time.Set(asOf);
+        _fixture.Factory.Time.Set(asOf);
         try
         {
-            using var json = await CreateAsync(fixture.Demo, fixture.Demo.Token);
+            using var json = await CreateAsync(_fixture.Demo, _fixture.Demo.Token);
             var root = json.RootElement;
 
             root.GetProperty("asOf").GetDateTimeOffset().ShouldBe(asOf);
             root.GetProperty("analogs").EnumerateArray()
                 .ShouldAllBe(a => a.GetProperty("completedAt").GetDateTimeOffset() < asOf);
             var id = root.GetProperty("id").GetGuid();
-            var usable = await fixture.QueryAsync(db => db.Predictions.AsNoTracking().Where(p => p.Id == id).Select(p => p.UsableIssueCount).SingleAsync(Ct));
-            usable.ShouldBe(before);
+            var analogCount = await _fixture.QueryAsync(db => db.Predictions.AsNoTracking().Where(p => p.Id == id).Select(p => p.AnalogCount).SingleAsync(Ct));
+            analogCount.ShouldBeLessThanOrEqualTo(before, "the analogs are a part of what was completed before the moment of the forecast");
 
             // A recalculation made today keeps the moment of the forecast: nothing newer gets in, and an issue completed later cannot be added.
-            fixture.Factory.Time.Set(null);
-            using var again = await RecalculateAsync(fixture.Demo, fixture.Demo.Token, id, new { });
+            _fixture.Factory.Time.Set(null);
+            using var again = await RecalculateAsync(_fixture.Demo, _fixture.Demo.Token, id, new { });
             again.RootElement.GetProperty("asOf").GetDateTimeOffset().ShouldBe(asOf);
             again.RootElement.GetProperty("analogs").EnumerateArray().ShouldAllBe(a => a.GetProperty("completedAt").GetDateTimeOffset() < asOf);
 
-            var later = await fixture.QueryAsync(db => db.Issues.AsNoTracking()
-                .Where(i => i.ProjectId == fixture.Demo.ProjectId && i.IsEligible && i.CompletedAt >= asOf).Select(i => i.Id).FirstAsync(Ct));
-            var rejected = await SendAsync(HttpMethod.Post, ForecastsUrl(fixture.Demo, $"/{id}/recalculate"), fixture.Demo.Token, new { forced = new[] { later } });
+            var later = await _fixture.QueryAsync(db => db.Issues.AsNoTracking()
+                .Where(i => i.ProjectId == _fixture.Demo.ProjectId && i.IsEligible && i.CompletedAt >= asOf).Select(i => i.Id).FirstAsync(Ct));
+            var rejected = await SendAsync(HttpMethod.Post, ForecastsUrl(_fixture.Demo, $"/{id}/recalculate"), _fixture.Demo.Token, new { forced = new[] { later } });
             rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
             using var problem = await rejected.ReadJsonAsync();
             problem.RootElement.GetProperty("errors").GetProperty("forced").EnumerateArray().Select(e => e.GetString()).ShouldBe(["completed_after_as_of"]);
         }
         finally
         {
-            fixture.Factory.Time.Set(null);
+            _fixture.Factory.Time.Set(null);
         }
     }
 
@@ -442,21 +497,21 @@ public class ForecastApiTests(ForecastFixture fixture)
     [DockerFact]
     public async Task Responses_NeverCarryAPerson_AndTheLogsAndAuditNeverCarryTheText()
     {
-        var mark = fixture.Factory.Logs.Mark();
-        using var created = await CreateAsync(fixture.Demo, fixture.Demo.Token, ExportRequest(PrivateTitle, PrivateDescription));
+        var mark = _fixture.Factory.Logs.Mark();
+        using var created = await CreateAsync(_fixture.Demo, _fixture.Demo.Token, ExportRequest(PrivateTitle, PrivateDescription));
         var id = created.RootElement.GetProperty("id").GetGuid();
         var firstAnalog = created.RootElement.GetProperty("analogs")[0].GetProperty("issueId").GetGuid();
         using var revised = await RecalculateAsync(
-            fixture.Demo,
-            fixture.Demo.Token,
+            _fixture.Demo,
+            _fixture.Demo.Token,
             id,
             new { excluded = new[] { new { issueId = firstAnalog, reason = "otherTechnology", note = PrivateNote } } });
 
-        var search = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/search?q=export", fixture.Demo.Token);
+        var search = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/search?q=export", _fixture.Demo.Token);
         using var searched = await search.ReadJsonAsync();
-        var details = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/{firstAnalog}", fixture.Demo.Token);
+        var details = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/{firstAnalog}", _fixture.Demo.Token);
         using var detailed = await details.ReadJsonAsync();
-        var list = await SendAsync(HttpMethod.Get, ForecastsUrl(fixture.Demo), fixture.Demo.Token);
+        var list = await SendAsync(HttpMethod.Get, ForecastsUrl(_fixture.Demo), _fixture.Demo.Token);
         using var listed = await list.ReadJsonAsync();
 
         foreach (var (name, document) in new[] { ("created", created), ("revised", revised), ("searched", searched), ("detailed", detailed), ("listed", listed) })
@@ -469,14 +524,14 @@ public class ForecastApiTests(ForecastFixture fixture)
         }
 
         // The log of the application: nothing of the text of the issue or of the note.
-        fixture.Factory.Logs.EventsSince(mark).ShouldNotContainSecrets(
+        _fixture.Factory.Logs.EventsSince(mark).ShouldNotContainSecrets(
             ("title", PrivateTitle),
             ("description", PrivateDescription),
             ("title word", "Zebra-Private-Project"),
             ("note", PrivateNote));
 
         // The audit log: the outcome and the ids, never the text.
-        var audit = await fixture.QueryAsync(db => db.AuditLog.AsNoTracking()
+        var audit = await _fixture.QueryAsync(db => db.AuditLog.AsNoTracking()
             .Where(entry => entry.TargetType == "prediction" && entry.TargetId == id.ToString())
             .OrderBy(entry => entry.Id).ToListAsync(Ct));
         audit.Select(entry => entry.Action).ShouldBe([AuditActions.PredictionCreated, AuditActions.AnalogExcluded, AuditActions.PredictionRecalculated]);
@@ -485,7 +540,7 @@ public class ForecastApiTests(ForecastFixture fixture)
         text.ShouldNotContain("quokka");
         text.ShouldNotContain("7731");
         text.ShouldNotContain("note");
-        audit.ShouldAllBe(entry => entry.ProjectId == fixture.Demo.ProjectId);
+        audit.ShouldAllBe(entry => entry.ProjectId == _fixture.Demo.ProjectId);
     }
 
     // ---- 25. search and details -----------------------------------------------------------------------------------------------
@@ -495,7 +550,7 @@ public class ForecastApiTests(ForecastFixture fixture)
     {
         var eligible = Truth.Eligible("DEMO").Select(truth => truth.Key).ToHashSet(StringComparer.Ordinal);
 
-        var response = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/search?q=DEMO-1", fixture.Demo.Token);
+        var response = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/search?q=DEMO-1", _fixture.Demo.Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var json = await response.ReadJsonAsync();
@@ -505,7 +560,7 @@ public class ForecastApiTests(ForecastFixture fixture)
         items.ShouldAllBe(i => eligible.Contains(i.GetProperty("key").GetString()!));
         foreach (var item in items)
         {
-            item.GetProperty("activeMinutes").GetInt32().ShouldBe(Truth.Of("DEMO").ByKey(item.GetProperty("key").GetString()!).ActiveMinutes);
+            item.GetProperty("targetMinutes").GetInt32().ShouldBe(Truth.Of("DEMO").ByKey(item.GetProperty("key").GetString()!).TargetMinutes!.Value);
             item.GetProperty("url").GetString().ShouldNotBeNullOrEmpty();
         }
 
@@ -521,7 +576,7 @@ public class ForecastApiTests(ForecastFixture fixture)
     {
         var eligible = Truth.Eligible("DEMO").Select(truth => truth.Key).ToHashSet(StringComparer.Ordinal);
 
-        var response = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/search?q={Uri.EscapeDataString("експорт")}&limit=7", fixture.Demo.Token);
+        var response = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/search?q={Uri.EscapeDataString("експорт")}&limit=7", _fixture.Demo.Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var json = await response.ReadJsonAsync();
@@ -536,7 +591,7 @@ public class ForecastApiTests(ForecastFixture fixture)
     [InlineData("", "required")]
     public async Task Search_TooShortQuery_IsAValidationError(string q, string code)
     {
-        var response = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/search?q={q}", fixture.Demo.Token);
+        var response = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/search?q={q}", _fixture.Demo.Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         using var json = await response.ReadJsonAsync();
@@ -545,52 +600,48 @@ public class ForecastApiTests(ForecastFixture fixture)
     }
 
     [DockerFact]
-    public async Task GetIssue_OfDemo_AgreesWithTheTruth_AndTheRolesOfTheMapping()
+    public async Task GetIssue_OfDemo_AgreesWithTheTruth_AndHasNoTimeline()
     {
-        var key = Truth.Eligible("DEMO").First(truth => truth.UsesHistoricalStatus).Key;
-        var found = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/search?q={key}&limit=1", fixture.Demo.Token);
+        var key = Truth.Eligible("DEMO").First(truth => truth.TargetSource == Planner.Domain.Issues.TargetSource.Worklog).Key;
+        var found = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/search?q={key}&limit=1", _fixture.Demo.Token);
         using var foundJson = await found.ReadJsonAsync();
         var id = foundJson.RootElement[0].GetProperty("issueId").GetGuid();
         foundJson.RootElement[0].GetProperty("key").GetString().ShouldBe(key);
 
-        var response = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/{id}", fixture.Demo.Token);
+        var response = await SendAsync(HttpMethod.Get, $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/{id}", _fixture.Demo.Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var json = await response.ReadJsonAsync();
         var root = json.RootElement;
         root.GetProperty("key").GetString().ShouldBe(key);
-        root.GetProperty("activeMinutes").GetInt32().ShouldBe(Truth.Of("DEMO").ByKey(key).ActiveMinutes);
+        var expected = Truth.Of("DEMO").ByKey(key);
+        root.GetProperty("targetMinutes").GetInt32().ShouldBe(expected.TargetMinutes!.Value);
+        root.GetProperty("targetSource").GetString().ShouldBe("worklog");
+        root.GetProperty("timeSpentMinutes").GetInt32().ShouldBe(expected.TargetMinutes!.Value);
         root.GetProperty("description").GetString()!.Length.ShouldBeLessThanOrEqualTo(4000);
-        root.GetProperty("episodes").GetInt32().ShouldBeGreaterThan(0);
 
-        using var statuses = await fixture.Demo.GetJsonAsync("/statuses");
-        var roleByName = statuses.RootElement.EnumerateArray().ToDictionary(s => s.GetProperty("name").GetString()!, s => s.GetProperty("role").GetString()!);
-        var timeline = root.GetProperty("timeline").EnumerateArray().ToArray();
-        timeline.Length.ShouldBeGreaterThan(0);
-        foreach (var item in timeline)
+        // There is no timeline, no episodes and no status of any kind any more (plan 13).
+        foreach (var gone in new[] { "timeline", "episodes", "activeMinutes", "reopened" })
         {
-            roleByName.TryGetValue(item.GetProperty("statusName").GetString()!, out var role).ShouldBeTrue("every status of the timeline is a status of the project");
-            item.GetProperty("role").GetString().ShouldBe(role);
+            root.TryGetProperty(gone, out _).ShouldBeFalse(gone);
         }
-
-        timeline.Select(i => i.GetProperty("startAt").GetDateTimeOffset()).ShouldBe(timeline.Select(i => i.GetProperty("startAt").GetDateTimeOffset()).Order());
     }
 
     [DockerFact]
     public async Task GetIssue_OfAnIssueThatCannotBeAnAnalog_IsIssueNotFound()
     {
         var ineligibleKey = Truth.Completed("DEMO").First(truth => truth.Category != Planner.Infrastructure.Trackers.Fake.Data.FakeIssueCategory.Eligible).Key;
-        var id = await fixture.QueryAsync(db => db.Issues.AsNoTracking()
-            .Where(i => i.ProjectId == fixture.Demo.ProjectId && i.ExternalKey == ineligibleKey).Select(i => i.Id).SingleAsync(Ct));
+        var id = await _fixture.QueryAsync(db => db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == _fixture.Demo.ProjectId && i.ExternalKey == ineligibleKey).Select(i => i.Id).SingleAsync(Ct));
 
         foreach (var url in new[]
                  {
-                     $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/{id}",
-                     $"/api/v1/projects/{fixture.Demo.ProjectId}/issues/{Guid.NewGuid()}",
-                     $"/api/v1/projects/{fixture.Small.ProjectId}/issues/{id}",
+                     $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/{id}",
+                     $"/api/v1/projects/{_fixture.Demo.ProjectId}/issues/{Guid.NewGuid()}",
+                     $"/api/v1/projects/{_fixture.Small.ProjectId}/issues/{id}",
                  })
         {
-            var token = url.Contains(fixture.Small.ProjectId.ToString(), StringComparison.Ordinal) ? fixture.Small.Token : fixture.Demo.Token;
+            var token = url.Contains(_fixture.Small.ProjectId.ToString(), StringComparison.Ordinal) ? _fixture.Small.Token : _fixture.Demo.Token;
             var response = await SendAsync(HttpMethod.Get, url, token);
             response.StatusCode.ShouldBe(HttpStatusCode.NotFound, url);
             using var json = await response.ReadJsonAsync();
@@ -603,6 +654,8 @@ public class ForecastApiTests(ForecastFixture fixture)
     public static TheoryData<string, string, string, string> InvalidCreateBodies() => new()
     {
         { "{}", "title", "required", "title missing" },
+        { """{ "title": "t" }""", "issueType", "required", "type missing" },
+        { """{ "title": "t", "issueType": "  " }""", "issueType", "required", "type blank" },
         { """{ "title": "   " }""", "title", "required", "title blank" },
         { """{ "title": "TITLE301" }""", "title", "too_long", "title too long" },
         { """{ "title": "t", "description": "DESC20001" }""", "description", "too_long", "description too long" },
@@ -611,11 +664,9 @@ public class ForecastApiTests(ForecastFixture fixture)
         { """{ "title": "t", "components": ["ITEM101"] }""", "components", "item_too_long", "component too long" },
         { """{ "title": "t", "labels": ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u"] }""", "labels", "too_many", "21 labels" },
         { """{ "title": "t", "labels": ["ITEM101"] }""", "labels", "item_too_long", "label too long" },
-        { """{ "title": "t", "complexity": 0 }""", "complexity", "out_of_range", "complexity 0" },
-        { """{ "title": "t", "complexity": 11 }""", "complexity", "out_of_range", "complexity 11" },
         { """{ "title": "t", "userEstimateMinutes": 0 }""", "userEstimateMinutes", "out_of_range", "estimate 0" },
         { """{ "title": "t", "userEstimateMinutes": 600001 }""", "userEstimateMinutes", "out_of_range", "estimate too large" },
-        { """{ "title": "t", "complexity": "five" }""", "complexity", "invalid_format", "complexity not a number" },
+        { """{ "title": "t", "userEstimateMinutes": "five" }""", "userEstimateMinutes", "invalid_format", "estimate not a number" },
     };
 
     private static string Expand(string body) => body
@@ -628,10 +679,10 @@ public class ForecastApiTests(ForecastFixture fixture)
     [MemberData(nameof(InvalidCreateBodies))]
     public async Task CreateForecast_InvalidBody_ReportsTheFieldAndTheCode(string body, string field, string code, string description)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, ForecastsUrl(fixture.Demo)) { Content = new StringContent(Expand(body), System.Text.Encoding.UTF8, "application/json") };
-        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", fixture.Demo.Token);
+        var request = new HttpRequestMessage(HttpMethod.Post, ForecastsUrl(_fixture.Demo)) { Content = new StringContent(Expand(body), System.Text.Encoding.UTF8, "application/json") };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _fixture.Demo.Token);
 
-        var response = await fixture.Demo.Client.SendAsync(request, Ct);
+        var response = await _fixture.Demo.Client.SendAsync(request, Ct);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, description);
         using var json = await response.ReadJsonAsync();
@@ -642,7 +693,7 @@ public class ForecastApiTests(ForecastFixture fixture)
     [DockerFact]
     public async Task Recalculate_InvalidBodies_ReportTheFieldAndTheCode()
     {
-        using var created = await CreateAsync(fixture.Demo, fixture.Demo.Token);
+        using var created = await CreateAsync(_fixture.Demo, _fixture.Demo.Token);
         var id = created.RootElement.GetProperty("id").GetGuid();
         var issue = created.RootElement.GetProperty("analogs")[0].GetProperty("issueId").GetGuid();
 
@@ -656,14 +707,12 @@ public class ForecastApiTests(ForecastFixture fixture)
             (new { excluded = new[] { new { issueId = issue, reason = "too_old", note = (string?)null } } }, "excluded", "invalid"),
             (new { excluded = new[] { new { issueId = issue, reason = "other", note = new string('n', 501) } } }, "excluded", "too_long"),
             (new { excluded = new[] { new { issueId = issue, reason = "other", note = (string?)null }, new { issueId = issue, reason = "other", note = (string?)null } } }, "excluded", "duplicate"),
-            (new { weightHints = new[] { new { issueId = issue, hint = "heavy" } } }, "weightHints", "invalid"),
-            (new { weightHints = new[] { new { issueId = issue, hint = "less" }, new { issueId = issue, hint = "more" } } }, "weightHints", "duplicate"),
             (new { userEstimateMinutes = 0 }, "userEstimateMinutes", "out_of_range"),
         };
 
         foreach (var (body, field, code) in cases)
         {
-            var response = await SendAsync(HttpMethod.Post, ForecastsUrl(fixture.Demo, $"/{id}/recalculate"), fixture.Demo.Token, body);
+            var response = await SendAsync(HttpMethod.Post, ForecastsUrl(_fixture.Demo, $"/{id}/recalculate"), _fixture.Demo.Token, body);
 
             response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, $"{field}: {code}");
             using var json = await response.ReadJsonAsync();
@@ -671,23 +720,22 @@ public class ForecastApiTests(ForecastFixture fixture)
         }
 
         // Nothing of it changed the forecast.
-        JsonNode.Parse(await GetRawAsync(fixture.Demo, fixture.Demo.Token, id))!["revision"]!.GetValue<int>().ShouldBe(1);
+        JsonNode.Parse(await GetRawAsync(_fixture.Demo, _fixture.Demo.Token, id))!["revision"]!.GetValue<int>().ShouldBe(1);
     }
 
     [DockerFact]
-    public async Task Recalculate_UnknownIdsInExcludedAndHints_AreIgnored_AndANewRevisionIsMade()
+    public async Task Recalculate_UnknownIdsInExcluded_AreIgnored_AndANewRevisionIsMade()
     {
-        using var created = await CreateAsync(fixture.Demo, fixture.Demo.Token);
+        using var created = await CreateAsync(_fixture.Demo, _fixture.Demo.Token);
         var id = created.RootElement.GetProperty("id").GetGuid();
 
         using var revised = await RecalculateAsync(
-            fixture.Demo,
-            fixture.Demo.Token,
+            _fixture.Demo,
+            _fixture.Demo.Token,
             id,
             new
             {
                 excluded = new[] { new { issueId = Guid.NewGuid(), reason = "anomaly", note = (string?)null } },
-                weightHints = new[] { new { issueId = Guid.NewGuid(), hint = "more" } },
                 userEstimateMinutes = 300,
             });
 

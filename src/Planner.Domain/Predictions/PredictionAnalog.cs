@@ -1,4 +1,5 @@
 using Planner.Domain.Forecasting.Model;
+using Planner.Domain.Issues;
 
 namespace Planner.Domain.Predictions;
 
@@ -20,37 +21,31 @@ public sealed class PredictionAnalog
         Guid analogIssueId,
         AnalogKind kind,
         int rank,
-        double distance,
         double similarity,
-        double weight,
-        int activeMinutes,
+        int targetMinutes,
+        TargetSource targetSource,
         int? originalEstimateMinutes,
         DateTimeOffset completedAt,
-        WeightHint weightHint,
         bool excludedByUser,
         ExclusionReason? exclusionReason,
         string? exclusionNote,
         bool addedManually,
-        IReadOnlyList<SimilarityReason> whySimilar,
-        FeatureContribution? contribution)
+        BlockSimilarity? whySimilar)
     {
         PredictionId = predictionId;
         AnalogIssueId = analogIssueId;
         Kind = kind;
         Rank = rank;
-        Distance = distance;
         Similarity = similarity;
-        Weight = weight;
-        ActiveMinutes = activeMinutes;
+        TargetMinutes = targetMinutes;
+        TargetSource = targetSource;
         OriginalEstimateMinutes = originalEstimateMinutes;
         CompletedAt = completedAt.ToUniversalTime();
-        WeightHint = weightHint;
         ExcludedByUser = excludedByUser;
         ExclusionReason = exclusionReason;
         ExclusionNote = exclusionNote;
         AddedManually = addedManually;
         WhySimilar = whySimilar;
-        Contribution = contribution;
     }
 
     public Guid PredictionId { get; private set; }
@@ -61,20 +56,17 @@ public sealed class PredictionAnalog
 
     public int Rank { get; private set; }
 
-    public double Distance { get; private set; }
-
+    /// <summary>The cosine between the new issue and this one.</summary>
     public double Similarity { get; private set; }
 
-    /// <summary>The normalized weight; 0 for an excluded analog and for a nearest issue.</summary>
-    public double Weight { get; private set; }
+    public int TargetMinutes { get; private set; }
 
-    public int ActiveMinutes { get; private set; }
+    /// <summary>Where <see cref="TargetMinutes"/> came from (a snapshot, like the minutes).</summary>
+    public TargetSource TargetSource { get; private set; }
 
     public int? OriginalEstimateMinutes { get; private set; }
 
     public DateTimeOffset CompletedAt { get; private set; }
-
-    public WeightHint WeightHint { get; private set; }
 
     public bool ExcludedByUser { get; private set; }
 
@@ -84,8 +76,6 @@ public sealed class PredictionAnalog
 
     public bool AddedManually { get; private set; }
 
-    public IReadOnlyList<SimilarityReason> WhySimilar { get; private set; } = [];
-
-    /// <summary>Null for a nearest issue.</summary>
-    public FeatureContribution? Contribution { get; private set; }
+    /// <summary>The cosines of the three blocks; null for a nearest issue and for an analog of the earlier engine.</summary>
+    public BlockSimilarity? WhySimilar { get; private set; }
 }

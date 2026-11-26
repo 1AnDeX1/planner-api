@@ -125,30 +125,6 @@ public abstract class TrackerAdapterContractTests
     }
 
     [Fact]
-    public async Task ListStatuses_KnownProject_ReturnsDistinctStatusesWithValidCategoriesAndConsecutivePositions()
-    {
-        var result = await CreateAdapter().ListStatusesAsync(ValidConnection, KnownProjectKey, Ct);
-
-        result.IsSuccess.ShouldBeTrue(result.Error?.Code);
-        result.Value.ShouldNotBeEmpty();
-        result.Value.Select(status => status.ExternalId).ShouldBeUnique();
-        result.Value.ShouldAllBe(status => Enum.IsDefined(status.Category) && !string.IsNullOrWhiteSpace(status.Name));
-
-        var positions = result.Value.Where(status => status.Position is not null).Select(status => status.Position!.Value).Order().ToArray();
-        positions.Zip(positions.Skip(1)).ShouldAllBe(pair => pair.Second == pair.First + 1);
-    }
-
-    [Fact]
-    public async Task ListStatuses_UnknownProject_IsNotFound()
-    {
-        var result = await CreateAdapter().ListStatusesAsync(ValidConnection, "NO-SUCH-PROJECT-KEY", Ct);
-
-        result.IsFailure.ShouldBeTrue();
-        result.Error!.Code.ShouldBe(TrackerErrors.NotFoundCode);
-        result.Error.Type.ShouldBe(ErrorType.NotFound);
-    }
-
-    [Fact]
     public void BuildIssueUrl_IsAbsoluteAndPointsAtTheIssue()
     {
         var url = CreateAdapter().BuildIssueUrl(ValidConnection, KnownProjectKey, $"{KnownProjectKey}-42");
@@ -201,7 +177,7 @@ public abstract class TrackerAdapterContractTests
         ids.ShouldNotBeEmpty();
         ids.ShouldBeUnique();
         issues.Select(issue => issue.ExternalId).Order().ShouldBe(ids.Order());
-        issues.ShouldAllBe(issue => issue.CurrentStatusCategory == TrackerCategory.Done);
+        issues.ShouldAllBe(issue => issue.IsDone && issue.CompletedAt != null);
     }
 
     [Fact]
@@ -282,7 +258,7 @@ public abstract class TrackerAdapterContractTests
         completed.ShouldNotContain(KnownOpenIssueId);
         result.IsSuccess.ShouldBeTrue(result.Error?.Code);
         var issue = result.Value.ShouldHaveSingleItem();
-        issue.CurrentStatusCategory.ShouldNotBe(TrackerCategory.Done);
+        issue.IsDone.ShouldBeFalse();
         AssertIssueInvariants(issue);
     }
 
@@ -386,8 +362,8 @@ public abstract class TrackerAdapterContractTests
         var foundOpen = await adapter.GetIssueByKeyAsync(ValidConnection, KnownProjectKey, open.Key, Ct);
         var foundCompleted = await adapter.GetIssueByKeyAsync(ValidConnection, KnownProjectKey, completed.Key, Ct);
 
-        foundOpen.Value.ShouldNotBeNull().CurrentStatusCategory.ShouldNotBe(TrackerCategory.Done);
-        foundCompleted.Value.ShouldNotBeNull().CurrentStatusCategory.ShouldBe(TrackerCategory.Done);
+        foundOpen.Value.ShouldNotBeNull().IsDone.ShouldBeFalse();
+        foundCompleted.Value.ShouldNotBeNull().IsDone.ShouldBeTrue();
     }
 
     [Fact]
@@ -548,9 +524,25 @@ public abstract class TrackerAdapterContractTests
         issue.BotAccountIds.ShouldNotBeNull(key);
         issue.Snapshot.ShouldNotBeNull(key);
         Enum.IsDefined(issue.SnapshotQuality).ShouldBeTrue(key);
-        Enum.IsDefined(issue.CurrentStatusCategory).ShouldBeTrue(key);
-        issue.CurrentStatus.ExternalId.ShouldNotBeNullOrWhiteSpace(key);
-        issue.InitialStatus.ExternalId.ShouldNotBeNullOrWhiteSpace(key);
+        // Done is the tracker's own flag; the completion date comes with it and only with it, and is not before the creation.
+        (issue.CompletedAt is not null).ShouldBe(issue.IsDone && issue.CompletedAt is not null, key);
+        if (issue.CompletedAt is { } completedAt)
+        {
+            issue.IsDone.ShouldBeTrue(key);
+            completedAt.Offset.ShouldBe(TimeSpan.Zero, key);
+            completedAt.ShouldBeGreaterThanOrEqualTo(issue.CreatedAt, key);
+        }
+
+        // The only time the tracker gives: the total logged and the estimate, in whole minutes above zero when present (nothing by author).
+        if (issue.TimeSpentMinutes is { } spent)
+        {
+            spent.ShouldBeGreaterThan(0, key);
+        }
+
+        if (issue.OriginalEstimateMinutes is { } estimate)
+        {
+            estimate.ShouldBeGreaterThan(0, key);
+        }
 
         // Instants are UTC (agreement C2) and the history is in order.
         issue.CreatedAt.Offset.ShouldBe(TimeSpan.Zero, key);
@@ -562,16 +554,6 @@ public abstract class TrackerAdapterContractTests
 
         issue.Changes.ShouldAllBe(change => TrackerFields.All.Contains(change.Field) && !string.IsNullOrEmpty(change.FieldId), key);
 
-        // The status chain: initial -> ... -> current, each step starting where the previous one ended.
-        var expectedFrom = issue.InitialStatus.ExternalId;
-        foreach (var move in issue.Changes.Where(change => change.Field == TrackerFields.Status))
-        {
-            move.FromId.ShouldBe(expectedFrom, key);
-            move.ToId.ShouldNotBeNullOrWhiteSpace(key);
-            expectedFrom = move.ToId!;
-        }
-
-        expectedFrom.ShouldBe(issue.CurrentStatus.ExternalId, key);
 
         // Assignee: an account id or null ("unassigned"); story points: an invariant number or null.
         issue.Changes.Where(change => change.Field == TrackerFields.Assignee)

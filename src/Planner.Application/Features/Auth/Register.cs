@@ -37,19 +37,27 @@ public sealed class RegisterValidator : AbstractValidator<RegisterCommand>
     }
 }
 
-public sealed class RegisterHandler(
-    IOptions<AuthOptions> options,
-    IIdentityService identity,
-    ITokenService tokens) : ICommandHandler<RegisterCommand, AuthResult>
+public sealed class RegisterHandler : ICommandHandler<RegisterCommand, AuthResult>
 {
+    private readonly IOptions<AuthOptions> _options;
+    private readonly IIdentityService _identity;
+    private readonly ITokenService _tokens;
+
+    public RegisterHandler(IOptions<AuthOptions> options, IIdentityService identity, ITokenService tokens)
+    {
+        _options = options;
+        _identity = identity;
+        _tokens = tokens;
+    }
+
     public async Task<Result<AuthResult>> HandleAsync(RegisterCommand command, CancellationToken ct)
     {
-        if (!options.Value.AllowRegistration)
+        if (!_options.Value.AllowRegistration)
         {
             return Error.Forbidden("auth.registration_disabled");
         }
 
-        var created = await identity.CreateUserAsync(
+        var created = await _identity.CreateUserAsync(
             AuthResults.NormalizeEmail(command.Email),
             command.Password,
             command.DisplayName.Trim(),
@@ -57,6 +65,6 @@ public sealed class RegisterHandler(
 
         return created.IsFailure
             ? created.Error!
-            : await AuthResults.IssueAsync(created.Value, tokens, ct);
+            : await AuthResults.IssueAsync(created.Value, _tokens, ct);
     }
 }

@@ -12,10 +12,6 @@ namespace Planner.Infrastructure.Persistence.Json;
 /// </summary>
 internal static class JsonColumns
 {
-    private static readonly ValueConverter<WorkCalendar, string> WorkCalendarConverter = new(
-        value => JsonColumn.Serialize(WorkCalendarJson.From(value)),
-        json => JsonColumn.Deserialize<WorkCalendarJson>(json).ToDomain());
-
     private static readonly ValueConverter<ForecastParameters, string> ForecastParametersConverter = new(
         value => JsonColumn.Serialize(ForecastParametersJson.From(value)),
         json => JsonColumn.Deserialize<ForecastParametersJson>(json).ToDomain());
@@ -35,9 +31,6 @@ internal static class JsonColumns
     private static readonly ValueConverter<IReadOnlyDictionary<string, object?>?, string> AuditDetailsConverter = new(
         value => JsonColumn.Serialize(value),
         json => JsonColumn.Deserialize<Dictionary<string, object?>>(json));
-
-    public static PropertyBuilder<WorkCalendar> HasJsonColumn(this PropertyBuilder<WorkCalendar> property)
-        => property.HasConversion(WorkCalendarConverter, ImmutableComparer<WorkCalendar>()).HasColumnType("jsonb");
 
     public static PropertyBuilder<ForecastParameters> HasJsonColumn(this PropertyBuilder<ForecastParameters> property)
         => property.HasConversion(ForecastParametersConverter, ImmutableComparer<ForecastParameters>()).HasColumnType("jsonb");

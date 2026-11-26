@@ -12,8 +12,6 @@ namespace Planner.Domain.Predictions;
 /// </summary>
 public sealed class Prediction : AggregateRoot
 {
-    public const int MaxComplexity = 10;
-
     private readonly List<PredictionAnalog> _analogs = [];
 
     /// <summary>For ORM materialization only.</summary>
@@ -47,8 +45,6 @@ public sealed class Prediction : AggregateRoot
 
     public IReadOnlyList<string> Labels { get; private set; } = [];
 
-    public int? Complexity { get; private set; }
-
     public int? UserEstimateMinutes { get; private set; }
 
     /// <summary>The moment of the forecast: analogs are only issues completed strictly before it.</summary>
@@ -62,18 +58,18 @@ public sealed class Prediction : AggregateRoot
     public Guid? LinkedIssueId { get; private set; }
 
     /// <summary>Active minutes of the linked issue once it is completed and usable; null before that and again if it stops being true.</summary>
-    public int? ActualActiveMinutes { get; private set; }
+    public int? ActualEffortMinutes { get; private set; }
 
     public DateTimeOffset? ActualFilledAt { get; private set; }
 
     /// <summary>Whether the actual time lies in [P15, P85]; null without an actual time or for a refusal.</summary>
-    public bool? WithinRange => IsWithinRange(Status, P15Minutes, P85Minutes, ActualActiveMinutes);
+    public bool? WithinRange => IsWithinRange(Status, P15Minutes, P85Minutes, ActualEffortMinutes);
 
     /// <summary>Actual time divided by the median; null without an actual time or for a refusal.</summary>
-    public double? ActualToP50 => P50Minutes is > 0 && ActualActiveMinutes is { } actual ? (double)actual / P50Minutes.Value : null;
+    public double? ActualToP50 => P50Minutes is > 0 && ActualEffortMinutes is { } actual ? (double)actual / P50Minutes.Value : null;
 
     /// <summary>Actual time divided by the user's own estimate ("plan / fact"); null without either.</summary>
-    public double? ActualToUserEstimate => UserEstimateMinutes is > 0 && ActualActiveMinutes is { } actual ? (double)actual / UserEstimateMinutes.Value : null;
+    public double? ActualToUserEstimate => UserEstimateMinutes is > 0 && ActualEffortMinutes is { } actual ? (double)actual / UserEstimateMinutes.Value : null;
 
     // The result.
     public ForecastStatus Status { get; private set; }
@@ -90,24 +86,28 @@ public sealed class Prediction : AggregateRoot
 
     public Confidence? Confidence { get; private set; }
 
-    public double? Z { get; private set; }
-
     public double? RiskExceedProbability { get; private set; }
 
     public RiskLevel? RiskLevel { get; private set; }
 
-    public double EffectiveAnalogCount { get; private set; }
+    /// <summary>The issues the percentiles are made of: the cluster minus the excluded plus the added by hand (the basis of a refusal's message too).</summary>
+    public int AnalogCount { get; private set; }
 
-    /// <summary>The usable issues of the pool without the excluded ones, at the time of the calculation (the basis of a refusal's message).</summary>
-    public int UsableIssueCount { get; private set; }
+    // The cluster of the new issue; all of it is null for a refusal and for a forecast of the earlier engine (<c>simple</c>).
+    public int? ClusterSize { get; private set; }
 
-    public bool Calibrated { get; private set; }
+    public double? ClusterSimilarity { get; private set; }
 
-    public double? CalibrationQHat { get; private set; }
+    public bool? ClusterMerged { get; private set; }
 
-    public int? CalibrationSampleSize { get; private set; }
+    /// <summary>The space the text was compared in; null for a forecast of the earlier engine.</summary>
+    public TextMode? TextModeUsed { get; private set; }
 
-    public ForecastBreakdown? Breakdown { get; private set; }
+    /// <summary>Why the mode is <c>words</c> although the project asked for <c>claude</c>; null otherwise.</summary>
+    public TextFallbackReason? TextFallback { get; private set; }
+
+    /// <summary>The concepts of the new issue (mode <c>claude</c> only); kept so that a recalculation does not ask the model again.</summary>
+    public IReadOnlyList<string>? Concepts { get; private set; }
 
     public string Engine { get; private set; } = string.Empty;
 
@@ -159,7 +159,6 @@ public sealed class Prediction : AggregateRoot
             IssueType = input.IssueType,
             Components = [.. input.Components],
             Labels = [.. input.Labels],
-            Complexity = input.Complexity,
             AsOf = ToStoredPrecision(asOf),
             Parameters = parameters,
             ParamsHash = parameters.Hash(),
@@ -211,7 +210,7 @@ public sealed class Prediction : AggregateRoot
     public void LinkTo(string issueKey, Guid? issueId, DateTimeOffset now)
     {
         Guard.NotEmpty(issueKey);
-        Guard.Against(ActualActiveMinutes is not null, "A forecast that has an actual time cannot be linked again.");
+        Guard.Against(ActualEffortMinutes is not null, "A forecast that has an actual time cannot be linked again.");
         Guard.Against(issueId == Guid.Empty, "The issue id must not be empty.");
 
         LinkedExternalKey = issueKey;
@@ -222,7 +221,7 @@ public sealed class Prediction : AggregateRoot
     /// <summary>Removes the link. A forecast that has an actual time keeps its link: the fact belongs to it.</summary>
     public void Unlink(DateTimeOffset now)
     {
-        Guard.Against(ActualActiveMinutes is not null, "A forecast that has an actual time cannot be unlinked.");
+        Guard.Against(ActualEffortMinutes is not null, "A forecast that has an actual time cannot be unlinked.");
 
         if (LinkedExternalKey is null && LinkedIssueId is null)
         {
@@ -235,25 +234,25 @@ public sealed class Prediction : AggregateRoot
     }
 
     /// <summary>Records what the linked issue really took. Needs a link: an actual time without an issue is meaningless.</summary>
-    public void ApplyActual(int activeMinutes, DateTimeOffset now)
+    public void ApplyActual(int effortMinutes, DateTimeOffset now)
     {
         Guard.Against(LinkedExternalKey is null, "An actual time needs a linked issue.");
-        Guard.Against(activeMinutes < 0, "Active minutes cannot be negative.");
+        Guard.Against(effortMinutes <= 0, "The actual effort must be above zero.");
 
-        ActualActiveMinutes = activeMinutes;
+        ActualEffortMinutes = effortMinutes;
         ActualFilledAt = ToStoredPrecision(now);
     }
 
     /// <summary>Forgets the actual time (the issue was reopened, or is no longer usable). The link stays.</summary>
     public void ClearActual()
     {
-        ActualActiveMinutes = null;
+        ActualEffortMinutes = null;
         ActualFilledAt = null;
     }
 
     /// <summary>The stored input, which a recalculation passes back with the estimate the user chose.</summary>
     public PredictionInput ToInput()
-        => new(Title, Description, IssueType, Components, Labels, Complexity, UserEstimateMinutes);
+        => new(Title, Description, IssueType, Components, Labels, UserEstimateMinutes);
 
     /// <summary>
     /// UTC, to the microsecond: the precision the database keeps. The aggregate keeps what it will store, so that a forecast read back
@@ -280,15 +279,15 @@ public sealed class Prediction : AggregateRoot
         P85Minutes = result.P85Minutes;
         Source = result.Source;
         Confidence = result.Confidence;
-        Z = result.Z;
         RiskExceedProbability = result.Risk?.ExceedProbability;
         RiskLevel = result.Risk?.Level;
-        EffectiveAnalogCount = result.EffectiveAnalogCount;
-        UsableIssueCount = result.UsableIssueCount;
-        Calibrated = result.Calibration.Applied;
-        CalibrationQHat = result.Calibration.QHat;
-        CalibrationSampleSize = result.Calibration.SampleSize;
-        Breakdown = result.Breakdown;
+        AnalogCount = result.AnalogCount;
+        ClusterSize = result.Cluster?.Size;
+        ClusterSimilarity = result.Cluster?.Similarity;
+        ClusterMerged = result.Cluster?.Merged;
+        TextModeUsed = result.TextModeUsed;
+        TextFallback = result.TextFallback;
+        Concepts = result.Concepts is { Count: > 0 } ? [.. result.Concepts] : null;
         Engine = result.Engine;
         ModelVersion = result.ModelVersion;
         IndexVersion = indexVersion;
@@ -309,19 +308,16 @@ public sealed class Prediction : AggregateRoot
                     analog.IssueId,
                     AnalogKind.Analog,
                     analog.Rank,
-                    analog.Distance,
                     analog.Similarity,
-                    analog.Weight,
-                    analog.ActiveMinutes,
+                    analog.TargetMinutes,
+                    analog.TargetSource,
                     analog.OriginalEstimateMinutes,
                     analog.CompletedAt,
-                    analog.Hint,
                     analog.Excluded,
                     info?.Reason,
                     info?.Note,
                     analog.AddedManually,
-                    analog.WhySimilar,
-                    analog.Contribution);
+                    analog.WhySimilar);
             }
 
             yield break;
@@ -335,18 +331,15 @@ public sealed class Prediction : AggregateRoot
                 nearest.IssueId,
                 AnalogKind.Nearest,
                 nearest.Rank,
-                nearest.Distance,
                 nearest.Similarity,
-                0.0,
-                nearest.ActiveMinutes,
+                nearest.TargetMinutes,
+                nearest.TargetSource,
                 nearest.OriginalEstimateMinutes,
                 nearest.CompletedAt,
-                WeightHint.Normal,
                 false,
                 null,
                 null,
                 false,
-                [],
                 null);
         }
     }
@@ -355,7 +348,6 @@ public sealed class Prediction : AggregateRoot
         => string.Equals(input.Title, Title, StringComparison.Ordinal)
            && string.Equals(input.Description, Description, StringComparison.Ordinal)
            && string.Equals(input.IssueType, IssueType, StringComparison.Ordinal)
-           && input.Complexity == Complexity
            && input.Components.SequenceEqual(Components, StringComparer.Ordinal)
            && input.Labels.SequenceEqual(Labels, StringComparer.Ordinal);
 
@@ -364,7 +356,6 @@ public sealed class Prediction : AggregateRoot
         Guard.NotEmpty(input.Title);
         Guard.NotNull(input.Components);
         Guard.NotNull(input.Labels);
-        Guard.Against(input.Complexity is < 1 or > MaxComplexity, $"Complexity must be between 1 and {MaxComplexity}.");
         Guard.Against(input.UserEstimateMinutes is <= 0, "The estimate must be positive.");
     }
 

@@ -10,8 +10,8 @@ namespace Planner.Infrastructure.Trackers.Fake.Tests;
 public class FakeDatasetDeterminismTests
 {
     // To update after a deliberate change of the generator: run this test class, copy the actual values from the failure message.
-    private const string DemoFingerprint = "76ED1FA6BF35C82D16F5D1D804474DDFB54FF1508525F05A560A2AC0F489EB06";
-    private const string SmallFingerprint = "5A7684EF06315BCFE43B692DB47D8983C11503B20187640FCBD58FD51CDA32E8";
+    private const string DemoFingerprint = "C0479776C392D2F95E86213A7880A0943374B73E546ADDC7E8A60DDEFB366BBC";
+    private const string SmallFingerprint = "89554DEC3647F869B36D49CD25EB1462CF8295FE6F883124F9996931F2CF8AEF";
 
     [Fact]
     public void Generate_TwiceInOneProcess_GivesIdenticalDatasets()

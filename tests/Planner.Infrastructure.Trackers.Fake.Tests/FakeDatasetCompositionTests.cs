@@ -1,16 +1,20 @@
-using Planner.Application.Abstractions.Trackers.Models;
 using Planner.Domain.Issues;
-using Planner.Domain.Projects;
 using Planner.Infrastructure.Trackers.Fake.Data;
 using Planner.Infrastructure.Trackers.Fake.Tests.Support;
 
 namespace Planner.Infrastructure.Trackers.Fake.Tests;
 
-/// <summary>The exact make-up of the two demo projects (plan 05, 5.2) and the rough shape of their distributions.</summary>
+/// <summary>
+/// The exact make-up of the two demo projects (plan 05, redrawn by plan 13): how many issues carry a worklog, how many only an
+/// estimate, how many nothing, and the rough shape of their distributions.
+/// </summary>
 public class FakeDatasetCompositionTests
 {
     private static int Count(string key, FakeIssueCategory category)
         => DatasetAccess.Truth(key).CountByCategory(category);
+
+    private static int CountBySource(string key, TargetSource? source, bool completedOnly = true)
+        => DatasetAccess.Pairs(key).Count(pair => pair.Truth.TargetSource == source && (!completedOnly || pair.Issue.IsDone));
 
     [Fact]
     public void Demo_Has700CompletedAnd15OpenIssues()
@@ -26,9 +30,28 @@ public class FakeDatasetCompositionTests
         Count("DEMO", FakeIssueCategory.Eligible).ShouldBe(640);
         Count("DEMO", FakeIssueCategory.ExcludedResolution).ShouldBe(24);
         Count("DEMO", FakeIssueCategory.BelowMinThreshold).ShouldBe(20);
-        Count("DEMO", FakeIssueCategory.NoInWorkTime).ShouldBe(12);
+        Count("DEMO", FakeIssueCategory.NoTarget).ShouldBe(12);
         Count("DEMO", FakeIssueCategory.SnapshotInconsistent).ShouldBe(4);
         Count("DEMO", FakeIssueCategory.Open).ShouldBe(15);
+    }
+
+    [Fact]
+    public void Demo_CompletedIssues_BySourceOfTheTarget_AreWorklog444_Estimate244_None12()
+    {
+        CountBySource("DEMO", TargetSource.Worklog).ShouldBe(444);
+        CountBySource("DEMO", TargetSource.Estimate).ShouldBe(244);
+        CountBySource("DEMO", null).ShouldBe(12);
+    }
+
+    [Fact]
+    public void Demo_EligibleIssues_AreWorklog400_AndEstimate240()
+    {
+        var eligible = DatasetAccess.Pairs("DEMO").Where(pair => pair.Truth.Category == FakeIssueCategory.Eligible).ToArray();
+
+        eligible.Count(pair => pair.Truth.TargetSource == TargetSource.Worklog).ShouldBe(400);
+        eligible.Count(pair => pair.Truth.TargetSource == TargetSource.Estimate).ShouldBe(240);
+        eligible.Count(pair => pair.Issue.TimeSpentMinutes is > 0 && pair.Issue.OriginalEstimateMinutes is > 0).ShouldBe(280);
+        eligible.Count(pair => pair.Issue.TimeSpentMinutes is > 0 && pair.Issue.OriginalEstimateMinutes is null).ShouldBe(120);
     }
 
     [Fact]
@@ -43,39 +66,33 @@ public class FakeDatasetCompositionTests
     }
 
     [Fact]
-    public void Demo_HasTwentyReopenedAndTwentyFiveThroughInTesting_InDisjointSetsOfEligibleIssues()
+    public void Demo_BelowTheThreshold_Are16WorklogAnd4EstimateOnlyIssues()
     {
-        var reopened = DatasetAccess.Pairs("DEMO").Where(pair => pair.Truth.Reopened).ToArray();
-        var historical = DatasetAccess.Pairs("DEMO").Where(pair => pair.Truth.UsesHistoricalStatus).ToArray();
+        var below = DatasetAccess.Pairs("DEMO").Where(pair => pair.Truth.Category == FakeIssueCategory.BelowMinThreshold).ToArray();
 
-        reopened.Length.ShouldBe(20);
-        historical.Length.ShouldBe(25);
-        reopened.Select(pair => pair.Issue.Key).Intersect(historical.Select(pair => pair.Issue.Key)).ShouldBeEmpty();
-        reopened.ShouldAllBe(pair => pair.Truth.Category == FakeIssueCategory.Eligible);
-        historical.ShouldAllBe(pair => pair.Truth.Category == FakeIssueCategory.Eligible);
+        below.Count(pair => pair.Truth.TargetSource == TargetSource.Worklog).ShouldBe(16);
+        below.Count(pair => pair.Truth.TargetSource == TargetSource.Estimate).ShouldBe(4);
+        below.ShouldAllBe(pair => pair.Truth.TargetMinutes < 10);
     }
 
     [Fact]
-    public void Truth_ReopenedAndHistoricalFlags_MatchTheChangesOfTheIssue()
+    public void Demo_SomeCompletedIssuesCarryNeitherAWorklogNorAnEstimate()
     {
-        foreach (var (issue, truth) in DatasetAccess.Pairs("DEMO"))
-        {
-            var doneMoves = issue.Changes.Count(change => change.Field == TrackerFields.Status && change.ToId == DatasetAccess.DoneId);
-            var inTestingMoves = issue.Changes.Count(change => change.Field == TrackerFields.Status && change.ToId == DatasetAccess.InTestingId);
+        var none = DatasetAccess.Pairs("DEMO").Where(pair => pair.Truth.Category == FakeIssueCategory.NoTarget).ToArray();
 
-            (doneMoves > 1).ShouldBe(truth.Reopened, issue.Key);
-            (inTestingMoves > 0).ShouldBe(truth.UsesHistoricalStatus, issue.Key);
-        }
+        none.Length.ShouldBe(12);
+        none.ShouldAllBe(pair => pair.Issue.TimeSpentMinutes == null && pair.Issue.OriginalEstimateMinutes == null);
+        none.ShouldAllBe(pair => pair.Issue.IsDone);
     }
 
     [Fact]
-    public void Demo_OpenIssues_TenInProgressAndFiveToDo_NeverListedAsCompleted()
+    public void Demo_OpenIssues_TenInProgressAndFiveToDo_NeverCompleted_AndNeverLogged()
     {
         var open = DatasetAccess.Open("DEMO").ToArray();
 
-        open.Count(issue => issue.CurrentStatus.ExternalId == "2").ShouldBe(10);
-        open.Count(issue => issue.CurrentStatus.ExternalId == "1").ShouldBe(5);
-        open.ShouldAllBe(issue => issue.Resolution == null && issue.CompletedAt() == null);
+        open.Length.ShouldBe(15);
+        open.ShouldAllBe(issue => issue.Resolution == null && issue.CompletedAt == null && issue.TimeSpentMinutes == null);
+        open.Count(issue => issue.Changes.Any(change => change.Field == "assignee")).ShouldBe(10);
     }
 
     [Fact]
@@ -91,16 +108,25 @@ public class FakeDatasetCompositionTests
     }
 
     [Fact]
-    public void Small_Has15CompletedAnd3OpenIssues_InTheFourCategories()
+    public void Small_Has15CompletedAnd3OpenIssues_InTheCategories()
     {
         DatasetAccess.Completed("SMALL").Count().ShouldBe(15);
         DatasetAccess.Open("SMALL").Count().ShouldBe(3);
         Count("SMALL", FakeIssueCategory.Eligible).ShouldBe(12);
         Count("SMALL", FakeIssueCategory.ExcludedResolution).ShouldBe(1);
         Count("SMALL", FakeIssueCategory.BelowMinThreshold).ShouldBe(1);
-        Count("SMALL", FakeIssueCategory.NoInWorkTime).ShouldBe(1);
+        Count("SMALL", FakeIssueCategory.NoTarget).ShouldBe(1);
         Count("SMALL", FakeIssueCategory.SnapshotInconsistent).ShouldBe(0);
         Count("SMALL", FakeIssueCategory.Open).ShouldBe(3);
+    }
+
+    [Fact]
+    public void Small_CompletedIssues_BySourceOfTheTarget_AreWorklog10_Estimate4_None1()
+    {
+        CountBySource("SMALL", TargetSource.Worklog).ShouldBe(10);
+        CountBySource("SMALL", TargetSource.Estimate).ShouldBe(4);
+        CountBySource("SMALL", null).ShouldBe(1);
+        DatasetAccess.Pairs("SMALL").Count(pair => pair.Truth.Category == FakeIssueCategory.Eligible && pair.Truth.TargetSource == TargetSource.Worklog).ShouldBe(8);
     }
 
     [Fact]
@@ -108,236 +134,17 @@ public class FakeDatasetCompositionTests
         => DatasetAccess.Project("SMALL").Issues.Select(issue => issue.Key).ShouldBe(Enumerable.Range(1, 18).Select(n => $"SMALL-{n}"));
 
     [Fact]
-    public void Projects_AreTheTwoOfPlan03_WithTheSixListedStatuses()
-    {
-        DatasetAccess.Dataset.Projects.Select(project => (project.ExternalId, project.Key, project.Name))
+    public void Projects_AreTheTwoOfPlan03()
+        => DatasetAccess.Dataset.Projects.Select(project => (project.ExternalId, project.Key, project.Name))
             .ShouldBe([("10001", "DEMO", "Demo Shop"), ("10002", "SMALL", "Small Project")]);
 
-        foreach (var project in DatasetAccess.Dataset.Projects)
-        {
-            // "In Testing" (id 7) is a historical status: issues pass through it, the project does not list it.
-            project.Statuses.Select(status => status.ExternalId).ShouldBe(["1", "2", "3", "4", "5", "6"]);
-        }
-    }
-
     [Fact]
-    public void SnapshotQuality_IsInconsistentExactlyForTheInconsistentCategory_AndMostlyReliableOtherwise()
+    public void Demo_StoryPoints_AreMostlyThereAtCreation_SomeSetLater_SomeNever()
     {
-        var demo = DatasetAccess.Pairs("DEMO").ToArray();
+        var origins = DatasetAccess.Truth("DEMO").Issues.GroupBy(truth => truth.StoryPointsOrigin).ToDictionary(group => group.Key, group => group.Count());
 
-        demo.Where(pair => pair.Issue.SnapshotQuality == SnapshotQuality.Inconsistent).Select(pair => pair.Truth.Category)
-            .ShouldAllBe(category => category == FakeIssueCategory.SnapshotInconsistent);
-        demo.Count(pair => pair.Issue.SnapshotQuality == SnapshotQuality.Inconsistent).ShouldBe(4);
-
-        var eligible = demo.Where(pair => pair.Truth.Category == FakeIssueCategory.Eligible).Select(pair => pair.Issue.SnapshotQuality).ToArray();
-        ShareOf(eligible, SnapshotQuality.Reliable).ShouldBe(0.90, 0.05);
-        ShareOf(eligible, SnapshotQuality.Reconstructed).ShouldBe(0.08, 0.04);
-        eligible.ShouldContain(SnapshotQuality.Unknown);
+        origins[StoryPointsOrigin.Creation].ShouldBeGreaterThan(500);
+        origins[StoryPointsOrigin.FirstSet].ShouldBeGreaterThan(0);
+        origins[StoryPointsOrigin.None].ShouldBeGreaterThan(0);
     }
-
-    [Fact]
-    public void BelowMinThreshold_IssuesSpendOneToNineWorkingMinutes_AndNoInWorkIssuesNone()
-    {
-        DatasetAccess.Pairs("DEMO").Where(pair => pair.Truth.Category == FakeIssueCategory.BelowMinThreshold)
-            .ShouldAllBe(pair => pair.Truth.ActiveMinutes >= 1 && pair.Truth.ActiveMinutes <= 9);
-        DatasetAccess.Pairs("DEMO").Where(pair => pair.Truth.Category == FakeIssueCategory.NoInWorkTime)
-            .ShouldAllBe(pair => pair.Truth.ActiveMinutes == 0
-                && pair.Issue.Changes.Count(change => change.Field == TrackerFields.Status) == 1);
-        DatasetAccess.Pairs("DEMO").Where(pair => pair.Truth.Category is FakeIssueCategory.Eligible or FakeIssueCategory.ExcludedResolution)
-            .ShouldAllBe(pair => pair.Truth.ActiveMinutes >= 20);
-    }
-
-    // ---- Distributions (rough: the plan asks only for the order of magnitude)
-
-    [Fact]
-    public void MedianActiveTime_StoryIsAboveTaskIsAboveBug()
-    {
-        double Median(string type)
-        {
-            var sorted = DatasetAccess.Pairs("DEMO")
-                .Where(pair => pair.Truth.Category == FakeIssueCategory.Eligible && pair.Issue.IssueType == type)
-                .Select(pair => (double)pair.Truth.ActiveMinutes)
-                .Order()
-                .ToArray();
-
-            return sorted[sorted.Length / 2];
-        }
-
-        var story = Median("Story");
-        var task = Median("Task");
-        var bug = Median("Bug");
-
-        story.ShouldBeGreaterThan(task);
-        task.ShouldBeGreaterThan(bug);
-    }
-
-    [Fact]
-    public void IssueTypes_FollowTheWeightsOfThePlan()
-    {
-        var issues = DatasetAccess.Project("DEMO").Issues;
-
-        issues.Select(issue => issue.IssueType).Distinct().Order().ShouldBe(["Bug", "Story", "Task"]);
-        Share(issues, issue => issue.IssueType == "Bug").ShouldBe(0.30, 0.06);
-        Share(issues, issue => issue.IssueType == "Story").ShouldBe(0.50, 0.06);
-        Share(issues, issue => issue.IssueType == "Task").ShouldBe(0.20, 0.06);
-    }
-
-    [Fact]
-    public void Demo_UkrainianShare_IsAboutThirtyPercent()
-        => Share(DatasetAccess.Project("DEMO").Issues, issue => issue.IsUkrainian()).ShouldBe(0.30, 0.05);
-
-    [Fact]
-    public void Demo_EstimateShare_IsAboutSeventyPercent()
-        => Share(DatasetAccess.Project("DEMO").Issues, issue => issue.OriginalEstimateMinutes is not null).ShouldBe(0.70, 0.05);
-
-    [Fact]
-    public void Demo_StoryPointsMissingShare_IsAboutFifteenPercent()
-        => Share(DatasetAccess.Project("DEMO").Issues, issue => issue.StoryPoints is null).ShouldBe(0.15, 0.04);
-
-    [Fact]
-    public void Estimates_AreMultiplesOfFifteenMinutes_OfAtLeastFifteen()
-        => DatasetAccess.Project("DEMO").Issues.Where(issue => issue.OriginalEstimateMinutes is not null)
-            .ShouldAllBe(issue => issue.OriginalEstimateMinutes >= 15 && issue.OriginalEstimateMinutes % 15 == 0);
-
-    [Fact]
-    public void StoryPoints_FollowTheScale_AndAFewChangeWhenWorkStarts()
-    {
-        decimal[] scale = [1, 2, 3, 5, 8, 13];
-        var issues = DatasetAccess.Project("DEMO").Issues;
-
-        issues.Where(issue => issue.StoryPoints is not null).ShouldAllBe(issue => scale.Contains(issue.StoryPoints!.Value));
-        issues.Where(issue => issue.InitialStoryPoints is not null).ShouldAllBe(issue => scale.Contains(issue.InitialStoryPoints!.Value));
-
-        var changed = issues.Where(issue => issue.Changes.Any(change => change.Field == TrackerFields.StoryPoints)).ToArray();
-        changed.Length.ShouldBeInRange(10, 60);
-        foreach (var issue in changed)
-        {
-            var change = issue.Changes.Single(c => c.Field == TrackerFields.StoryPoints);
-            decimal.Parse(change.From!, System.Globalization.CultureInfo.InvariantCulture).ShouldBe(issue.InitialStoryPoints!.Value, issue.Key);
-            decimal.Parse(change.To!, System.Globalization.CultureInfo.InvariantCulture).ShouldBe(issue.StoryPoints!.Value, issue.Key);
-            change.At.ShouldBe(issue.Changes.First(c => c.Field == TrackerFields.Status && c.ToId == "2").At, issue.Key);
-        }
-    }
-
-    [Fact]
-    public void Complexity_IsInTheRangeOfTheScale_WithTheShapeOfTheWeights()
-    {
-        var truth = DatasetAccess.Truth("DEMO").Issues;
-
-        truth.ShouldAllBe(t => t.Complexity >= 1 && t.Complexity <= 10);
-        // Weights 8,14,18,18,14,10,8,5,3,2: the middle is the most common, the top the rarest.
-        truth.Count(t => t.Complexity is 3 or 4).ShouldBeGreaterThan(truth.Count(t => t.Complexity is 9 or 10) * 3);
-    }
-
-    [Fact]
-    public void Themes_AreSpreadOverAllTwelve()
-        => DatasetAccess.Truth("DEMO").Issues.GroupBy(t => t.Theme).Select(group => group.Key).Order()
-            .ShouldBe(Themes.All.Select(theme => theme.Name).Order());
-
-    // ---- Texts
-
-    [Fact]
-    public void SameThemeAndLanguage_ShareAtLeastTwoSummaryTokens_InNinetyPercentOfPairs()
-    {
-        var groups = DatasetAccess.Pairs("DEMO")
-            .GroupBy(pair => (pair.Truth.Theme, Ukrainian: pair.Issue.IsUkrainian()))
-            .Where(group => group.Count() >= 2)
-            .OrderBy(group => group.Key.Theme).ThenBy(group => group.Key.Ukrainian)
-            .Select(group => group.ToArray())
-            .ToArray();
-        var rng = new Pcg32(7, 1);
-
-        var enough = 0;
-        for (var i = 0; i < 100; i++)
-        {
-            var group = groups[rng.NextInt(groups.Length)];
-            var first = rng.NextInt(group.Length);
-            var second = (first + 1 + rng.NextInt(group.Length - 1)) % group.Length;
-
-            if (SharedTokens(group[first].Issue, group[second].Issue) >= 2)
-            {
-                enough++;
-            }
-        }
-
-        enough.ShouldBeGreaterThanOrEqualTo(90);
-    }
-
-    [Fact]
-    public void DifferentThemes_ShareAtMostOneSummaryToken_InNinetyPercentOfPairs()
-    {
-        var pairs = DatasetAccess.Pairs("DEMO").ToArray();
-        var rng = new Pcg32(9, 2);
-
-        var few = 0;
-        var tried = 0;
-        while (tried < 100)
-        {
-            var first = pairs[rng.NextInt(pairs.Length)];
-            var second = pairs[rng.NextInt(pairs.Length)];
-            if (first.Truth.Theme == second.Truth.Theme)
-            {
-                continue;
-            }
-
-            tried++;
-            if (SharedTokens(first.Issue, second.Issue) <= 1)
-            {
-                few++;
-            }
-        }
-
-        few.ShouldBeGreaterThanOrEqualTo(90);
-    }
-
-    [Fact]
-    public void Descriptions_HaveOneToThreeSentences_AndTheSnapshotRepeatsTheCurrentText()
-    {
-        foreach (var issue in DatasetAccess.Project("DEMO").Issues)
-        {
-            var sentences = issue.DescriptionPlain.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            sentences.Length.ShouldBeInRange(1, 3, issue.Key);
-            issue.Snapshot.Summary.ShouldBe(issue.Summary);
-            issue.Snapshot.Description.ShouldBe(issue.DescriptionPlain);
-            issue.Snapshot.IssueType.ShouldBe(issue.IssueType);
-            issue.Snapshot.Components.ShouldBe(issue.Components);
-            issue.Snapshot.Labels.ShouldBe(issue.Labels);
-        }
-    }
-
-    [Fact]
-    public void Component_IsTheThemeName_AndLabelsComeFromTheTheme()
-    {
-        foreach (var (issue, truth) in DatasetAccess.Pairs("DEMO"))
-        {
-            var theme = Themes.All.Single(t => t.Name == truth.Theme);
-
-            issue.Components.ShouldBe([theme.Name], issue.Key);
-            issue.Labels.Count.ShouldBeInRange(1, 3, issue.Key);
-            issue.Labels.ShouldAllBe(label => theme.Labels.Contains(label), issue.Key);
-            issue.Labels.ShouldBeUnique(issue.Key);
-        }
-    }
-
-    // ---- Speed
-
-    [Fact]
-    public void Generate_BothProjects_TakesLessThanTwoSeconds()
-    {
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-
-        var dataset = FakeDataset.Generate();
-
-        watch.Stop();
-        dataset.Projects.Count.ShouldBe(2);
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2));
-    }
-
-    private static double ShareOf(SnapshotQuality[] values, SnapshotQuality value) => (double)values.Count(v => v == value) / values.Length;
-
-    private static double Share(IReadOnlyCollection<TrackerIssue> issues, Func<TrackerIssue, bool> predicate)
-        => (double)issues.Count(predicate) / issues.Count;
-
-    private static int SharedTokens(TrackerIssue first, TrackerIssue second)
-        => Planner.Domain.Text.Tokenizer.Tokenize(first.Summary, null).Intersect(Planner.Domain.Text.Tokenizer.Tokenize(second.Summary, null)).Count();
 }

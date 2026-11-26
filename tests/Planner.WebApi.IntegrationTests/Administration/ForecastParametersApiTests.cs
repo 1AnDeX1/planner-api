@@ -11,11 +11,16 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary>Plan 09, test 10: changing the forecast parameters of a project with a real history, and what it does and does not affect.</summary>
 [Collection(AdminTestGroup.Name)]
-public class ForecastParametersApiTests(AdminFixture fixture)
+public class ForecastParametersApiTests
 {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private readonly AdminFixture _fixture;
 
-    private static readonly string[] UnchangedOmegaKeys = ["type", "labels", "components", "complexity"];
+    public ForecastParametersApiTests(AdminFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<(Guid Id, int Analogs, string Status)> ReadForecastAsync(HttpResponseMessage response, HttpStatusCode status)
     {
@@ -35,12 +40,12 @@ public class ForecastParametersApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task UpdateForecastParameters_ChangesTheNextForecast_ButNotTheOnesAlreadyMade()
     {
-        var factory = fixture.Factory;
-        var world = fixture.Parameters;
+        var factory = _fixture.Factory;
+        var world = _fixture.Parameters;
         var provider = factory.Services.GetRequiredService<CachedHistoryProvider>();
         var cache = factory.Services.GetRequiredService<IMemoryCache>();
 
-        // A forecast with the defaults (k = 10): ten analogs.
+        // A forecast with the defaults (analogsShown = 10): ten analogs of its cluster.
         var first = await ReadForecastAsync(await AdminSupport.CreateForecastAsync(world), HttpStatusCode.Created);
         first.Status.ShouldBe("ok");
         first.Analogs.ShouldBe(10);
@@ -55,18 +60,16 @@ public class ForecastParametersApiTests(AdminFixture fixture)
         var versionsBefore = await AdminSupport.VersionsAsync(factory, world.ProjectId);
         cache.TryGetValue(CachedHistoryProvider.CacheKey(world.ProjectId, versionsBefore.Index), out _).ShouldBeTrue("the forecast loaded the history");
 
-        using (var patched = await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { k = 5 })).ExpectAsync(HttpStatusCode.OK))
+        using (var patched = await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { analogsShown = 5 })).ExpectAsync(HttpStatusCode.OK))
         {
-            patched.RootElement.GetProperty("k").GetInt32().ShouldBe(5);
+            patched.RootElement.GetProperty("analogsShown").GetInt32().ShouldBe(5);
             patched.RootElement.GetProperty("nMin").GetInt32().ShouldBe(nMinBefore, "the other keys are as they were");
-            patched.RootElement.GetProperty("activeInCurrentEngine").EnumerateArray().Select(key => key.GetString())
-                .ShouldBe(["k", "nMin", "wMax", "omega", "riskMediumFrom", "riskHighFrom"]);
+            patched.RootElement.GetProperty("textMode").GetString().ShouldBe("words");
         }
 
         // The index version went up: the cached history is of the old version and a new one is loaded for the next forecast.
         var versionsAfter = await AdminSupport.VersionsAsync(factory, world.ProjectId);
         versionsAfter.Index.ShouldBe(versionsBefore.Index + 1);
-        versionsAfter.Mapping.ShouldBe(versionsBefore.Mapping);
         versionsAfter.Complexity.ShouldBe(versionsBefore.Complexity);
         cache.TryGetValue(CachedHistoryProvider.CacheKey(world.ProjectId, versionsAfter.Index), out _).ShouldBeFalse("not loaded yet");
 
@@ -86,27 +89,21 @@ public class ForecastParametersApiTests(AdminFixture fixture)
 
         // The parameters of the project are what was set.
         using var project = await world.GetJsonAsync(string.Empty);
-        project.RootElement.GetProperty("forecastParameters").GetProperty("k").GetInt32().ShouldBe(5);
+        project.RootElement.GetProperty("forecastParameters").GetProperty("analogsShown").GetInt32().ShouldBe(5);
     }
 
     [DockerFact]
-    public async Task UpdateForecastParameters_NestedOmegaAndNullTauDays_AreMergedAsDocumented()
+    public async Task UpdateForecastParameters_PartialBodies_AreMergedAsDocumented()
     {
-        var factory = fixture.Factory;
-        var world = fixture.Parameters;
+        var factory = _fixture.Factory;
+        var world = _fixture.Parameters;
 
-        // Only omega.text changes; its neighbours stay.
-        using (var patched = await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { omega = new { text = 0 } })).ExpectAsync(HttpStatusCode.OK))
+        // Only the weights sent change; the others stay (the three must add up to one).
+        using (var patched = await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { alphaText = 0.5, alphaLabels = 0.3, alphaArea = 0.2 })).ExpectAsync(HttpStatusCode.OK))
         {
-            var omega = patched.RootElement.GetProperty("omega");
-            omega.GetProperty("text").GetDouble().ShouldBe(0);
-            UnchangedOmegaKeys.ShouldAllBe(key => omega.GetProperty(key).GetDouble() == 1);
-        }
-
-        // tauDays: null is a value (no decay) and is stored as null; a key that is absent leaves it alone.
-        using (var patched = await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { tauDays = (int?)null })).ExpectAsync(HttpStatusCode.OK))
-        {
-            patched.RootElement.GetProperty("tauDays").ValueKind.ShouldBe(JsonValueKind.Null);
+            patched.RootElement.GetProperty("alphaText").GetDouble().ShouldBe(0.5);
+            patched.RootElement.GetProperty("alphaLabels").GetDouble().ShouldBe(0.3);
+            patched.RootElement.GetProperty("alphaArea").GetDouble().ShouldBe(0.2);
         }
 
         (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { wMax = 25 })).StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -114,30 +111,27 @@ public class ForecastParametersApiTests(AdminFixture fixture)
         using (var project = await world.GetJsonAsync(string.Empty))
         {
             var parameters = project.RootElement.GetProperty("forecastParameters");
-            parameters.GetProperty("tauDays").ValueKind.ShouldBe(JsonValueKind.Null, "still null after a patch that did not mention it");
             parameters.GetProperty("wMax").GetInt32().ShouldBe(25);
-            parameters.GetProperty("omega").GetProperty("text").GetDouble().ShouldBe(0);
+            parameters.GetProperty("alphaText").GetDouble().ShouldBe(0.5, "still as set by a patch that did not mention it");
         }
 
-        // And back to a finite value.
-        using (var patched = await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { tauDays = 400 })).ExpectAsync(HttpStatusCode.OK))
+        // The seed is a whole number, negative ones included; it is stored as a JSON number.
+        using (var patched = await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { seed = -123456789 })).ExpectAsync(HttpStatusCode.OK))
         {
-            patched.RootElement.GetProperty("tauDays").GetInt32().ShouldBe(400);
+            patched.RootElement.GetProperty("seed").GetInt64().ShouldBe(-123456789);
         }
 
-        // The stored value is null in the database too (the JSON column), not the string "null" or a missing key.
-        await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { tauDays = (int?)null });
         var stored = await factory.QueryAsync(db => db.Database
-            .SqlQuery<string>($"SELECT (forecast_parameters->'tauDays')::text AS \"Value\" FROM planner.project WHERE id = {world.ProjectId}")
+            .SqlQuery<string>($"SELECT (forecast_parameters->'seed')::text AS \"Value\" FROM planner.project WHERE id = {world.ProjectId}")
             .SingleAsync(Ct));
-        stored.ShouldBe("null");
+        stored.ShouldBe("-123456789");
     }
 
     [DockerFact]
     public async Task UpdateForecastParameters_InvalidBodies_AreRefusedTogether_AndChangeNothing()
     {
-        var world = fixture.Parameters;
-        var before = await AdminSupport.VersionsAsync(fixture.Factory, world.ProjectId);
+        var world = _fixture.Parameters;
+        var before = await AdminSupport.VersionsAsync(_fixture.Factory, world.ProjectId);
         var changesBefore = await ParameterChangesAsync(world);
 
         await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { riskMediumFrom = 0.7, riskHighFrom = 0.6 }))
@@ -146,37 +140,39 @@ public class ForecastParametersApiTests(AdminFixture fixture)
             .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "foo", "unknown");
         await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nMin = 501 }))
             .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "nMin", "out_of_range");
-        await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { calibrationMin = 100 }))
-            .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "calibrationMin", "must_not_exceed_window");
-        await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { omega = new { text = -1 } }))
-            .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "omega.text", "out_of_range");
+        await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { alphaText = 0.9 }))
+            .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "alphaText", "must_sum_to_one");
+        await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { k = 5 }))
+            .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "k", "unknown");
+        await (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { textMode = "other" }))
+            .AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "textMode", "invalid");
 
         // A value of the wrong type is a body the serializer would refuse for a typed model; here it is `invalid` on its key.
-        var wrongType = new StringContent("""{"k":"five"}""", System.Text.Encoding.UTF8, "application/json");
+        var wrongType = new StringContent("""{"nMin":"five"}""", System.Text.Encoding.UTF8, "application/json");
         var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/projects/{world.ProjectId}/forecast-parameters") { Content = wrongType };
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", world.Token);
-        await (await world.Client.SendAsync(request, Ct)).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "k", "invalid");
+        await (await world.Client.SendAsync(request, Ct)).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "nMin", "invalid");
 
         // Every problem of one body comes back at once.
-        var together = new StringContent("""{"foo":1,"k":"x","nMin":501,"riskMediumFrom":0.7,"riskHighFrom":0.6}""", System.Text.Encoding.UTF8, "application/json");
+        var together = new StringContent("""{"foo":1,"nMin":"x","nCl":3,"riskMediumFrom":0.7,"riskHighFrom":0.6}""", System.Text.Encoding.UTF8, "application/json");
         var all = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/projects/{world.ProjectId}/forecast-parameters") { Content = together };
         all.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", world.Token);
         var response = await world.Client.SendAsync(all, Ct);
         using (var problem = await response.ExpectAsync(HttpStatusCode.BadRequest))
         {
             problem.RootElement.GetProperty("errors").EnumerateObject().Select(field => field.Name).Order(StringComparer.Ordinal)
-                .ShouldBe(["foo", "k", "nMin", "riskMediumFrom"]);
+                .ShouldBe(["foo", "nCl", "nMin", "riskMediumFrom"]);
         }
 
-        (await AdminSupport.VersionsAsync(fixture.Factory, world.ProjectId)).ShouldBe(before);
+        (await AdminSupport.VersionsAsync(_fixture.Factory, world.ProjectId)).ShouldBe(before);
         (await ParameterChangesAsync(world)).ShouldBe(changesBefore);
     }
 
     [DockerFact]
     public async Task UpdateForecastParameters_NothingChanged_LeavesNoTraceInTheVersionsOrTheJournal()
     {
-        var factory = fixture.Factory;
-        var world = fixture.Parameters;
+        var factory = _fixture.Factory;
+        var world = _fixture.Parameters;
         (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nMin = 30 })).StatusCode.ShouldBe(HttpStatusCode.OK);
         var versions = await AdminSupport.VersionsAsync(factory, world.ProjectId);
         var changes = await ParameterChangesAsync(world);

@@ -11,9 +11,14 @@ using Planner.Domain.Projects;
 namespace Planner.Application.UnitTests.Fakes;
 
 /// <summary>An adapter whose answers are set by the test; remembers what it was asked.</summary>
-internal sealed class ScriptedTrackerAdapter(TrackerType type = TrackerType.Jira) : ITrackerAdapter
+internal sealed class ScriptedTrackerAdapter : ITrackerAdapter
 {
-    public TrackerType Type { get; } = type;
+    public ScriptedTrackerAdapter(TrackerType type = TrackerType.Jira)
+    {
+        Type = type;
+    }
+
+    public TrackerType Type { get; }
 
     public TrackerCapabilities Capabilities { get; set; } = new(true, true, false, false, 100);
 
@@ -25,15 +30,6 @@ internal sealed class ScriptedTrackerAdapter(TrackerType type = TrackerType.Jira
         new TrackerProject("10002", "SMALL", "Small Project"),
     ]);
 
-    public Result<IReadOnlyList<TrackerStatus>> StatusesResult { get; set; } = Result.Success<IReadOnlyList<TrackerStatus>>(
-    [
-        new TrackerStatus("1", "To Do", TrackerCategory.ToDo, 1, true),
-        new TrackerStatus("2", "In Progress", TrackerCategory.InProgress, 2, true),
-        new TrackerStatus("3", "Code Review", TrackerCategory.InProgress, 3, true),
-        new TrackerStatus("4", "QA", TrackerCategory.InProgress, 4, true),
-        new TrackerStatus("5", "Blocked", TrackerCategory.InProgress, 5, true),
-        new TrackerStatus("6", "Done", TrackerCategory.Done, 6, true),
-    ]);
 
     public List<ConnectionInfo> Seen { get; } = [];
 
@@ -49,11 +45,6 @@ internal sealed class ScriptedTrackerAdapter(TrackerType type = TrackerType.Jira
         return Task.FromResult(ProjectsResult);
     }
 
-    public Task<Result<IReadOnlyList<TrackerStatus>>> ListStatusesAsync(ConnectionInfo connection, string projectKey, CancellationToken ct)
-    {
-        Seen.Add(connection);
-        return Task.FromResult(StatusesResult);
-    }
 
     public Result<TrackerIdPage> CompletedIdsResult { get; set; } = new TrackerIdPage([], null);
 
@@ -101,11 +92,18 @@ internal sealed class ScriptedTrackerAdapter(TrackerType type = TrackerType.Jira
         => new($"{connection.BaseUrl}/browse/{issueKey}");
 }
 
-internal sealed class FakeAdapterFactory(params ITrackerAdapter[] adapters) : ITrackerAdapterFactory
+internal sealed class FakeAdapterFactory : ITrackerAdapterFactory
 {
-    public bool IsAvailable(TrackerType type) => adapters.Any(adapter => adapter.Type == type);
+    private readonly ITrackerAdapter[] _adapters;
 
-    public ITrackerAdapter? Get(TrackerType type) => adapters.FirstOrDefault(adapter => adapter.Type == type);
+    public FakeAdapterFactory(params ITrackerAdapter[] adapters)
+    {
+        _adapters = adapters;
+    }
+
+    public bool IsAvailable(TrackerType type) => _adapters.Any(adapter => adapter.Type == type);
+
+    public ITrackerAdapter? Get(TrackerType type) => _adapters.FirstOrDefault(adapter => adapter.Type == type);
 }
 
 /// <summary>Reversible "protection" that is visibly not the plain text, so a test can tell the two apart.</summary>
@@ -171,32 +169,50 @@ internal sealed class InMemoryProjectRepository : IProjectRepository
     }
 }
 
-internal sealed class FakeConnectionQueries(InMemoryConnectionRepository connections, InMemoryProjectRepository projects) : IConnectionQueries
+internal sealed class FakeConnectionQueries : IConnectionQueries
 {
+    private readonly InMemoryConnectionRepository _connections;
+    private readonly InMemoryProjectRepository _projects;
+
+    public FakeConnectionQueries(InMemoryConnectionRepository connections, InMemoryProjectRepository projects)
+    {
+        _connections = connections;
+        _projects = projects;
+    }
+
     public Task<IReadOnlyList<ConnectionDto>> ListByOwnerAsync(Guid ownerUserId, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<ConnectionDto>>(
-            [.. connections.Items.Where(connection => connection.OwnerUserId == ownerUserId).Select(ConnectionDto.From)]);
+            [.. _connections.Items.Where(connection => connection.OwnerUserId == ownerUserId).Select(ConnectionDto.From)]);
 
     public Task<IReadOnlyList<LinkedProjectRef>> ListLinkedProjectsAsync(Guid connectionId, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<LinkedProjectRef>>(
-            [.. projects.Items.Where(project => project.ConnectionId == connectionId).Select(project => new LinkedProjectRef(project.ExternalId, project.ExternalKey))]);
+            [.. _projects.Items.Where(project => project.ConnectionId == connectionId).Select(project => new LinkedProjectRef(project.ExternalId, project.ExternalKey))]);
 }
 
 /// <summary>The real rules of <see cref="IProjectAccess"/> over in-memory projects.</summary>
-internal sealed class FakeProjectAccess(ICurrentUser currentUser, InMemoryProjectRepository projects) : IProjectAccess
+internal sealed class FakeProjectAccess : IProjectAccess
 {
+    private readonly ICurrentUser _currentUser;
+    private readonly InMemoryProjectRepository _projects;
+
+    public FakeProjectAccess(ICurrentUser currentUser, InMemoryProjectRepository projects)
+    {
+        _currentUser = currentUser;
+        _projects = projects;
+    }
+
     public Task<Result<ProjectMembership>> RequireMemberAsync(Guid projectId, CancellationToken ct) => Require(projectId, false);
 
     public Task<Result<ProjectMembership>> RequireTeamLeadAsync(Guid projectId, CancellationToken ct) => Require(projectId, true);
 
     private Task<Result<ProjectMembership>> Require(Guid projectId, bool teamLead)
     {
-        if (currentUser.UserId is not { } userId)
+        if (_currentUser.UserId is not { } userId)
         {
             return Task.FromResult<Result<ProjectMembership>>(Error.Unauthorized("auth.unauthorized"));
         }
 
-        var member = projects.Items.FirstOrDefault(project => project.Id == projectId)?.Members.FirstOrDefault(m => m.UserId == userId);
+        var member = _projects.Items.FirstOrDefault(project => project.Id == projectId)?.Members.FirstOrDefault(m => m.UserId == userId);
         Result<ProjectMembership> result =
             member is null ? Error.NotFound("project.not_found")
             : teamLead && member.Role != ProjectRole.TeamLead ? Error.Forbidden("project.team_lead_required")
@@ -219,21 +235,35 @@ internal sealed class RecordingAuditLog : IAuditLog
     }
 }
 
-internal sealed class FakeReadinessProvider(int eligible = 0) : IProjectReadinessProvider
+internal sealed class FakeReadinessProvider : IProjectReadinessProvider
 {
-    public int Eligible { get; set; } = eligible;
+    public FakeReadinessProvider(int eligible = 0)
+    {
+        Eligible = eligible;
+    }
 
-    public Task<int> GetEligibleCountAsync(Guid projectId, CancellationToken ct) => Task.FromResult(Eligible);
+    public int Eligible { get; set; }
+
+    public Task<EligibleBySource> GetEligibleAsync(Guid projectId, CancellationToken ct) => Task.FromResult(new EligibleBySource(Eligible, 0));
 }
 
-internal sealed class FakeProjectQueries(InMemoryProjectRepository projects, InMemoryConnectionRepository connections) : IProjectQueries
+internal sealed class FakeProjectQueries : IProjectQueries
 {
+    private readonly InMemoryProjectRepository _projects;
+    private readonly InMemoryConnectionRepository _connections;
+
+    public FakeProjectQueries(InMemoryProjectRepository projects, InMemoryConnectionRepository connections)
+    {
+        _projects = projects;
+        _connections = connections;
+    }
+
     public Task<PagedResult<ProjectRow>> ListForUserAsync(Guid userId, int page, int pageSize, CancellationToken ct)
     {
-        var all = projects.Items
+        var all = _projects.Items
             .Where(project => project.Members.Any(member => member.UserId == userId))
             .OrderBy(project => project.Name, StringComparer.Ordinal)
-            .Select(project => ProjectRow.From(project, connections.Items.Single(c => c.Id == project.ConnectionId).Type))
+            .Select(project => ProjectRow.From(project, _connections.Items.Single(c => c.Id == project.ConnectionId).Type))
             .ToArray();
 
         return Task.FromResult(new PagedResult<ProjectRow>([.. all.Skip((page - 1) * pageSize).Take(pageSize)], page, pageSize, all.Length));
@@ -241,16 +271,14 @@ internal sealed class FakeProjectQueries(InMemoryProjectRepository projects, InM
 
     public Task<ProjectRow?> GetDetailsAsync(Guid projectId, CancellationToken ct)
     {
-        var project = projects.Items.FirstOrDefault(p => p.Id == projectId);
-        return Task.FromResult(project is null ? null : ProjectRow.From(project, connections.Items.Single(c => c.Id == project.ConnectionId).Type));
+        var project = _projects.Items.FirstOrDefault(p => p.Id == projectId);
+        return Task.FromResult(project is null ? null : ProjectRow.From(project, _connections.Items.Single(c => c.Id == project.ConnectionId).Type));
     }
 
     public Task<IReadOnlyList<ProjectMember>> ListMembersAsync(Guid projectId, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<ProjectMember>>([.. projects.Items.Single(p => p.Id == projectId).Members]);
+        => Task.FromResult<IReadOnlyList<ProjectMember>>([.. _projects.Items.Single(p => p.Id == projectId).Members]);
 
-    public Task<IReadOnlyList<ProjectStatusDto>> ListStatusesAsync(Guid projectId, CancellationToken ct)
-        => Task.FromResult(ProjectStatusDto.FromAll(projects.Items.Single(p => p.Id == projectId).Statuses));
 
     public Task<ForecastParameters> GetForecastParametersAsync(Guid projectId, CancellationToken ct)
-        => Task.FromResult(projects.Items.Single(p => p.Id == projectId).ForecastParameters);
+        => Task.FromResult(_projects.Items.Single(p => p.Id == projectId).ForecastParameters);
 }

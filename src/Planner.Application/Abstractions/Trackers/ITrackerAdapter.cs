@@ -21,8 +21,6 @@ public interface ITrackerAdapter
 
     Task<Result<IReadOnlyList<TrackerProject>>> ListProjectsAsync(ConnectionInfo connection, CancellationToken ct);
 
-    Task<Result<IReadOnlyList<TrackerStatus>>> ListStatusesAsync(ConnectionInfo connection, string projectKey, CancellationToken ct);
-
     /// <summary>
     /// The ids of the issues whose <b>current</b> status has the <c>Done</c> category and whose <c>UpdatedAt</c> is not before
     /// <paramref name="updatedSince"/> (when given), in the stable order <c>(UpdatedAt, ExternalId)</c> (ids compared as ordinal strings).
@@ -74,8 +72,6 @@ public sealed record TrackerCapabilities(
 public sealed record ConnectionCheck(string? ExternalTenantId, string? SiteName);
 
 public sealed record TrackerProject(string ExternalId, string Key, string Name);
-
-public sealed record TrackerStatus(string ExternalId, string Name, TrackerCategory Category, int? Position, bool InWorkflow);
 
 public interface ITrackerAdapterFactory
 {

@@ -4,21 +4,39 @@ namespace Planner.Domain.UnitTests.Common;
 
 public class ValueObjectTests
 {
-    private sealed class Money(decimal amount, string currency) : ValueObject
+    private sealed class Money : ValueObject
     {
+        private readonly decimal _amount;
+        private readonly string _currency;
+
+        public Money(decimal amount, string currency)
+        {
+            _amount = amount;
+            _currency = currency;
+        }
+
         protected override IEnumerable<object?> GetEqualityComponents()
         {
-            yield return amount;
-            yield return currency;
+            yield return _amount;
+            yield return _currency;
         }
     }
 
-    private sealed class Weight(decimal amount, string unit) : ValueObject
+    private sealed class Weight : ValueObject
     {
+        private readonly decimal _amount;
+        private readonly string _unit;
+
+        public Weight(decimal amount, string unit)
+        {
+            _amount = amount;
+            _unit = unit;
+        }
+
         protected override IEnumerable<object?> GetEqualityComponents()
         {
-            yield return amount;
-            yield return unit;
+            yield return _amount;
+            yield return _unit;
         }
     }
 

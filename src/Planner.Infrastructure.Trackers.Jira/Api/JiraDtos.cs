@@ -18,12 +18,6 @@ internal sealed record JiraProjectPage(bool? IsLast, int? StartAt, int? MaxResul
 
 internal sealed record JiraProject(string? Id, string? Key, string? Name);
 
-internal sealed record JiraIssueTypeStatuses(List<JiraStatus>? Statuses);
-
-internal sealed record JiraStatus(string? Id, string? Name, JiraStatusCategory? StatusCategory);
-
-internal sealed record JiraStatusCategory(string? Key);
-
 internal sealed record JiraFieldDefinition(string? Id, string? Name, JiraFieldSchema? Schema);
 
 internal sealed record JiraFieldSchema(string? Type);

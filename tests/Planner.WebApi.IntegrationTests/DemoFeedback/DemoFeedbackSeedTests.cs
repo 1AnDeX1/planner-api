@@ -17,10 +17,17 @@ namespace Planner.WebApi.IntegrationTests.DemoFeedback;
 /// Every number is checked against the rows of the table read by SQL of the test, never against the code that made the page.
 /// </summary>
 [Collection(DemoFeedbackTestGroup.Name)]
-public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
+public class DemoFeedbackSeedTests
 {
     private const int GroupSize = 3;
     private static readonly string[] ExpectedMonths = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"];
+
+    private readonly DemoFeedbackFixture _fixture;
+
+    public DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
+    {
+        _fixture = fixture;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,12 +38,12 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task Trust_At24Months_ShowsTheMonths_AndHidesExactlyTheOneBeforeTheLast()
     {
-        var factory = fixture.Seeded;
+        var factory = _fixture.Seeded;
         var lead = await DemoSession.SignInAsync(factory);
         var rows = await factory.PredictionsAsync(lead.DemoId);
 
-        // 46 forecasts that have an actual time (and at most two refusals, which are rows too).
-        rows.Count(row => row.Status == "ok" && row.Actual is not null).ShouldBe(46);
+        // 44 forecasts that have an actual time (and at most two refusals, which are rows too).
+        rows.Count(row => row.Status == "ok" && row.Actual is not null).ShouldBe(44);
         rows.Count(row => row.Status != "ok").ShouldBeLessThanOrEqualTo(DemoFeedbackSeeder.MaxAbstained);
 
         // The day the page is read: the data is from 2026-04 to 2026-09 (the demo tracker), so a window of 24 months from 2026-11 holds it all.
@@ -46,7 +53,7 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
         trust.Months.Select(month => month.Month).ShouldBe(ExpectedMonths);
         trust.Months.Select(month => month.Hidden).ShouldBe([false, false, false, false, true, false]);
         trust.Months.Select(month => month.LowData).ShouldBe([false, false, false, true, false, false]);
-        trust.Months.Select(month => month.ForecastCount).ShouldBe([8, 9, 10, 4, null, 12]);
+        trust.Months.Select(month => month.ForecastCount).ShouldBe([8, 9, 10, 4, null, 10]);
         trust.Months.Select(month => month.AuthorCount).ShouldBe([5, 5, 5, 3, null, 5]);
 
         // The hidden month has no number at all.
@@ -82,9 +89,9 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task Trust_WithTheDefaultWindowOfSixMonths_ShowsJuneJulyAugustAndSeptember_InNovember()
     {
-        var lead = await DemoSession.SignInAsync(fixture.Seeded);
+        var lead = await DemoSession.SignInAsync(_fixture.Seeded);
 
-        var trust = await TrustAtDay.AskAsync(fixture.Seeded, lead.DemoId, lead.UserId, Day(2026, 11, 14), 6);
+        var trust = await TrustAtDay.AskAsync(_fixture.Seeded, lead.DemoId, lead.UserId, Day(2026, 11, 14), 6);
 
         // The window of six months from November begins in June: June shown, July with little data, August hidden, September shown.
         trust.Months.Select(month => (month.Month, month.Hidden, month.LowData)).ShouldBe(
@@ -99,18 +106,18 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task Trust_TheHiddenMonthStaysInTheWindowOfSixMonths_UntilFebruary2027()
     {
-        var lead = await DemoSession.SignInAsync(fixture.Seeded);
+        var lead = await DemoSession.SignInAsync(_fixture.Seeded);
 
         foreach (var today in new[] { Day(2026, 11, 14), Day(2026, 12, 31), Day(2027, 1, 15), Day(2027, 1, 31) })
         {
-            var trust = await TrustAtDay.AskAsync(fixture.Seeded, lead.DemoId, lead.UserId, today, 6);
+            var trust = await TrustAtDay.AskAsync(_fixture.Seeded, lead.DemoId, lead.UserId, today, 6);
 
             trust.Months.ShouldContain(month => month.Hidden && month.Month == "2026-08", $"on {today:yyyy-MM-dd}");
             trust.HiddenGroupCount.ShouldBe(1);
         }
 
         // The documented limit: after January 2027 the window no longer reaches August, and the page has nothing hidden to show.
-        var february = await TrustAtDay.AskAsync(fixture.Seeded, lead.DemoId, lead.UserId, Day(2027, 2, 15), 6);
+        var february = await TrustAtDay.AskAsync(_fixture.Seeded, lead.DemoId, lead.UserId, Day(2027, 2, 15), 6);
         february.Months.ShouldNotContain(month => month.Month == "2026-08");
         february.HiddenGroupCount.ShouldBe(0);
     }
@@ -118,7 +125,7 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task Trust_OverHttp_HoldsNoNumberOfTheHiddenMonth_AndNoOneNamed()
     {
-        var lead = await DemoSession.SignInAsync(fixture.Seeded);
+        var lead = await DemoSession.SignInAsync(_fixture.Seeded);
         var (today, firstMonth) = (DateTimeOffset.UtcNow, new DemoMonth(2026, 4));
         var needed = ((today.Year - firstMonth.Year) * 12) + (today.Month - firstMonth.Month) + 1;
         if (needed > 24)
@@ -144,7 +151,7 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task Accuracy_TheTeamLeadHasAProfile_TheDeveloperHasNotYet()
     {
-        var factory = fixture.Seeded;
+        var factory = _fixture.Seeded;
         var lead = await DemoSession.SignInAsync(factory);
         var developer = await DemoSession.SignInAsync(factory, "dev@demo.local");
         var rows = await factory.PredictionsAsync(lead.DemoId);
@@ -181,9 +188,9 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task TeamAnalytics_IsByteForByteTheSame_WithAndWithoutTheFeedbackSeed()
     {
-        var withFeedback = await DemoSession.SignInAsync(fixture.Seeded);
+        var withFeedback = await DemoSession.SignInAsync(_fixture.Seeded);
 
-        await using var plain = fixture.Start();
+        await using var plain = _fixture.Start();
         var without = await DemoSession.SignInAsync(plain);
 
         foreach (var grouping in new[] { "type", "component" })
@@ -200,14 +207,14 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task EveryForecast_IsAsOfTheDayItsIssueWasCreated_WithoutTheIssueOrAnythingLaterAmongItsAnalogs()
     {
-        var factory = fixture.Seeded;
+        var factory = _fixture.Seeded;
         var lead = await DemoSession.SignInAsync(factory);
 
         var checks = await factory.QueryAsync(db => db.Database.SqlQuery<SeedCheckRow>(
                 $"""
                  SELECT p.id AS id, p.as_of AS as_of, p.created_at AS created_at,
                         i.created_ext_at AS issue_created_at, i.completed_at AS issue_completed_at, i.id AS issue_id,
-                        p.linked_issue_id AS linked_issue_id, p.actual_active_minutes AS actual, i.active_minutes AS issue_active,
+                        p.linked_issue_id AS linked_issue_id, p.actual_effort_minutes AS actual, i.target_minutes AS issue_active,
                         EXISTS (SELECT 1 FROM planner.prediction_analog a WHERE a.prediction_id = p.id AND a.analog_issue_id = i.id) AS own_analog
                  FROM planner.prediction p
                  JOIN planner.issue i ON i.project_id = p.project_id AND i.external_key = p.linked_external_key
@@ -217,7 +224,7 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
 
         var all = await factory.PredictionsAsync(lead.DemoId);
         checks.Count.ShouldBe(all.Count, "every forecast of the seed is linked to an issue of the project");
-        checks.Count.ShouldBeGreaterThanOrEqualTo(46);
+        checks.Count.ShouldBeGreaterThanOrEqualTo(44);
 
         foreach (var check in checks)
         {
@@ -245,10 +252,10 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task ASecondStart_ChangesNothing()
     {
-        var factory = fixture.Seeded;
+        var factory = _fixture.Seeded;
         _ = factory.CreateClient();
         var before = await factory.CountsAsync();
-        before.Predictions.ShouldBeGreaterThanOrEqualTo(46);
+        before.Predictions.ShouldBeGreaterThanOrEqualTo(44);
 
         // The second start: the same steps, each of which finds its work done.
         await factory.Services.SeedDemoFeedbackIfEnabledAsync(Ct);
@@ -262,7 +269,7 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task WithoutTheFlag_TheClockIsTheSystemsAndNoAuthorIsMade()
     {
-        await using var plain = fixture.Start();
+        await using var plain = _fixture.Start();
         _ = plain.CreateClient();
 
         plain.Services.GetRequiredService<TimeProvider>().ShouldBeSameAs(TimeProvider.System);
@@ -271,7 +278,7 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
         (await plain.CountAsync("planner.project_member")).ShouldBe(4);
 
         // And with the flag the clock is the demo clock.
-        fixture.Seeded.Services.GetRequiredService<TimeProvider>().ShouldBeOfType<DemoClock>();
+        _fixture.Seeded.Services.GetRequiredService<TimeProvider>().ShouldBeOfType<DemoClock>();
     }
 
     // ---- 11: privacy
@@ -279,7 +286,7 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task NoAnswerNoLogAndNoJournalEntry_ShowsAnInventedAuthorOrAForecastText()
     {
-        var factory = fixture.Seeded;
+        var factory = _fixture.Seeded;
         var lead = await DemoSession.SignInAsync(factory);
         var rows = await factory.PredictionsAsync(lead.DemoId);
 
@@ -336,13 +343,13 @@ public class DemoFeedbackSeedTests(DemoFeedbackFixture fixture)
                                                                                                     || action.StartsWith("tracker_link.", StringComparison.Ordinal));
 
         // And yet the forecasts did write their entries (to the table): the journal hides them, it does not lack them.
-        (await factory.QueryAsync(db => db.AuditLog.CountAsync(entry => entry.Action == "prediction.created", Ct))).ShouldBeGreaterThanOrEqualTo(46);
+        (await factory.QueryAsync(db => db.AuditLog.CountAsync(entry => entry.Action == "prediction.created", Ct))).ShouldBeGreaterThanOrEqualTo(44);
     }
 
     [DockerFact]
     public async Task TheInventedAuthors_AreMembersOfDemoOnly_AndNoneOfThemHasANameFromTheTrackersDirectory()
     {
-        var factory = fixture.Seeded;
+        var factory = _fixture.Seeded;
         var lead = await DemoSession.SignInAsync(factory);
 
         var memberCount = await factory.QueryAsync(db => db.Database.SqlQueryRaw<int>(

@@ -1,102 +1,76 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Planner.Application.Abstractions.Persistence;
+using Planner.Domain.Forecasting.Model;
+using Planner.Domain.Issues;
+using Planner.Domain.Predictions;
 
 namespace Planner.Infrastructure.Persistence.Queries;
 
-internal sealed class EstimateSampleRow
-{
-    public int IssueCount { get; set; }
+/// <summary>An eligible issue with an estimate and a worklog: the logged time, the estimate, the assignee at completion.</summary>
+internal sealed record EstimatedIssueRow(int? EffortMinutes, int EstimateMinutes, Guid? PersonId);
 
-    public double? MedianRatio { get; set; }
+/// <summary>An eligible issue with an estimate and its grouping values (the type, the components) from the snapshot.</summary>
+internal sealed record EstimatedIssueTypeRow(string IssueType, int? EffortMinutes, int EstimateMinutes, Guid? PersonId);
 
-    public int WithinCount { get; set; }
-}
+internal sealed record EstimatedIssueComponentsRow(IReadOnlyList<string> Components, int? EffortMinutes, int EstimateMinutes, Guid? PersonId);
 
-internal sealed class ForecastSampleRow
-{
-    public int ForecastCount { get; set; }
-
-    public int WithinCount { get; set; }
-
-    public double? MedianRatio { get; set; }
-}
-
-internal sealed class TrustRow
-{
-    public string? CreatedMonth { get; set; }
-
-    public int ForecastCount { get; set; }
-
-    public int AuthorCount { get; set; }
-
-    public int WithinCount { get; set; }
-
-    public double? MedianRatio { get; set; }
-}
-
-internal sealed class EstimationRow
-{
-    public string GroupValue { get; set; } = string.Empty;
-
-    public int IssueCount { get; set; }
-
-    public int PersonCount { get; set; }
-
-    public double? MedianRatio { get; set; }
-
-    public int WithinCount { get; set; }
-}
+/// <summary>A forecast that has a known actual time (from the worklog).</summary>
+internal sealed record ResolvedForecastRow(
+    DateTimeOffset CreatedAt,
+    Guid? CreatedByUserId,
+    int? ActualMinutes,
+    int? P15Minutes,
+    int? P50Minutes,
+    int? P85Minutes);
 
 /// <summary>
-/// The SQL behind the profile of accuracy, "can I trust it" and the team analytics (docs/DATABASE.md, section 6, queries 5, 6, 8). Percentiles are
-/// <c>percentile_cont(0.5)</c>. "Within the factor" is exact arithmetic on <c>numeric</c>: <c>estimate / f ≤ actual ≤ estimate × f</c> written as
-/// <c>actual × f ≥ estimate</c> and <c>actual ≤ estimate × f</c>, so that a ratio of exactly 1.5 or 1/1.5 counts as inside, with no rounding in the way.
-/// The profile queries have the user as a predicate (<c>linked_user_id</c> / <c>created_by_user_id</c>), with nothing to leave it out.
+/// The numbers behind the profile of accuracy, "can I trust it" and the team analytics (docs/DATABASE.md, section 6, queries 5, 6, 8).
+/// The rows are filtered and projected by the database; the groups, the counts and the median are made here, because LINQ has no
+/// percentile and the lists of components cannot be unnested through the converter. The profile queries have the user as a predicate
+/// (<c>PrimaryPersonId</c> of a linked person / <c>CreatedByUserId</c>), with nothing to leave it out.
 /// </summary>
-public sealed class AccuracyQueries(AppDbContext db) : IAccuracyQueries
+public sealed class AccuracyQueries : IAccuracyQueries
 {
+    private readonly AppDbContext _db;
+
+    public AccuracyQueries(AppDbContext db)
+    {
+        _db = db;
+    }
+
     public Task<bool> HasTrackerLinkAsync(Guid projectId, Guid currentUserId, CancellationToken ct)
-        => db.TrackerPeople.AsNoTracking().AnyAsync(
+        => _db.TrackerPeople.AsNoTracking().AnyAsync(
             person => person.LinkedUserId == currentUserId
-                      && db.Projects.Any(project => project.Id == projectId && project.ConnectionId == person.ConnectionId),
+                      && _db.Projects.Any(project => project.Id == projectId && project.ConnectionId == person.ConnectionId),
             ct);
 
     public async Task<EstimateSample> GetOwnEstimatesAsync(Guid projectId, Guid currentUserId, decimal factor, CancellationToken ct)
     {
-        var row = await db.Database.SqlQuery<EstimateSampleRow>(
-                $"""
-                SELECT count(*)::int AS issue_count,
-                       percentile_cont(0.5) WITHIN GROUP (ORDER BY i.active_minutes::double precision / i.original_estimate_minutes) AS median_ratio,
-                       (count(*) FILTER (WHERE i.active_minutes::numeric * {factor} >= i.original_estimate_minutes
-                                           AND i.active_minutes <= i.original_estimate_minutes::numeric * {factor}))::int AS within_count
-                FROM planner.issue i
-                JOIN planner.tracker_person p ON p.id = i.primary_person_id
-                WHERE i.project_id = {projectId}
-                  AND p.linked_user_id = {currentUserId}
-                  AND i.is_eligible AND NOT i.deleted_in_tracker
-                  AND i.original_estimate_minutes > 0
-                """)
-            .SingleAsync(ct);
+        var rows = await EstimatedIssues(projectId)
+            .Where(i => _db.TrackerPeople.Any(person => person.Id == i.PrimaryPersonId && person.LinkedUserId == currentUserId))
+            .Select(i => new EstimatedIssueRow(i.TimeSpentMinutes, i.OriginalEstimateMinutes!.Value, i.PrimaryPersonId))
+            .ToListAsync(ct);
 
-        return new EstimateSample(row.IssueCount, row.MedianRatio, row.WithinCount);
+        var sample = AccuracyMath.Summarise(rows, factor);
+        return new EstimateSample(sample.IssueCount, sample.MedianRatio, sample.WithinCount, sample.OverrunCount);
     }
 
     public async Task<ForecastSample> GetOwnForecastsAsync(Guid projectId, Guid currentUserId, CancellationToken ct)
     {
-        var row = await db.Database.SqlQuery<ForecastSampleRow>(
-                $"""
-                SELECT count(*)::int AS forecast_count,
-                       (count(*) FILTER (WHERE actual_active_minutes >= p15_minutes AND actual_active_minutes <= p85_minutes))::int AS within_count,
-                       percentile_cont(0.5) WITHIN GROUP (ORDER BY actual_active_minutes::double precision / NULLIF(p50_minutes, 0)) AS median_ratio
-                FROM planner.prediction
-                WHERE project_id = {projectId}
-                  AND created_by_user_id = {currentUserId}
-                  AND status = 'ok'
-                  AND actual_active_minutes IS NOT NULL
-                """)
-            .SingleAsync(ct);
+        var rows = await ResolvedForecasts(projectId)
+            .Where(p => p.CreatedByUserId == currentUserId)
+            .Select(p => new ResolvedForecastRow(p.CreatedAt, p.CreatedByUserId, p.ActualEffortMinutes, p.P15Minutes, p.P50Minutes, p.P85Minutes))
+            .ToListAsync(ct);
 
-        return new ForecastSample(row.ForecastCount, row.WithinCount, row.MedianRatio);
+        var sample = AccuracyMath.Summarise(rows);
+        // Own forecasts linked to a completed issue that gives no fact: no worklog, or not usable (deleted, excluded, too little time).
+        var unavailable = await _db.Predictions.AsNoTracking()
+            .Where(p => p.ProjectId == projectId && p.CreatedByUserId == currentUserId && p.LinkedIssueId != null && p.ActualEffortMinutes == null)
+            .CountAsync(p => _db.Issues.Any(i => i.Id == p.LinkedIssueId && i.IsDone
+                && (i.DeletedInTracker || !i.IsEligible || i.TargetSource != TargetSource.Worklog)), ct);
+
+        return new ForecastSample(sample.ForecastCount, sample.WithinCount, sample.MedianRatio, unavailable);
     }
 
     public async Task<IReadOnlyList<TrustGroupRow>> GetTrustGroupsAsync(
@@ -105,80 +79,106 @@ public sealed class AccuracyQueries(AppDbContext db) : IAccuracyQueries
         var start = from.ToUniversalTime();
         var end = to.ToUniversalTime();
 
-        // One row per calendar month in UTC (all of them: the use case hides the small ones), and one row, with a null month, for the
-        // whole window computed over the forecasts of the months that have enough authors only (a month that will be hidden is not in it).
-        var rows = await db.Database.SqlQuery<TrustRow>(
-                $"""
-                WITH f AS (
-                    SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS created_month,
-                           created_by_user_id, actual_active_minutes, p15_minutes, p50_minutes, p85_minutes
-                    FROM planner.prediction
-                    WHERE project_id = {projectId}
-                      AND status = 'ok'
-                      AND actual_active_minutes IS NOT NULL
-                      AND created_at >= {start} AND created_at <= {end}),
-                shown AS (
-                    SELECT created_month FROM f GROUP BY created_month HAVING count(DISTINCT created_by_user_id) >= {minAuthors})
-                SELECT created_month,
-                       count(*)::int AS forecast_count,
-                       count(DISTINCT created_by_user_id)::int AS author_count,
-                       (count(*) FILTER (WHERE actual_active_minutes >= p15_minutes AND actual_active_minutes <= p85_minutes))::int AS within_count,
-                       percentile_cont(0.5) WITHIN GROUP (ORDER BY actual_active_minutes::double precision / NULLIF(p50_minutes, 0)) AS median_ratio
-                FROM f
-                GROUP BY created_month
-                UNION ALL
-                SELECT NULL::text,
-                       count(*)::int,
-                       count(DISTINCT created_by_user_id)::int,
-                       (count(*) FILTER (WHERE actual_active_minutes >= p15_minutes AND actual_active_minutes <= p85_minutes))::int,
-                       percentile_cont(0.5) WITHIN GROUP (ORDER BY actual_active_minutes::double precision / NULLIF(p50_minutes, 0))
-                FROM f
-                WHERE created_month IN (SELECT created_month FROM shown)
-                """)
+        var forecasts = await ResolvedForecasts(projectId)
+            .Where(p => p.CreatedAt >= start && p.CreatedAt <= end)
+            .Select(p => new ResolvedForecastRow(p.CreatedAt, p.CreatedByUserId, p.ActualEffortMinutes, p.P15Minutes, p.P50Minutes, p.P85Minutes))
             .ToListAsync(ct);
 
-        return [.. rows.Select(row => new TrustGroupRow(row.CreatedMonth, row.ForecastCount, row.AuthorCount, row.WithinCount, row.MedianRatio))];
+        // One row per calendar month in UTC (all of them: the use case hides the small ones), and one row, with a null month, for the
+        // whole window computed over the forecasts of the months that have enough authors only (a month that will be hidden is not in it).
+        var months = forecasts
+            .GroupBy(forecast => forecast.CreatedAt.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture), StringComparer.Ordinal)
+            .OrderBy(month => month.Key, StringComparer.Ordinal)
+            .ToList();
+
+        var rows = new List<TrustGroupRow>(months.Count + 1);
+        foreach (var month in months)
+        {
+            rows.Add(ToTrustRow(month.Key, AccuracyMath.Summarise(month.ToList())));
+        }
+
+        var shown = months
+            .Where(month => AccuracyMath.CountAuthors(month) >= minAuthors)
+            .SelectMany(month => month)
+            .ToList();
+        rows.Add(ToTrustRow(null, AccuracyMath.Summarise(shown)));
+
+        return rows;
     }
 
     public async Task<IReadOnlyList<EstimationGroupRow>> GetEstimationGroupsAsync(
         Guid projectId, EstimationGrouping grouping, decimal factor, CancellationToken ct)
     {
-        var rows = grouping == EstimationGrouping.Type
-            ? await db.Database.SqlQuery<EstimationRow>(
-                    $"""
-                    SELECT f.issue_type AS group_value,
-                           count(*)::int AS issue_count,
-                           count(DISTINCT i.primary_person_id)::int AS person_count,
-                           percentile_cont(0.5) WITHIN GROUP (ORDER BY i.active_minutes::double precision / i.original_estimate_minutes) AS median_ratio,
-                           (count(*) FILTER (WHERE i.active_minutes::numeric * {factor} >= i.original_estimate_minutes
-                                               AND i.active_minutes <= i.original_estimate_minutes::numeric * {factor}))::int AS within_count
-                    FROM planner.issue i
-                    JOIN planner.issue_features f ON f.issue_id = i.id
-                    WHERE i.project_id = {projectId}
-                      AND i.is_eligible AND NOT i.deleted_in_tracker
-                      AND i.original_estimate_minutes > 0
-                      AND f.issue_type IS NOT NULL
-                    GROUP BY f.issue_type
-                    """)
-                .ToListAsync(ct)
-            : await db.Database.SqlQuery<EstimationRow>(
-                    $"""
-                    SELECT c.group_value AS group_value,
-                           count(*)::int AS issue_count,
-                           count(DISTINCT i.primary_person_id)::int AS person_count,
-                           percentile_cont(0.5) WITHIN GROUP (ORDER BY i.active_minutes::double precision / i.original_estimate_minutes) AS median_ratio,
-                           (count(*) FILTER (WHERE i.active_minutes::numeric * {factor} >= i.original_estimate_minutes
-                                               AND i.active_minutes <= i.original_estimate_minutes::numeric * {factor}))::int AS within_count
-                    FROM planner.issue i
-                    JOIN planner.issue_features f ON f.issue_id = i.id
-                    CROSS JOIN LATERAL unnest(f.components) AS c(group_value)
-                    WHERE i.project_id = {projectId}
-                      AND i.is_eligible AND NOT i.deleted_in_tracker
-                      AND i.original_estimate_minutes > 0
-                    GROUP BY c.group_value
-                    """)
+        var groups = new Dictionary<string, List<EstimatedIssueRow>>(StringComparer.Ordinal);
+
+        if (grouping == EstimationGrouping.Type)
+        {
+            var rows = await EstimatedIssues(projectId)
+                .Where(i => i.Features != null)
+                .Select(i => new EstimatedIssueTypeRow(i.Features!.IssueType, i.TimeSpentMinutes, i.OriginalEstimateMinutes!.Value, i.PrimaryPersonId))
                 .ToListAsync(ct);
 
-        return [.. rows.Select(row => new EstimationGroupRow(row.GroupValue, row.IssueCount, row.PersonCount, row.MedianRatio, row.WithinCount))];
+            foreach (var row in rows)
+            {
+                Add(groups, row.IssueType, new EstimatedIssueRow(row.EffortMinutes, row.EstimateMinutes, row.PersonId));
+            }
+        }
+        else
+        {
+            var rows = await EstimatedIssues(projectId)
+                .Where(i => i.Features != null)
+                .Select(i => new EstimatedIssueComponentsRow(i.Features!.Components, i.TimeSpentMinutes, i.OriginalEstimateMinutes!.Value, i.PrimaryPersonId))
+                .ToListAsync(ct);
+
+            // An issue counts in each of its components (once for every time the component is listed).
+            foreach (var row in rows)
+            {
+                foreach (var component in row.Components)
+                {
+                    Add(groups, component, new EstimatedIssueRow(row.EffortMinutes, row.EstimateMinutes, row.PersonId));
+                }
+            }
+        }
+
+        return [.. groups.Select(group =>
+        {
+            var sample = AccuracyMath.Summarise(group.Value, factor);
+            return new EstimationGroupRow(group.Key, sample.IssueCount, sample.PersonCount, sample.MedianRatio, sample.WithinCount, sample.OverrunCount);
+        })];
     }
+
+    public async Task<EstimationGroupRow> GetTeamEstimatesAsync(Guid projectId, decimal factor, CancellationToken ct)
+    {
+        var rows = await EstimatedIssues(projectId)
+            .Select(i => new EstimatedIssueRow(i.TimeSpentMinutes, i.OriginalEstimateMinutes!.Value, i.PrimaryPersonId))
+            .ToListAsync(ct);
+
+        var sample = AccuracyMath.Summarise(rows, factor);
+        return new EstimationGroupRow(string.Empty, sample.IssueCount, sample.PersonCount, sample.MedianRatio, sample.WithinCount, sample.OverrunCount);
+    }
+
+    private static void Add(Dictionary<string, List<EstimatedIssueRow>> groups, string value, EstimatedIssueRow row)
+    {
+        if (!groups.TryGetValue(value, out var list))
+        {
+            list = [];
+            groups[value] = list;
+        }
+
+        list.Add(row);
+    }
+
+    private static TrustGroupRow ToTrustRow(string? month, ForecastSummary sample)
+        => new(month, sample.ForecastCount, sample.AuthorCount, sample.WithinCount, sample.MedianRatio);
+
+    // The usable issues of the project that have an estimate and whose target time is the logged time: for an issue with an estimate only the ratio actual / estimate would be 1 by construction.
+    private IQueryable<Issue> EstimatedIssues(Guid projectId)
+        => _db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == projectId && i.IsEligible && !i.DeletedInTracker && i.OriginalEstimateMinutes > 0
+                        && i.TargetSource == TargetSource.Worklog);
+
+    // The forecasts of the project with an answer and a known actual time.
+    private IQueryable<Prediction> ResolvedForecasts(Guid projectId)
+        => _db.Predictions.AsNoTracking()
+            .Where(p => p.ProjectId == projectId && p.Status == ForecastStatus.Ok && p.ActualEffortMinutes != null);
 }

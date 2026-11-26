@@ -9,14 +9,21 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 
 namespace Planner.WebApi.IntegrationTests;
 
-public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseApiFactory>
+public class AuthFlowTests : IClassFixture<DatabaseApiFactory>
 {
+    private readonly DatabaseApiFactory _factory;
+
+    public AuthFlowTests(DatabaseApiFactory factory)
+    {
+        _factory = factory;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [DockerFact]
     public async Task Session_RegisterMeLogoutLoginRefreshRefresh()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var email = ApiHelpers.NewEmail();
 
         // register
@@ -82,7 +89,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Refresh_WithoutCookie_Returns401InvalidRefreshTokenAndClearsTheCookie()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.PostAsync("/api/v1/auth/refresh", content: null, Ct);
 
@@ -97,7 +104,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Refresh_WithAGarbageCookie_Returns401AndClearsIt()
     {
-        var client = factory.CreateClient(new() { HandleCookies = false });
+        var client = _factory.CreateClient(new() { HandleCookies = false });
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
         request.Headers.Add("Cookie", "planner_rt=not-a-real-token");
 
@@ -110,7 +117,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Logout_WithoutCookie_StillReturns204()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         (await client.PostAsync("/api/v1/auth/logout", content: null, Ct)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
     }
@@ -118,7 +125,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task RefreshCookie_HasHardenedAttributes()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.PostAsJsonAsync(
             "/api/v1/auth/register",
@@ -136,7 +143,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Login_RefreshCookie_ExpiresInAboutFourteenDays()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var user = await client.RegisterAsync();
 
         var login = await client.PostAsJsonAsync("/api/v1/auth/login", new { email = user.Email, password = user.Password }, Ct);
@@ -149,7 +156,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Register_DuplicateEmail_Returns409()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var user = await client.RegisterAsync();
 
         var response = await client.PostAsJsonAsync("/api/v1/auth/register", new { email = user.Email.ToUpperInvariant(), password = ApiHelpers.DefaultPassword, displayName = "Again" }, Ct);
@@ -162,7 +169,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Login_WrongPasswordAndUnknownUser_BothReturn401InvalidCredentials()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var user = await client.RegisterAsync();
 
         var wrong = await client.PostAsJsonAsync("/api/v1/auth/login", new { email = user.Email, password = "wrong password!!" }, Ct);
@@ -180,7 +187,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Login_AfterFiveWrongPasswords_ReturnsLockedOut()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var user = await client.RegisterAsync();
 
         for (var attempt = 0; attempt < 5; attempt++)
@@ -200,11 +207,11 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Me_ListsMembershipsWithCamelCaseRoles()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var ann = await client.RegisterAsync(displayName: "Ann");
         var bob = await client.RegisterAsync(displayName: "Bob");
 
-        using (var scope = factory.Services.CreateScope())
+        using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var connection = TrackerConnection.Create(ann.UserId, TrackerType.Fake, "Demo", "https://demo.local", AuthMode.None, "protected", null, DateTimeOffset.UtcNow);
@@ -233,7 +240,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Me_ForATokenOfAUserWhoDoesNotExist_Returns401()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.GetAsync("/api/v1/me", ApiHelpers.ForgeToken(Guid.NewGuid()));
 
@@ -245,9 +252,9 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Me_ForADeactivatedUser_Returns401()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var user = await client.RegisterAsync();
-        using (var scope = factory.Services.CreateScope())
+        using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var entity = await db.Users.FindAsync([user.UserId], Ct);
@@ -263,7 +270,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Register_ShortPassword_Returns400WithFieldCodes()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/v1/auth/register", new { email = ApiHelpers.NewEmail(), password = "short", displayName = "Ann" }, Ct);
 
@@ -278,7 +285,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Register_EveryFieldWrong_ReportsEachFieldCode()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/v1/auth/register", new { email = "nope", password = "", displayName = new string('n', 101) }, Ct);
 
@@ -293,7 +300,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Register_MissingFields_AreReportedAsRequired()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/v1/auth/register", new { }, Ct);
 
@@ -309,7 +316,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Login_MissingFields_AreReportedAsRequired()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/v1/auth/login", new { }, Ct);
 
@@ -322,7 +329,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Register_MalformedJson_Returns400()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         using var content = new StringContent("{ not json", System.Text.Encoding.UTF8, "application/json");
 
         var response = await client.PostAsync("/api/v1/auth/register", content, Ct);
@@ -337,8 +344,8 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
     [DockerFact]
     public async Task Logs_NeverContainPasswordsTokensOrEmails()
     {
-        var client = factory.CreateClient();
-        var mark = factory.Logs.Mark();
+        var client = _factory.CreateClient();
+        var mark = _factory.Logs.Mark();
         var password = "Un1que-Passw0rd-" + Guid.NewGuid().ToString("N");
         var email = ApiHelpers.NewEmail();
 
@@ -350,7 +357,7 @@ public class AuthFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseA
 
         using var registerBody = await register.ReadJsonAsync();
         using var loginBody = await login.ReadJsonAsync();
-        factory.Logs.EventsSince(mark).ShouldNotContainSecrets(
+        _factory.Logs.EventsSince(mark).ShouldNotContainSecrets(
             ("password", password),
             ("wrong password", password + "-wrong"),
             ("register access token", registerBody.RootElement.GetProperty("accessToken").GetString()!),

@@ -10,28 +10,35 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 namespace Planner.WebApi.IntegrationTests.Sync;
 
 /// <summary>States and failures of a run: one active run per project, a run that fails, a run that died, a job delivered twice.</summary>
-public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncApiFactory>
+public class SyncRunLifecycleTests : IClassFixture<SyncApiFactory>
 {
+    private readonly SyncApiFactory _factory;
+
+    public SyncRunLifecycleTests(SyncApiFactory factory)
+    {
+        _factory = factory;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private async Task<SyncWorld> SetUpAsync(string key = "SMALL", string host = "https://demo.fake.local")
     {
-        factory.ResetScenario();
-        return await SyncWorld.SetUpAsync(factory, key, host);
+        _factory.ResetScenario();
+        return await SyncWorld.SetUpAsync(_factory, key, host);
     }
 
     private Task<SyncRun> RunAsync(Guid runId)
-        => factory.QueryAsync(db => db.SyncRuns.AsNoTracking().SingleAsync(run => run.Id == runId, Ct));
+        => _factory.QueryAsync(db => db.SyncRuns.AsNoTracking().SingleAsync(run => run.Id == runId, Ct));
 
     private Task<int> IssueCountAsync(Guid projectId)
-        => factory.QueryAsync(db => db.Issues.CountAsync(issue => issue.ProjectId == projectId, Ct));
+        => _factory.QueryAsync(db => db.Issues.CountAsync(issue => issue.ProjectId == projectId, Ct));
 
     private Task<int> IndexVersionAsync(Guid projectId)
-        => factory.QueryAsync(db => db.Projects.Where(project => project.Id == projectId).Select(project => project.IndexVersion).SingleAsync(Ct));
+        => _factory.QueryAsync(db => db.Projects.Where(project => project.Id == projectId).Select(project => project.IndexVersion).SingleAsync(Ct));
 
     private async Task RunJobAsync(Guid runId)
     {
-        await using var scope = factory.Services.CreateAsyncScope();
+        await using var scope = _factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<SyncJob>().RunAsync(runId, Ct);
     }
 
@@ -41,7 +48,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
     public async Task ASecondRunWhileOneIsActive_IsRefusedWith409_AndTheDatabaseAgrees()
     {
         var world = await SetUpAsync();
-        factory.Scheduler.Manual = true;
+        _factory.Scheduler.Manual = true;
 
         var runId = await world.StartSyncAcceptedAsync("full");
 
@@ -54,7 +61,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
 
         // Other kinds are refused as well, and a refusal leaves no trace behind.
         (await world.StartSyncAsync("recompute")).StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await factory.QueryAsync(db => db.SyncRuns.CountAsync(run => run.ProjectId == world.ProjectId, Ct))).ShouldBe(1);
+        (await _factory.QueryAsync(db => db.SyncRuns.CountAsync(run => run.ProjectId == world.ProjectId, Ct))).ShouldBe(1);
 
         using (var runs = await world.GetJsonAsync("/sync-runs"))
         {
@@ -66,7 +73,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
         }
 
         // The rule is the database's own: a second active run cannot be inserted behind the application's back.
-        var thrown = await Should.ThrowAsync<DbUpdateException>(() => factory.QueryAsync(async db =>
+        var thrown = await Should.ThrowAsync<DbUpdateException>(() => _factory.QueryAsync(async db =>
         {
             db.SyncRuns.Add(SyncRun.Queue(world.ProjectId, SyncKind.Recompute, null, DateTimeOffset.UtcNow));
             return await db.SaveChangesAsync(Ct);
@@ -76,9 +83,9 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
         postgres.ConstraintName.ShouldBe("ux_sync_run_active_project");
 
         // When the run has ended, the next one may start.
-        await factory.Scheduler.RunPendingAsync();
+        await _factory.Scheduler.RunPendingAsync();
         (await RunAsync(runId)).Status.ShouldBe(SyncStatus.Succeeded);
-        factory.Scheduler.Manual = false;
+        _factory.Scheduler.Manual = false;
         await world.StartSyncAcceptedAsync("recompute");
     }
 
@@ -136,7 +143,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
     public async Task ARunningRunOlderThanTheLimit_IsFailedAsStale_WhenTheNextRunIsRequested()
     {
         var world = await SetUpAsync();
-        factory.Scheduler.Manual = true;
+        _factory.Scheduler.Manual = true;
         var oldRun = await InsertRunAsync(world.ProjectId, SyncStatus.Running, startedAgo: TimeSpan.FromHours(3));
 
         var newRun = await world.StartSyncAcceptedAsync("full");
@@ -152,7 +159,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
             .Single(item => item.GetProperty("id").GetGuid() == oldRun)
             .GetProperty("errorCode").GetString().ShouldBe("stale");
 
-        await factory.Scheduler.RunPendingAsync();
+        await _factory.Scheduler.RunPendingAsync();
     }
 
     [DockerFact]
@@ -161,7 +168,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
         var world = await SetUpAsync();
 
         // The run was committed and the process died before its job was queued: nothing will ever start it.
-        var lost = await factory.QueryAsync(async db =>
+        var lost = await _factory.QueryAsync(async db =>
         {
             var run = SyncRun.Queue(world.ProjectId, SyncKind.Full, world.User.UserId, DateTimeOffset.UtcNow);
             db.SyncRuns.Add(run);
@@ -185,13 +192,13 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
     public async Task AQueuedRunThatIsNotOldEnough_StillBlocks()
     {
         var world = await SetUpAsync();
-        factory.Scheduler.Manual = true;
+        _factory.Scheduler.Manual = true;
         var waiting = await world.StartSyncAcceptedAsync("full");
 
         (await world.StartSyncAsync("full")).StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
         (await RunAsync(waiting)).Status.ShouldBe(SyncStatus.Queued);
-        await factory.Scheduler.RunPendingAsync();
+        await _factory.Scheduler.RunPendingAsync();
     }
 
     [DockerFact]
@@ -231,7 +238,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
         finished.Status.ShouldBe(SyncStatus.Succeeded);
         var indexVersion = await IndexVersionAsync(world.ProjectId);
         var issues = await IssueCountAsync(world.ProjectId);
-        var runCount = await factory.QueryAsync(db => db.SyncRuns.CountAsync(run => run.ProjectId == world.ProjectId, Ct));
+        var runCount = await _factory.QueryAsync(db => db.SyncRuns.CountAsync(run => run.ProjectId == world.ProjectId, Ct));
 
         await RunJobAsync(runId);
         await RunJobAsync(runId);
@@ -241,7 +248,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
             .ShouldBe((finished.Status, finished.StartedAt, finished.FinishedAt, finished.FetchedCount, finished.UpsertedCount, finished.EligibleCount, finished.IneligibleCount, finished.Error));
         (await IndexVersionAsync(world.ProjectId)).ShouldBe(indexVersion);
         (await IssueCountAsync(world.ProjectId)).ShouldBe(issues);
-        (await factory.QueryAsync(db => db.SyncRuns.CountAsync(run => run.ProjectId == world.ProjectId, Ct))).ShouldBe(runCount);
+        (await _factory.QueryAsync(db => db.SyncRuns.CountAsync(run => run.ProjectId == world.ProjectId, Ct))).ShouldBe(runCount);
     }
 
     [DockerFact]
@@ -265,7 +272,7 @@ public class SyncRunLifecycleTests(SyncApiFactory factory) : IClassFixture<SyncA
     // ---- helpers --------------------------------------------------------------------------------------------------------------
 
     private Task<Guid> InsertRunAsync(Guid projectId, SyncStatus status, TimeSpan startedAgo)
-        => factory.QueryAsync(async db =>
+        => _factory.QueryAsync(async db =>
         {
             var now = DateTimeOffset.UtcNow;
             var run = SyncRun.Queue(projectId, SyncKind.Full, null, now);

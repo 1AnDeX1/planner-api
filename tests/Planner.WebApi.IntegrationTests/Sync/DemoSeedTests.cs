@@ -48,10 +48,17 @@ public sealed class ProductionSeedApiFactory : DatabaseApiFactory
     }
 }
 
-public class DemoSeedTests(SeededApiFactory factory) : IClassFixture<SeededApiFactory>
+public class DemoSeedTests : IClassFixture<SeededApiFactory>
 {
     private const string LeadEmail = "lead@demo.local";
     private const string DeveloperEmail = "dev@demo.local";
+
+    private readonly SeededApiFactory _factory;
+
+    public DemoSeedTests(SeededApiFactory factory)
+    {
+        _factory = factory;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -64,7 +71,7 @@ public class DemoSeedTests(SeededApiFactory factory) : IClassFixture<SeededApiFa
     }
 
     private async Task<(int Users, int Connections, int Projects, int Runs, int Issues, int Members)> CountsAsync()
-        => await factory.QueryAsync(async db => (
+        => await _factory.QueryAsync(async db => (
             await db.Users.CountAsync(Ct),
             await db.TrackerConnections.CountAsync(Ct),
             await db.Projects.CountAsync(Ct),
@@ -75,7 +82,7 @@ public class DemoSeedTests(SeededApiFactory factory) : IClassFixture<SeededApiFa
     [DockerFact]
     public async Task AfterStart_BothUsersExist_AndTheProjectsAreImported()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var leadToken = await LoginAsync(client, LeadEmail);
         var developerToken = await LoginAsync(client, DeveloperEmail);
 
@@ -103,28 +110,28 @@ public class DemoSeedTests(SeededApiFactory factory) : IClassFixture<SeededApiFa
         memberships.ShouldAllBe(membership => membership.GetProperty("role").GetString() == "developer");
 
         // Both imports were full runs and both are done.
-        var runs = await factory.QueryAsync(db => db.SyncRuns.AsNoTracking().ToListAsync(Ct));
+        var runs = await _factory.QueryAsync(db => db.SyncRuns.AsNoTracking().ToListAsync(Ct));
         runs.Count.ShouldBe(2);
         runs.ShouldAllBe(run => run.Kind == SyncKind.Full && run.Status == SyncStatus.Succeeded);
-        (await factory.QueryAsync(db => db.Projects.AsNoTracking().AllAsync(project => project.LastFullSyncAt != null, Ct))).ShouldBeTrue();
+        (await _factory.QueryAsync(db => db.Projects.AsNoTracking().AllAsync(project => project.LastFullSyncAt != null, Ct))).ShouldBeTrue();
 
-        // The statuses of the workflow are confirmed; "In Testing" is the one the report warns about.
+        // The report says where the target time of the completed issues comes from.
         var demoId = byKey["DEMO"].GetProperty("id").GetGuid();
         using var quality = await (await client.GetAsync($"/api/v1/projects/{demoId}/data-quality", leadToken)).ReadJsonAsync();
-        quality.RootElement.GetProperty("unconfirmedStatuses").EnumerateArray().Select(status => status.GetProperty("name").GetString()).ShouldBe(["In Testing"]);
+        quality.RootElement.GetProperty("targetSources").EnumerateArray().Sum(item => item.GetProperty("completedCount").GetInt32()).ShouldBe(Truth.Completed("DEMO").Count);
     }
 
     [DockerFact]
     public async Task AStartThatFindsEverythingThere_ChangesNothing()
     {
-        _ = factory.CreateClient();
+        _ = _factory.CreateClient();
         var before = await CountsAsync();
 
         // Two users, one connection, two projects, two runs, every completed issue of both, a lead and a developer in each project.
         before.ShouldBe((2, 1, 2, 2, Truth.Completed("DEMO").Count + Truth.Completed("SMALL").Count, 4));
 
         // The second start: the same steps, each of which finds its work done.
-        await factory.Services.SeedDemoDataIfEnabledAsync(Ct);
+        await _factory.Services.SeedDemoDataIfEnabledAsync(Ct);
 
         (await CountsAsync()).ShouldBe(before);
     }

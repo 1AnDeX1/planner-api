@@ -28,4 +28,9 @@
     <ProjectReference Include="..\Planner.Infrastructure.Trackers.Jira.TestSupport\Planner.Infrastructure.Trackers.Jira.TestSupport.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- WireMock.Net (through the Jira test support) brings an old Microsoft.AspNetCore.WebUtilities (NU1902); the shared framework supplies the current one. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
 </Project>

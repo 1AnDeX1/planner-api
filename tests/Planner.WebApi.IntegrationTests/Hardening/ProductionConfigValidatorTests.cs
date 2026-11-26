@@ -142,9 +142,14 @@ public sealed class ProductionConfigValidatorTests : IDisposable
         password.ShouldContain("Password=" + ProductionConfigValidator.DevelopmentDatabasePassword);
     }
 
-    private sealed class HostingEnvironmentStub(string name) : IHostEnvironment
+    private sealed class HostingEnvironmentStub : IHostEnvironment
     {
-        public string EnvironmentName { get; set; } = name;
+        public HostingEnvironmentStub(string name)
+        {
+            EnvironmentName = name;
+        }
+
+        public string EnvironmentName { get; set; }
 
         public string ApplicationName { get; set; } = "Planner.Tests";
 

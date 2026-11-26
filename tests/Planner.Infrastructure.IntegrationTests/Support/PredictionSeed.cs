@@ -12,9 +12,10 @@ internal sealed record PredictionWorld(IssueWorld World, IReadOnlyList<Issue> Is
 {
     public static readonly DateTimeOffset AsOf = new(2026, 3, 20, 12, 0, 0, TimeSpan.Zero);
 
-    public static readonly ForecastParameters Parameters = ForecastParameters.Default with { NMin = 5, K = 12 };
+    // One cluster for the whole history: these tests are about what is stored, and the method has its own tests.
+    public static readonly ForecastParameters Parameters = ForecastParameters.Default with { NCl = 1000, NMin = 5, AnalogsShown = 12 };
 
-    public static readonly PredictionInput Input = new("Export of reports", "Large files", "bug", ["backend"], ["csv"], 6, 300);
+    public static readonly PredictionInput Input = new("Export of reports", "Large files", "bug", ["backend"], ["csv"], 300);
 
     public string ConnectionString => World.ConnectionString;
 
@@ -36,21 +37,22 @@ internal sealed record PredictionWorld(IssueWorld World, IReadOnlyList<Issue> Is
     public HistorySnapshot Snapshot()
         => new(World.ProjectId, 1, [.. Issues.Select(Historical)]);
 
-    public ForecastResult Run(IEnumerable<Guid>? excluded = null, IReadOnlyDictionary<Guid, WeightHint>? hints = null, int? estimate = 300)
-        => new SimpleForecastEngine(SimpleEngineSettings.Default).Run(
-            new ForecastRequest(
-                "bug",
-                new HashSet<string>(["backend"], StringComparer.Ordinal),
-                new HashSet<string>(["csv"], StringComparer.Ordinal),
-                6,
-                new HashSet<string>(["export", "report"], StringComparer.Ordinal),
-                estimate,
-                AsOf,
-                (excluded ?? []).ToHashSet(),
-                hints ?? new Dictionary<Guid, WeightHint>(),
-                new HashSet<Guid>()),
-            Snapshot(),
-            Parameters);
+    public ForecastResult Run(IEnumerable<Guid>? excluded = null, int? estimate = 300, ForecastParameters? parameters = null)
+    {
+        var effective = parameters ?? Parameters;
+        var request = new ForecastRequest(
+            "bug",
+            new HashSet<string>(["backend"], StringComparer.Ordinal),
+            new HashSet<string>(["csv"], StringComparer.Ordinal),
+            ["export", "report"],
+            null,
+            estimate,
+            AsOf,
+            (excluded ?? []).ToHashSet(),
+            new HashSet<Guid>());
+
+        return new ClusterForecastEngine().Run(request, ClusterModelBuilder.Build(Snapshot(), effective, AsOf, TextMode.Words), effective);
+    }
 
     public Prediction NewPrediction(ForecastResult? result = null, IReadOnlyDictionary<Guid, ExclusionInfo>? exclusions = null)
         => Prediction.Create(
@@ -82,11 +84,12 @@ internal sealed record PredictionWorld(IssueWorld World, IReadOnlyList<Issue> Is
             FeatureNormalizer.NormalizeType(features.IssueType),
             new HashSet<string>(features.Labels, StringComparer.Ordinal),
             new HashSet<string>(features.Components, StringComparer.Ordinal),
-            features.Complexity,
-            new HashSet<string>(features.Tokens, StringComparer.Ordinal),
+            features.Tokens,
+            features.Concepts,
             issue.CompletedAt!.Value,
-            issue.ActiveMinutes!.Value,
-            issue.OriginalEstimateMinutes);
+            issue.TargetMinutes!.Value,
+            issue.OriginalEstimateMinutes,
+            issue.TargetSource!.Value);
     }
 
     public AppDbContext OpenContext() => World.OpenContext();

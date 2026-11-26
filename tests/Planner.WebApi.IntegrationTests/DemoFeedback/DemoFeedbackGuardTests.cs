@@ -24,9 +24,14 @@ public sealed class ProductionFeedbackApiFactory : DatabaseApiFactory
     protected override string EnvironmentName => "Production";
 }
 
-internal sealed class NamedEnvironment(string name) : IHostEnvironment
+internal sealed class NamedEnvironment : IHostEnvironment
 {
-    public string EnvironmentName { get; set; } = name;
+    public NamedEnvironment(string name)
+    {
+        EnvironmentName = name;
+    }
+
+    public string EnvironmentName { get; set; }
 
     public string ApplicationName { get; set; } = "tests";
 
@@ -37,8 +42,15 @@ internal sealed class NamedEnvironment(string name) : IHostEnvironment
 
 /// <summary>Plan 12, test 10: what the seed refuses to do, and says why.</summary>
 [Collection(DemoFeedbackTestGroup.Name)]
-public class DemoFeedbackGuardTests(DemoFeedbackFixture fixture)
+public class DemoFeedbackGuardTests
 {
+    private readonly DemoFeedbackFixture _fixture;
+
+    public DemoFeedbackGuardTests(DemoFeedbackFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static IEnumerable<string> Messages(Exception exception)
@@ -108,7 +120,7 @@ public class DemoFeedbackGuardTests(DemoFeedbackFixture fixture)
     public void WithoutTheDemoProjectOnTheDemoConnection_TheStartFails_SayingSeedDemoComesFirst()
     {
         // The users and the connection are there, the project with the key DEMO is not (another project of that key elsewhere would not do either).
-        using var factory = fixture.StartPrepared(
+        using var factory = _fixture.StartPrepared(
             new Dictionary<string, string?> { ["Seed:Demo"] = "false", ["Seed:DemoFeedback"] = "true" },
             database => DemoFeedbackSql.ExecuteAsync(database, "UPDATE planner.project SET external_key = 'GONE' WHERE external_key = 'DEMO'"));
 
@@ -121,7 +133,7 @@ public class DemoFeedbackGuardTests(DemoFeedbackFixture fixture)
     public async Task AGroupTooLarge_IsRefusedByTheSpecification_AndNothingIsMade()
     {
         var database = string.Empty;
-        using var factory = fixture.StartPrepared(
+        using var factory = _fixture.StartPrepared(
             FeedbackOn,
             async connection =>
             {
@@ -140,7 +152,7 @@ public class DemoFeedbackGuardTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task TheGroupSizeIsTheProjects_AGroupOfFiveHidesTheMonthBeforeTheLastAllTheSame()
     {
-        await using var factory = fixture.StartPrepared(
+        await using var factory = _fixture.StartPrepared(
             FeedbackOn,
             connection => DemoFeedbackSql.ExecuteAsync(connection, "UPDATE planner.project SET forecast_parameters = jsonb_set(forecast_parameters, '{kMinGroup}', '5') WHERE external_key = 'DEMO'"));
         var lead = await DemoSession.SignInAsync(factory);
@@ -160,7 +172,7 @@ public class DemoFeedbackGuardTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task ResetOrLinkAccountsWithoutTheFlag_DoNothing_AndSayTheyWereIgnored()
     {
-        await using var factory = fixture.Start(new Dictionary<string, string?> { ["Seed:DemoFeedbackReset"] = "true", ["Seed:DemoFeedbackLinkAccounts"] = "true" });
+        await using var factory = _fixture.Start(new Dictionary<string, string?> { ["Seed:DemoFeedbackReset"] = "true", ["Seed:DemoFeedbackLinkAccounts"] = "true" });
         _ = factory.CreateClient();
 
         (await factory.CountAsync("planner.prediction")).ShouldBe(0);

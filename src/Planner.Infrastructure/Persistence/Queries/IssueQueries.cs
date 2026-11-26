@@ -2,53 +2,46 @@ using Microsoft.EntityFrameworkCore;
 using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Features.Issues;
 using Planner.Domain.Issues;
-using Planner.Domain.Projects;
 
 namespace Planner.Infrastructure.Persistence.Queries;
-
-/// <summary>One row of the search. The columns are named like the properties, in snake_case (the naming convention applies to queries too).</summary>
-internal sealed class IssueSearchRow
-{
-    public Guid IssueId { get; set; }
-
-    public string Key { get; set; } = string.Empty;
-
-    public string Title { get; set; } = string.Empty;
-
-    public string IssueType { get; set; } = string.Empty;
-
-    public DateTimeOffset CompletedAt { get; set; }
-
-    public int ActiveMinutes { get; set; }
-
-    public string Url { get; set; } = string.Empty;
-}
 
 /// <summary>
 /// Read side of the issues for the forecast: how an issue is shown, the search "add an analog", the details. Everything is limited to the
 /// project and, for search and details, to the usable (eligible, not deleted in the tracker) issues. No assignee or account is ever read.
 /// </summary>
-public sealed class IssueQueries(AppDbContext db) : IIssueQueries
+public sealed class IssueQueries : IIssueQueries
 {
     /// <summary>The longest description the details return, in characters.</summary>
     public const int MaxDescriptionLength = 4000;
 
+    private readonly AppDbContext _db;
+
+    public IssueQueries(AppDbContext db)
+    {
+        _db = db;
+    }
+
     public Task<IssueLinkTarget?> FindByKeyAsync(Guid projectId, string issueKey, CancellationToken ct)
-        => db.Issues.AsNoTracking()
+        => _db.Issues.AsNoTracking()
             .Where(issue => issue.ProjectId == projectId && issue.ExternalKey == issueKey)
-            .Select(issue => new IssueLinkTarget(issue.Id, issue.IsEligible, issue.DeletedInTracker, issue.CompletedAt, issue.ActiveMinutes))
+            .Select(issue => new IssueLinkTarget(issue.Id, issue.IsEligible, issue.DeletedInTracker, issue.CompletedAt, issue.TargetSource, issue.TargetMinutes))
             .SingleOrDefaultAsync(ct);
 
     public async Task<IReadOnlyDictionary<Guid, IssueDisplay>> GetDisplayAsync(Guid projectId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         var wanted = ids.Distinct().ToArray();
 
-        var rows = await db.Issues.AsNoTracking()
+        var rows = await _db.Issues.AsNoTracking()
             .Where(issue => issue.ProjectId == projectId && wanted.Contains(issue.Id))
-            .Select(issue => new { issue.Id, issue.ExternalKey, issue.Summary, issue.Url, issue.IssueType })
+            .Select(issue => new { issue.Id, issue.ExternalKey, issue.Summary, issue.Url, issue.IssueType, issue.IsDone, issue.IsEligible, issue.DeletedInTracker, issue.TimeSpentMinutes })
             .ToListAsync(ct);
 
-        return rows.ToDictionary(row => row.Id, row => new IssueDisplay(row.ExternalKey, row.Summary, row.Url, row.IssueType));
+        return rows.ToDictionary(row => row.Id, row => new IssueDisplay(
+            row.ExternalKey,
+            row.Summary,
+            row.Url,
+            row.IssueType,
+            new IssueActualState(row.IsDone, row.IsEligible, row.DeletedInTracker, row.TimeSpentMinutes)));
     }
 
     // The text is searched with ILIKE; %, _ and \ in what the user typed are escaped so that they mean themselves, not a pattern.
@@ -59,28 +52,22 @@ public sealed class IssueQueries(AppDbContext db) : IIssueQueries
         var prefix = escaped + "%";
         var contains = "%" + escaped + "%";
 
-        var rows = await db.Database.SqlQuery<IssueSearchRow>(
-                $"""
-                SELECT i.id AS issue_id, i.external_key AS key, i.summary AS title, i.issue_type AS issue_type,
-                       i.completed_at AS completed_at, i.active_minutes AS active_minutes, i.url AS url
-                FROM planner.issue i
-                WHERE i.project_id = {projectId} AND i.is_eligible AND NOT i.deleted_in_tracker
-                  AND (i.external_key ILIKE {prefix} ESCAPE '\' OR i.summary ILIKE {contains} ESCAPE '\')
-                ORDER BY (lower(i.external_key) = lower({q})) DESC,
-                         (i.external_key ILIKE {prefix} ESCAPE '\') DESC,
-                         similarity(i.summary, {q}) DESC,
-                         i.completed_at DESC,
-                         i.id
-                LIMIT {limit}
-                """)
+        return await _db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == projectId && i.IsEligible && !i.DeletedInTracker
+                        && (EF.Functions.ILike(i.ExternalKey, prefix, "\\") || EF.Functions.ILike(i.Summary, contains, "\\")))
+            .OrderByDescending(i => EF.Functions.ILike(i.ExternalKey, escaped, "\\"))
+            .ThenByDescending(i => EF.Functions.ILike(i.ExternalKey, prefix, "\\"))
+            .ThenByDescending(i => EF.Functions.TrigramsSimilarity(i.Summary, q))
+            .ThenByDescending(i => i.CompletedAt)
+            .ThenBy(i => i.Id)
+            .Take(limit)
+            .Select(i => new IssueSearchItemDto(i.Id, i.ExternalKey, i.Summary, i.IssueType, i.CompletedAt!.Value, i.TargetMinutes!.Value, i.TargetSource!.Value, i.Url))
             .ToListAsync(ct);
-
-        return [.. rows.Select(row => new IssueSearchItemDto(row.IssueId, row.Key, row.Title, row.IssueType, row.CompletedAt, row.ActiveMinutes, row.Url))];
     }
 
     public async Task<IssueDetailsDto?> GetDetailsAsync(Guid projectId, Guid issueId, CancellationToken ct)
     {
-        var issue = await db.Issues.AsNoTracking()
+        var issue = await _db.Issues.AsNoTracking()
             .Where(i => i.Id == issueId && i.ProjectId == projectId && i.IsEligible && !i.DeletedInTracker)
             .Select(i => new
             {
@@ -95,9 +82,9 @@ public sealed class IssueQueries(AppDbContext db) : IIssueQueries
                 i.Features!.Complexity,
                 i.StoryPoints,
                 i.OriginalEstimateMinutes,
-                i.ActiveMinutes,
-                i.Episodes,
-                i.Reopened,
+                i.TimeSpentMinutes,
+                i.TargetMinutes,
+                i.TargetSource,
                 i.CreatedAt,
                 i.CompletedAt,
                 i.Url,
@@ -110,14 +97,6 @@ public sealed class IssueQueries(AppDbContext db) : IIssueQueries
             return null;
         }
 
-        // The role is the one the status has now: the timeline is stored without it. No person appears here.
-        var timeline = await (
-                from interval in db.Set<StatusInterval>().AsNoTracking()
-                join status in db.Set<ProjectStatus>().AsNoTracking() on interval.ProjectStatusId equals status.Id
-                where interval.IssueId == issueId
-                orderby interval.Seq
-                select new IssueTimelineItemDto(status.Name, status.Role, interval.StartAt, interval.EndAt))
-            .ToListAsync(ct);
 
         var (description, truncated) = Truncate(issue.Description);
         return new IssueDetailsDto(
@@ -133,14 +112,13 @@ public sealed class IssueQueries(AppDbContext db) : IIssueQueries
             issue.Complexity,
             issue.StoryPoints,
             issue.OriginalEstimateMinutes,
-            issue.ActiveMinutes ?? 0,
-            issue.Episodes ?? 0,
-            issue.Reopened,
+            issue.TimeSpentMinutes,
+            issue.TargetMinutes!.Value,
+            issue.TargetSource!.Value,
             issue.CreatedAt,
             issue.CompletedAt!.Value,
             issue.Url,
-            issue.Resolution,
-            timeline);
+            issue.Resolution);
     }
 
     /// <summary>Escapes <c>\</c>, <c>%</c> and <c>_</c> for a LIKE pattern whose escape character is the backslash.</summary>

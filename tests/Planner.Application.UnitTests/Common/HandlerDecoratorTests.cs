@@ -15,29 +15,50 @@ public class HandlerDecoratorTests
 
     private sealed record SaveByItself(string Name) : ICommand<int>, INonTransactionalCommand;
 
-    private sealed class SaveByItselfHandler(List<string> calls) : ICommandHandler<SaveByItself, int>
+    private sealed class SaveByItselfHandler : ICommandHandler<SaveByItself, int>
     {
+        private readonly List<string> _calls;
+
+        public SaveByItselfHandler(List<string> calls)
+        {
+            _calls = calls;
+        }
+
         public Task<Result<int>> HandleAsync(SaveByItself command, CancellationToken ct)
         {
-            calls.Add("handler");
+            _calls.Add("handler");
             return Task.FromResult<Result<int>>(command.Name == "bad" ? Error.Unauthorized("thing.bad") : 1);
         }
     }
 
-    private sealed class CreateThingHandler(List<string> calls) : ICommandHandler<CreateThing, int>
+    private sealed class CreateThingHandler : ICommandHandler<CreateThing, int>
     {
+        private readonly List<string> _calls;
+
+        public CreateThingHandler(List<string> calls)
+        {
+            _calls = calls;
+        }
+
         public Task<Result<int>> HandleAsync(CreateThing command, CancellationToken ct)
         {
-            calls.Add("handler");
+            _calls.Add("handler");
             return Task.FromResult<Result<int>>(command.Name == "taken" ? Error.Conflict("thing.exists") : 7);
         }
     }
 
-    private sealed class GetThingHandler(List<string> calls) : IQueryHandler<GetThing, string>
+    private sealed class GetThingHandler : IQueryHandler<GetThing, string>
     {
+        private readonly List<string> _calls;
+
+        public GetThingHandler(List<string> calls)
+        {
+            _calls = calls;
+        }
+
         public Task<Result<string>> HandleAsync(GetThing query, CancellationToken ct)
         {
-            calls.Add("handler");
+            _calls.Add("handler");
             return Task.FromResult<Result<string>>(query.Name);
         }
     }
@@ -56,19 +77,26 @@ public class HandlerDecoratorTests
         public GetThingValidator() => RuleFor(x => x.Name).NotEmpty().WithErrorCode("required");
     }
 
-    private sealed class RecordingUnitOfWork(List<string> calls) : IUnitOfWork
+    private sealed class RecordingUnitOfWork : IUnitOfWork
     {
+        private readonly List<string> _calls;
+
+        public RecordingUnitOfWork(List<string> calls)
+        {
+            _calls = calls;
+        }
+
         public async Task<Result<T>> ExecuteAsync<T>(Func<CancellationToken, Task<Result<T>>> work, CancellationToken ct)
         {
-            calls.Add("transaction:begin");
+            _calls.Add("transaction:begin");
             var result = await work(ct);
-            calls.Add(result.IsSuccess ? "transaction:commit" : "transaction:rollback");
+            _calls.Add(result.IsSuccess ? "transaction:commit" : "transaction:rollback");
             return result;
         }
 
         public Task FlushAsync(CancellationToken ct) => Task.CompletedTask;
 
-        public void OnCommitted(Func<CancellationToken, Task> action) => calls.Add("on-committed-registered");
+        public void OnCommitted(Func<CancellationToken, Task> action) => _calls.Add("on-committed-registered");
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider
@@ -81,15 +109,22 @@ public class HandlerDecoratorTests
         {
         }
 
-        private sealed class CapturingLogger(List<string> messages) : ILogger
+        private sealed class CapturingLogger : ILogger
         {
+            private readonly List<string> _messages;
+
+            public CapturingLogger(List<string> messages)
+            {
+                _messages = messages;
+            }
+
             public IDisposable? BeginScope<TState>(TState state)
                 where TState : notnull => null;
 
             public bool IsEnabled(LogLevel logLevel) => true;
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-                => messages.Add($"{logLevel}: {formatter(state, exception)}");
+                => _messages.Add($"{logLevel}: {formatter(state, exception)}");
         }
     }
 

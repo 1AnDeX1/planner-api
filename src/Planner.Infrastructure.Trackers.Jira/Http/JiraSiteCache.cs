@@ -11,9 +11,16 @@ namespace Planner.Infrastructure.Trackers.Jira.Http;
 /// dates of a JQL query in it) and the Story Points field. The key is the site together with a hash of the account's e-mail, so that two users of
 /// one site do not share a time zone; the e-mail itself is not kept.
 /// </summary>
-internal sealed class JiraSiteCache(TimeProvider time)
+internal sealed class JiraSiteCache
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(6);
+
+    private readonly TimeProvider _time;
+
+    public JiraSiteCache(TimeProvider time)
+    {
+        _time = time;
+    }
 
     private readonly ConcurrentDictionary<string, (DateTimeOffset Expires, object? Value)> _entries = new(StringComparer.Ordinal);
 
@@ -28,7 +35,7 @@ internal sealed class JiraSiteCache(TimeProvider time)
 
     private bool TryGet<T>(string kind, ConnectionInfo connection, out T? value)
     {
-        if (_entries.TryGetValue(Key(kind, connection), out var entry) && entry.Expires > time.GetUtcNow())
+        if (_entries.TryGetValue(Key(kind, connection), out var entry) && entry.Expires > _time.GetUtcNow())
         {
             value = (T?)entry.Value;
             return true;
@@ -39,7 +46,7 @@ internal sealed class JiraSiteCache(TimeProvider time)
     }
 
     private void Set(string kind, ConnectionInfo connection, object? value)
-        => _entries[Key(kind, connection)] = (time.GetUtcNow() + Lifetime, value);
+        => _entries[Key(kind, connection)] = (_time.GetUtcNow() + Lifetime, value);
 
     private static string Key(string kind, ConnectionInfo connection)
     {

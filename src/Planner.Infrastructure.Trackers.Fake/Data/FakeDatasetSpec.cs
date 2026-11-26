@@ -1,23 +1,31 @@
 namespace Planner.Infrastructure.Trackers.Fake.Data;
 
-/// <summary>How many issues of which kind a demo project has (the "composition" of plan 05).</summary>
+/// <summary>
+/// How many issues of which kind a demo project has (the "composition" of plan 05, redrawn by plan 13). The target time of an issue
+/// is its logged time, else its estimate: so the eligible issues are split by what they carry (a worklog with or without an estimate,
+/// or an estimate only), and some completed issues carry neither.
+/// </summary>
 public sealed record FakeProjectSpec(
     string ExternalId,
     string Key,
     string Name,
     ulong Stream,
-    int Eligible,
-    int Reopened,
-    int HistoricalStatus,
+    int WorklogWithEstimate,
+    int WorklogOnly,
+    int EstimateOnly,
     IReadOnlyList<ExcludedResolutionSpec> Excluded,
     int BelowMinThreshold,
-    int NoInWorkTime,
+    int BelowMinEstimateOnly,
+    int NoTarget,
     int SnapshotInconsistent,
     int OpenInProgress,
     int OpenToDo)
 {
-    /// <summary>The issues that reach <c>Done</c>: <see cref="Eligible"/> already holds the reopened and the historical ones.</summary>
-    public int Completed => Eligible + Excluded.Sum(e => e.Count) + BelowMinThreshold + NoInWorkTime + SnapshotInconsistent;
+    /// <summary>The issues that can serve as analogs.</summary>
+    public int Eligible => WorklogWithEstimate + WorklogOnly + EstimateOnly;
+
+    /// <summary>The issues that are done: the eligible ones and every kind of ineligible one.</summary>
+    public int Completed => Eligible + Excluded.Sum(e => e.Count) + BelowMinThreshold + NoTarget + SnapshotInconsistent;
 
     public int Open => OpenInProgress + OpenToDo;
 }
@@ -46,14 +54,14 @@ public static class FakeDatasetSpec
     public static IReadOnlyList<FakeProjectSpec> Projects { get; } =
     [
         new("10001", "DEMO", "Demo Shop", Stream: 54,
-            Eligible: 640, Reopened: 20, HistoricalStatus: 25,
+            WorklogWithEstimate: 280, WorklogOnly: 120, EstimateOnly: 240,
             Excluded: [new("Won't Fix", 10), new("Duplicate", 7), new("Cannot Reproduce", 7)],
-            BelowMinThreshold: 20, NoInWorkTime: 12, SnapshotInconsistent: 4,
+            BelowMinThreshold: 20, BelowMinEstimateOnly: 4, NoTarget: 12, SnapshotInconsistent: 4,
             OpenInProgress: 10, OpenToDo: 5),
         new("10002", "SMALL", "Small Project", Stream: 55,
-            Eligible: 12, Reopened: 0, HistoricalStatus: 0,
+            WorklogWithEstimate: 5, WorklogOnly: 3, EstimateOnly: 4,
             Excluded: [new("Won't Fix", 1)],
-            BelowMinThreshold: 1, NoInWorkTime: 1, SnapshotInconsistent: 0,
+            BelowMinThreshold: 1, BelowMinEstimateOnly: 0, NoTarget: 1, SnapshotInconsistent: 0,
             OpenInProgress: 2, OpenToDo: 1),
     ];
 }

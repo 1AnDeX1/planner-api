@@ -3,12 +3,19 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 
 namespace Planner.WebApi.IntegrationTests;
 
-public class HealthReadyTests(DatabaseApiFactory factory) : IClassFixture<DatabaseApiFactory>
+public class HealthReadyTests : IClassFixture<DatabaseApiFactory>
 {
+    private readonly DatabaseApiFactory _factory;
+
+    public HealthReadyTests(DatabaseApiFactory factory)
+    {
+        _factory = factory;
+    }
+
     [DockerFact]
     public async Task Ready_WithAMigratedDatabase_Returns200_AndOnlyTheStatus()
     {
-        var response = await factory.CreateClient().GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        var response = await _factory.CreateClient().GetAsync("/health/ready", TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldBe("{\"status\":\"ok\"}");
@@ -23,12 +30,19 @@ public sealed class UnmigratedApiFactory : PlannerApiFactory
     protected override string ConnectionString => _connectionString.Value;
 }
 
-public class HealthNotReadyTests(UnmigratedApiFactory unmigrated) : IClassFixture<UnmigratedApiFactory>
+public class HealthNotReadyTests : IClassFixture<UnmigratedApiFactory>
 {
+    private readonly UnmigratedApiFactory _unmigrated;
+
+    public HealthNotReadyTests(UnmigratedApiFactory unmigrated)
+    {
+        _unmigrated = unmigrated;
+    }
+
     [DockerFact]
     public async Task Ready_WhenMigrationsAreNotApplied_Returns503_AndSaysNothingElse()
     {
-        var response = await unmigrated.CreateClient().GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        var response = await _unmigrated.CreateClient().GetAsync("/health/ready", TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldBe("{\"status\":\"degraded\"}");
@@ -37,7 +51,7 @@ public class HealthNotReadyTests(UnmigratedApiFactory unmigrated) : IClassFixtur
     [DockerFact]
     public async Task Live_IsStill200_WhenTheApplicationIsNotReady()
     {
-        var response = await unmigrated.CreateClient().GetAsync("/health/live", TestContext.Current.CancellationToken);
+        var response = await _unmigrated.CreateClient().GetAsync("/health/live", TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldBe("{\"status\":\"ok\"}");
@@ -78,12 +92,19 @@ public class HealthDatabaseGoneTests : IAsyncLifetime
     }
 }
 
-public class HealthWithoutDatabaseTests(PlannerApiFactory factory) : IClassFixture<PlannerApiFactory>
+public class HealthWithoutDatabaseTests : IClassFixture<PlannerApiFactory>
 {
+    private readonly PlannerApiFactory _factory;
+
+    public HealthWithoutDatabaseTests(PlannerApiFactory factory)
+    {
+        _factory = factory;
+    }
+
     [Fact]
     public async Task Ready_WhenTheDatabaseIsUnreachable_Returns503()
     {
-        var response = await factory.CreateClient().GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        var response = await _factory.CreateClient().GetAsync("/health/ready", TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
@@ -94,7 +115,7 @@ public class HealthWithoutDatabaseTests(PlannerApiFactory factory) : IClassFixtu
     [Fact]
     public async Task Live_DoesNotDependOnTheDatabase()
     {
-        var response = await factory.CreateClient().GetAsync("/health/live", TestContext.Current.CancellationToken);
+        var response = await _factory.CreateClient().GetAsync("/health/live", TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldBe("{\"status\":\"ok\"}");

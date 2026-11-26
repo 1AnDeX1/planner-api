@@ -11,25 +11,38 @@ namespace Planner.Infrastructure.BackgroundJobs;
 /// Younger tokens stay, so the chains that the reuse detection needs (it looks back seconds, not days) are never touched. Idempotent,
 /// works in batches of 1000, and logs only counts.
 /// </summary>
-public sealed partial class RefreshTokenCleanupJob(
-    AppDbContext db,
-    IOptions<CleanupOptions> options,
-    TimeProvider timeProvider,
-    ILogger<RefreshTokenCleanupJob> logger)
+public sealed partial class RefreshTokenCleanupJob
 {
     public const int BatchSize = 1000;
+
+    private readonly AppDbContext _db;
+    private readonly IOptions<CleanupOptions> _options;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<RefreshTokenCleanupJob> _logger;
+
+    public RefreshTokenCleanupJob(
+        AppDbContext db,
+        IOptions<CleanupOptions> options,
+        TimeProvider timeProvider,
+        ILogger<RefreshTokenCleanupJob> logger)
+    {
+        _db = db;
+        _options = options;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
 
     [AutomaticRetry(Attempts = 0)]
     public async Task RunAsync(CancellationToken ct)
     {
         var deleted = await CleanAsync(ct);
-        LogCleaned(logger, deleted);
+        LogCleaned(_logger, deleted);
     }
 
     /// <summary>Does the work; returns the number of tokens removed.</summary>
     public async Task<int> CleanAsync(CancellationToken ct)
     {
-        var cutoff = timeProvider.GetUtcNow() - TimeSpan.FromDays(Math.Max(0, options.Value.RefreshTokenRetentionDays));
+        var cutoff = _timeProvider.GetUtcNow() - TimeSpan.FromDays(Math.Max(0, _options.Value.RefreshTokenRetentionDays));
         var total = 0;
 
         // A token that a younger one still points to (replaced_by_id, NO ACTION) is skipped in this round: the chain is removed from its oldest
@@ -37,9 +50,9 @@ public sealed partial class RefreshTokenCleanupJob(
         // revoked when it is replaced, long before the replacement expires.
         while (true)
         {
-            var deleted = await db.RefreshTokens
+            var deleted = await _db.RefreshTokens
                 .Where(token => (token.ExpiresAt < cutoff || token.RevokedAt < cutoff)
-                                && !db.RefreshTokens.Any(next => next.ReplacedById == token.Id))
+                                && !_db.RefreshTokens.Any(next => next.ReplacedById == token.Id))
                 .OrderBy(token => token.Id)
                 .Take(BatchSize)
                 .ExecuteDeleteAsync(ct);

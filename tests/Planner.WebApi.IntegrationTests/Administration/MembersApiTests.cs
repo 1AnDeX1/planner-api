@@ -8,8 +8,15 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary>Plan 09, tests 8 and 13: the members of a project from adding to removing, and what each role may see.</summary>
 [Collection(AdminTestGroup.Name)]
-public class MembersApiTests(AdminFixture fixture)
+public class MembersApiTests
 {
+    private readonly AdminFixture _fixture;
+
+    public MembersApiTests(AdminFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private const string Forbidden = "project.team_lead_required";
@@ -17,7 +24,7 @@ public class MembersApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task Members_FromAddingToRemoving_FollowTheRulesOfThePlan()
     {
-        var factory = fixture.Factory;
+        var factory = _fixture.Factory;
         var world = await SyncWorld.SetUpAsync(factory, "SMALL");
         var lead = world.User;
         var dev2 = await world.Client.RegisterAsync(displayName: "Dev Two");
@@ -110,7 +117,7 @@ public class MembersApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task Members_TheOnlyTeamLead_CanNeitherBeLoweredNorRemoved()
     {
-        var world = await SyncWorld.SetUpAsync(fixture.Factory, "SMALL");
+        var world = await SyncWorld.SetUpAsync(_fixture.Factory, "SMALL");
 
         await (await world.SendAsync(HttpMethod.Put, $"/members/{world.User.UserId}", new { role = "developer" }))
             .AssertProblemAsync(HttpStatusCode.Conflict, "member.last_team_lead");
@@ -132,7 +139,7 @@ public class MembersApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task Members_UnknownAddressDuplicateAndBadInput_AreRefusedWithTheirCodes()
     {
-        var world = await SyncWorld.SetUpAsync(fixture.Factory, "SMALL");
+        var world = await SyncWorld.SetUpAsync(_fixture.Factory, "SMALL");
         var dev = await AdminSupport.AddMemberAsync(world, "developer");
 
         await (await world.SendAsync(HttpMethod.Post, "/members", new { email = $"nobody-{Guid.NewGuid():N}@example.com", role = "developer" }))
@@ -164,7 +171,7 @@ public class MembersApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task Members_AStrangerGetsNotFoundOnEveryFunction_AndNothingChanges()
     {
-        var world = await SyncWorld.SetUpAsync(fixture.Factory, "SMALL");
+        var world = await SyncWorld.SetUpAsync(_fixture.Factory, "SMALL");
         var stranger = await world.Client.RegisterAsync();
 
         foreach (var (method, path, body) in AdministrationCalls())
@@ -180,7 +187,7 @@ public class MembersApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task Members_WithoutSigningIn_IsUnauthorized()
     {
-        var world = await SyncWorld.SetUpAsync(fixture.Factory, "SMALL");
+        var world = await SyncWorld.SetUpAsync(_fixture.Factory, "SMALL");
 
         var response = await SyncWorld.SendAsync(world.Client, HttpMethod.Get, $"/api/v1/projects/{world.ProjectId}/members", token: null);
 
@@ -202,8 +209,7 @@ public class MembersApiTests(AdminFixture fixture)
         yield return (HttpMethod.Post, "/members", new { email = "someone@example.com", role = "developer" });
         yield return (HttpMethod.Put, $"/members/{Guid.NewGuid()}", new { role = "developer" });
         yield return (HttpMethod.Delete, $"/members/{Guid.NewGuid()}", null);
-        yield return (HttpMethod.Put, "/complexity-mapping", new { rules = new[] { new { from = 0, to = 1, level = 2 } } });
-        yield return (HttpMethod.Patch, "/forecast-parameters", new { k = 5 });
+        yield return (HttpMethod.Patch, "/forecast-parameters", new { nCl = 12 });
         yield return (HttpMethod.Get, "/audit", null);
         yield return (HttpMethod.Delete, string.Empty, new { confirmKey = "SMALL" });
     }
@@ -211,7 +217,7 @@ public class MembersApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task Members_ResponsesNeverNameThePeopleWhoWorkedOnIssues()
     {
-        var world = await SyncWorld.SetUpAsync(fixture.Factory, "SMALL");
+        var world = await SyncWorld.SetUpAsync(_fixture.Factory, "SMALL");
         await AdminSupport.AddMemberAsync(world, "developer");
 
         foreach (var path in new[] { "/members", "/audit" })

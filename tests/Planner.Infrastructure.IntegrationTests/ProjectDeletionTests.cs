@@ -12,15 +12,22 @@ namespace Planner.Infrastructure.IntegrationTests;
 /// knows about it.
 /// </summary>
 [Collection(PostgresCollectionDefinition.Name)]
-public class ProjectDeletionTests(PostgresFixture postgres) : IDisposable
+public class ProjectDeletionTests : IDisposable
 {
+    private readonly PostgresFixture _postgres;
+
+    public ProjectDeletionTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // The tables the deletion handles by name (the project itself last).
     private static readonly string[] ExpectedGraph =
     [
-        "planner.issue", "planner.issue_features", "planner.issue_raw_history", "planner.prediction", "planner.prediction_analog",
-        "planner.project", "planner.project_member", "planner.project_status", "planner.status_interval", "planner.sync_run",
+        "planner.issue", "planner.issue_features", "planner.prediction", "planner.prediction_analog",
+        "planner.project", "planner.project_member", "planner.sync_run",
     ];
 
     public void Dispose()
@@ -33,13 +40,10 @@ public class ProjectDeletionTests(PostgresFixture postgres) : IDisposable
     [
         ("issue", "SELECT count(*)::int AS \"Value\" FROM planner.issue WHERE project_id = {0}"),
         ("issue_features", "SELECT count(*)::int AS \"Value\" FROM planner.issue_features f JOIN planner.issue i ON i.id = f.issue_id WHERE i.project_id = {0}"),
-        ("status_interval", "SELECT count(*)::int AS \"Value\" FROM planner.status_interval s JOIN planner.issue i ON i.id = s.issue_id WHERE i.project_id = {0}"),
-        ("issue_raw_history", "SELECT count(*)::int AS \"Value\" FROM planner.issue_raw_history h JOIN planner.issue i ON i.id = h.issue_id WHERE i.project_id = {0}"),
         ("sync_run", "SELECT count(*)::int AS \"Value\" FROM planner.sync_run WHERE project_id = {0}"),
         ("prediction", "SELECT count(*)::int AS \"Value\" FROM planner.prediction WHERE project_id = {0}"),
         ("prediction_analog", "SELECT count(*)::int AS \"Value\" FROM planner.prediction_analog a JOIN planner.prediction p ON p.id = a.prediction_id WHERE p.project_id = {0}"),
         ("project_member", "SELECT count(*)::int AS \"Value\" FROM planner.project_member WHERE project_id = {0}"),
-        ("project_status", "SELECT count(*)::int AS \"Value\" FROM planner.project_status WHERE project_id = {0}"),
         ("project", "SELECT count(*)::int AS \"Value\" FROM planner.project WHERE id = {0}"),
     ];
 
@@ -56,16 +60,11 @@ public class ProjectDeletionTests(PostgresFixture postgres) : IDisposable
 
     private async Task<PredictionWorld> SeedEverythingAsync()
     {
-        var world = await PredictionWorld.CreateAsync(postgres, 14);
+        var world = await PredictionWorld.CreateAsync(_postgres, 14);
         await world.SaveNewPredictionAsync();
         await world.SaveNewPredictionAsync();
 
         await using var db = world.OpenContext();
-        var store = new IssueRawHistoryStore(db);
-        foreach (var issue in world.Issues.Take(3))
-        {
-            await store.UpsertAsync(issue.Id, "[]", "fake-1", TestData.Now, Ct);
-        }
 
         var run = SyncRun.Queue(world.World.ProjectId, SyncKind.Full, null, TestData.Now);
         run.Start(TestData.Now, null);
@@ -158,7 +157,7 @@ public class ProjectDeletionTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Schema_OnlyTheTablesTheDeletionKnowsAreReachableFromProjectByForeignKeys()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
 
         // Every table with a foreign key to the project, to such a table, and so on.
@@ -183,7 +182,7 @@ public class ProjectDeletionTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Schema_TheForeignKeysThatWouldBlockOrderedDeletion_AreTheDeferredOnes()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
 
         // Foreign keys whose rule is NO ACTION / RESTRICT and that point at tables the deletion removes before their own children:
@@ -197,7 +196,7 @@ public class ProjectDeletionTests(PostgresFixture postgres) : IDisposable
                 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
                 WHERE c.contype = 'f'
                   AND c.confdeltype IN ('a', 'r')
-                  AND c.confrelid IN ('planner.issue'::regclass, 'planner.project_status'::regclass, 'planner.prediction'::regclass, 'planner.project'::regclass)
+                  AND c.confrelid IN ('planner.issue'::regclass, 'planner.prediction'::regclass, 'planner.project'::regclass)
                 ORDER BY 1
                 """)
             .ToListAsync(Ct);
@@ -205,7 +204,6 @@ public class ProjectDeletionTests(PostgresFixture postgres) : IDisposable
         blocking.Order(StringComparer.Ordinal).ShouldBe(
             [
                 "prediction_analog.analog_issue_id -> issue deferred=true",
-                "status_interval.project_status_id -> project_status deferred=true",
             ]);
     }
 }

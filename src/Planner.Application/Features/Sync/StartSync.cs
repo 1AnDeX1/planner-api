@@ -26,19 +26,40 @@ public sealed class StartSyncValidator : AbstractValidator<StartSyncCommand>
 /// Queues a run for a team lead: one active run per project. The job is handed to the job server after the commit,
 /// so that it never starts before its row exists.
 /// </summary>
-public sealed class StartSyncHandler(
-    IProjectAccess access,
-    IProjectRepository projects,
-    ISyncRunRepository runs,
-    IAuditLog audit,
-    IUnitOfWork unitOfWork,
-    SyncRunDispatcher dispatcher,
-    IOptions<SyncOptions> options,
-    TimeProvider timeProvider) : ICommandHandler<StartSyncCommand, StartSyncResult>
+public sealed class StartSyncHandler : ICommandHandler<StartSyncCommand, StartSyncResult>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectRepository _projects;
+    private readonly ISyncRunRepository _runs;
+    private readonly IAuditLog _audit;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly SyncRunDispatcher _dispatcher;
+    private readonly IOptions<SyncOptions> _options;
+    private readonly TimeProvider _timeProvider;
+
+    public StartSyncHandler(
+        IProjectAccess access,
+        IProjectRepository projects,
+        ISyncRunRepository runs,
+        IAuditLog audit,
+        IUnitOfWork unitOfWork,
+        SyncRunDispatcher dispatcher,
+        IOptions<SyncOptions> options,
+        TimeProvider timeProvider)
+    {
+        _access = access;
+        _projects = projects;
+        _runs = runs;
+        _audit = audit;
+        _unitOfWork = unitOfWork;
+        _dispatcher = dispatcher;
+        _options = options;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<StartSyncResult>> HandleAsync(StartSyncCommand command, CancellationToken ct)
     {
-        var teamLead = await access.RequireTeamLeadAsync(command.ProjectId, ct);
+        var teamLead = await _access.RequireTeamLeadAsync(command.ProjectId, ct);
         if (teamLead.IsFailure)
         {
             return teamLead.Error!;
@@ -49,7 +70,7 @@ public sealed class StartSyncHandler(
             return Error.Validation("validation.failed", new Dictionary<string, string[]> { ["kind"] = ["invalid"] });
         }
 
-        var project = await projects.GetAsync(command.ProjectId, ct);
+        var project = await _projects.GetAsync(command.ProjectId, ct);
         if (project is null)
         {
             return Error.NotFound("project.not_found");
@@ -60,24 +81,24 @@ public sealed class StartSyncHandler(
             return Error.Validation("validation.failed", new Dictionary<string, string[]> { ["kind"] = ["full_required"] });
         }
 
-        var now = timeProvider.GetUtcNow();
-        await runs.FailStaleAsync(project.Id, now - TimeSpan.FromMinutes(options.Value.StaleRunMinutes), now, ct);
+        var now = _timeProvider.GetUtcNow();
+        await _runs.FailStaleAsync(project.Id, now - TimeSpan.FromMinutes(_options.Value.StaleRunMinutes), now, ct);
 
-        if (await runs.HasActiveAsync(project.Id, ct))
+        if (await _runs.HasActiveAsync(project.Id, ct))
         {
             return Error.Conflict(SyncErrors.AlreadyRunningCode);
         }
 
         var run = SyncRun.Queue(project.Id, kind, teamLead.Value.UserId, now);
-        runs.Add(run);
-        audit.Record(new AuditRecord(
+        _runs.Add(run);
+        _audit.Record(new AuditRecord(
             AuditActions.SyncRequested,
             project.Id,
             "sync_run",
             run.Id.ToString(),
             new Dictionary<string, object?> { ["kind"] = command.Kind }));
 
-        unitOfWork.OnCommitted(token => dispatcher.DispatchAsync(run.Id, token));
+        _unitOfWork.OnCommitted(token => _dispatcher.DispatchAsync(run.Id, token));
         return new StartSyncResult(run.Id);
     }
 }

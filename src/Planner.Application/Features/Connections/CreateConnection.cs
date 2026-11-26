@@ -89,18 +89,33 @@ public sealed class CreateConnectionValidator : AbstractValidator<CreateConnecti
         => context.AddFailure(new ValidationFailure(field, code) { ErrorCode = code });
 }
 
-public sealed class CreateConnectionHandler(
-    ICurrentUser currentUser,
-    ITrackerAdapterFactory adapters,
-    ITrackerConnectionRepository connections,
-    ISecretProtector protector,
-    TimeProvider timeProvider) : ICommandHandler<CreateConnectionCommand, ConnectionDto>
+public sealed class CreateConnectionHandler : ICommandHandler<CreateConnectionCommand, ConnectionDto>
 {
     public const string DuplicateCode = "connection.duplicate";
 
+    private readonly ICurrentUser _currentUser;
+    private readonly ITrackerAdapterFactory _adapters;
+    private readonly ITrackerConnectionRepository _connections;
+    private readonly ISecretProtector _protector;
+    private readonly TimeProvider _timeProvider;
+
+    public CreateConnectionHandler(
+        ICurrentUser currentUser,
+        ITrackerAdapterFactory adapters,
+        ITrackerConnectionRepository connections,
+        ISecretProtector protector,
+        TimeProvider timeProvider)
+    {
+        _currentUser = currentUser;
+        _adapters = adapters;
+        _connections = connections;
+        _protector = protector;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<ConnectionDto>> HandleAsync(CreateConnectionCommand command, CancellationToken ct)
     {
-        if (currentUser.UserId is not { } ownerId)
+        if (_currentUser.UserId is not { } ownerId)
         {
             return Error.Unauthorized(ConnectionAccess.UnauthorizedCode);
         }
@@ -108,14 +123,14 @@ public sealed class CreateConnectionHandler(
         var type = command.TrackerType!.Value;
         var authMode = command.AuthMode!.Value;
 
-        var adapter = adapters.Get(type);
+        var adapter = _adapters.Get(type);
         if (adapter is null)
         {
             return Error.Validation("validation.failed", new Dictionary<string, string[]> { [ConnectionUrlPolicy.TrackerTypeField] = ["not_available"] });
         }
 
         var baseUrl = TrackerConnection.NormalizeBaseUrl(command.BaseUrl!);
-        if (await connections.ExistsAsync(ownerId, type, baseUrl, ct))
+        if (await _connections.ExistsAsync(ownerId, type, baseUrl, ct))
         {
             return Error.Conflict(DuplicateCode);
         }
@@ -128,19 +143,19 @@ public sealed class CreateConnectionHandler(
             return check.Error!;
         }
 
-        var now = timeProvider.GetUtcNow();
+        var now = _timeProvider.GetUtcNow();
         var connection = TrackerConnection.Create(
             ownerId,
             type,
             command.DisplayName!,
             baseUrl,
             authMode,
-            protector.Protect(ConnectionCredentialsCodec.Serialize(credentials)),
+            _protector.Protect(ConnectionCredentialsCodec.Serialize(credentials)),
             check.Value.ExternalTenantId,
             now);
         connection.MarkChecked(now);
 
-        connections.Add(connection);
+        _connections.Add(connection);
         return ConnectionDto.From(connection);
     }
 }

@@ -12,9 +12,6 @@ public interface IProjectQueries
 
     Task<ProjectRow?> GetDetailsAsync(Guid projectId, CancellationToken ct);
 
-    /// <summary>The statuses of the project in workflow order (statuses without a position last).</summary>
-    Task<IReadOnlyList<ProjectStatusDto>> ListStatusesAsync(Guid projectId, CancellationToken ct);
-
     /// <summary>The members of the project (read only: no aggregate, no statuses). Callers have checked access already.</summary>
     Task<IReadOnlyList<ProjectMember>> ListMembersAsync(Guid projectId, CancellationToken ct);
 

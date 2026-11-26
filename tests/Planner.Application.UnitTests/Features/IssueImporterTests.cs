@@ -1,8 +1,6 @@
-using System.Text.Json;
-using Microsoft.Extensions.Options;
+using System.Reflection;
 using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Abstractions.Trackers.Models;
-using Planner.Application.Features.Issues;
 using Planner.Application.Features.Sync;
 using Planner.Application.UnitTests.Fakes;
 using Planner.Domain.Integrations;
@@ -11,32 +9,21 @@ using Planner.Domain.Projects;
 
 namespace Planner.Application.UnitTests.Features;
 
-/// <summary>The import of a small batch (docs: plans/06, 6.3): statuses, people, timeline, snapshot, active time, raw history.</summary>
+/// <summary>
+/// The import of a small batch (plan 13): the target time (logged time, else the estimate), the completion date from the tracker, the
+/// snapshot, the people. There are no statuses, timeline or raw history any more.
+/// </summary>
 public class IssueImporterTests
 {
     private const string Ann = "acc-1";
     private const string Bob = "acc-2";
     private const string Bot = "bot-automation";
 
-    private static readonly TimeZoneInfo Kyiv = TimeZoneInfo.FindSystemTimeZoneById("Europe/Kyiv");
+    private static readonly DateTimeOffset Created = new(2026, 3, 2, 9, 0, 0, TimeSpan.Zero);
+
+    private static readonly DateTimeOffset Completed = new(2026, 3, 4, 15, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    private static readonly TrackerStatusRef ToDo = new("1", "To Do");
-    private static readonly TrackerStatusRef InProgress = new("2", "In Progress");
-    private static readonly TrackerStatusRef CodeReview = new("3", "Code Review");
-    private static readonly TrackerStatusRef Done = new("6", "Done");
-    private static readonly TrackerStatusRef InTesting = new("7", "In Testing");
-
-    /// <summary>A local time in Kyiv on a working day: 2026-03-02 is a Monday and Kyiv is on UTC+2 until the end of March.</summary>
-    private static DateTimeOffset Mon(int hour, int minute = 0)
-    {
-        var local = new DateTime(2026, 3, 2, hour, minute, 0, DateTimeKind.Unspecified);
-        return new DateTimeOffset(local, Kyiv.GetUtcOffset(local));
-    }
-
-    private static TrackerChange Status(DateTimeOffset at, TrackerStatusRef from, TrackerStatusRef to, string? author = null)
-        => new(at, "status", "status", from.ExternalId, from.Name, to.ExternalId, to.Name, author);
 
     // The names of the people are in the change on purpose: a tracker may report them, the importer must not keep them.
     private static TrackerChange Assignee(DateTimeOffset at, string? from, string? to, string? author = null)
@@ -47,11 +34,13 @@ public class IssueImporterTests
 
     private static TrackerIssue Issue(
         int number,
-        TrackerStatusRef current,
-        TrackerCategory category,
-        TrackerStatusRef initial,
-        string? initialAssignee,
-        IReadOnlyList<TrackerChange> changes,
+        int? timeSpent = 90,
+        int? estimate = 120,
+        bool isDone = true,
+        DateTimeOffset? completedAt = null,
+        bool completionBeforeCreated = false,
+        string? initialAssignee = null,
+        IReadOnlyList<TrackerChange>? changes = null,
         decimal? initialStoryPoints = 3m,
         decimal? storyPoints = 3m,
         string? resolution = "Done")
@@ -65,71 +54,29 @@ public class IssueImporterTests
             DescriptionPlain: "Large files fail",
             Components: ["Export"],
             Labels: ["csv"],
-            CreatedAt: Mon(9),
-            UpdatedAt: Mon(18),
+            CreatedAt: Created,
+            UpdatedAt: Completed.AddHours(2),
+            IsDone: isDone,
+            CompletedAt: isDone ? completedAt ?? Completed : completedAt,
+            CompletionBeforeCreated: completionBeforeCreated,
             Resolution: resolution,
-            OriginalEstimateMinutes: 120,
-            TimeSpentMinutes: null,
+            OriginalEstimateMinutes: estimate,
+            TimeSpentMinutes: timeSpent,
             StoryPoints: storyPoints,
-            CurrentStatus: current,
-            CurrentStatusCategory: category,
             Snapshot: new CreationSnapshot("Story", ["Export"], ["csv"], "Export report to CSV", "Large files fail"),
             SnapshotQuality: SnapshotQuality.Reliable,
-            InitialStatus: initial,
             InitialAssigneeId: initialAssignee,
             InitialStoryPoints: initialStoryPoints,
             BotAccountIds: [Bot],
-            Changes: changes);
-
-    /// <summary>To Do, then In Progress by Ann from 10:00, Code Review from 14:00 (waiting), Done at 16:00: 240 working minutes.</summary>
-    private static TrackerIssue Normal(int number = 1) => Issue(
-        number,
-        Done,
-        TrackerCategory.Done,
-        ToDo,
-        null,
-        [
-            Status(Mon(10), ToDo, InProgress),
-            Assignee(Mon(10), null, Ann),
-            Status(Mon(14), InProgress, CodeReview, author: Bot),
-            Status(Mon(16), CodeReview, Done),
-        ]);
-
-    /// <summary>
-    /// Passes through "In Testing", a status the project does not list. Bob works 30 minutes, then the bot holds the issue for
-    /// 90 minutes: the bot has the longest time in work, and still must not be the primary person.
-    /// </summary>
-    private static TrackerIssue WithBot(int number = 2) => Issue(
-        number,
-        Done,
-        TrackerCategory.Done,
-        ToDo,
-        null,
-        [
-            Status(Mon(10), ToDo, InProgress),
-            Assignee(Mon(10), null, Bob),
-            Assignee(Mon(10, 30), Bob, Bot),
-            Status(Mon(12), InProgress, InTesting),
-            Status(Mon(13), InTesting, Done),
-        ]);
-
-    /// <summary>Never in work: from To Do straight to Done.</summary>
-    private static TrackerIssue NoWork(int number = 3) => Issue(
-        number,
-        Done,
-        TrackerCategory.Done,
-        ToDo,
-        null,
-        [Status(Mon(12), ToDo, Done)]);
+            Changes: changes ?? []);
 
     private sealed class Harness
     {
-        public Harness(bool storeRawHistory = true)
+        public Harness()
         {
             World = new TrackerWorld();
             Project = World.AddProject(World.AddConnection());
-            var settings = new SyncOptions { StoreRawHistory = storeRawHistory };
-            Importer = new IssueImporter(World.UnitOfWork, Issues, People, RawHistory, Options.Create(settings));
+            Importer = new IssueImporter(World.UnitOfWork, Issues, People);
             Context = new ImportContext(World.Adapter, new ConnectionInfo(TrackerType.Jira, TrackerWorld.JiraUrl, null, new NoCredentials()));
         }
 
@@ -140,8 +87,6 @@ public class IssueImporterTests
         public InMemoryIssueRepository Issues { get; } = new();
 
         public InMemoryTrackerPersonRepository People { get; } = new();
-
-        public InMemoryRawHistoryStore RawHistory { get; } = new();
 
         public IssueImporter Importer { get; }
 
@@ -154,249 +99,204 @@ public class IssueImporterTests
             return result.Value;
         }
 
-        public Issue Stored(string key) => Issues.Items.Single(issue => issue.ExternalKey == key);
+        public Planner.Domain.Issues.Issue Stored(string key) => Issues.Items.Single(issue => issue.ExternalKey == key);
 
         public TrackerPerson Person(string accountId) => People.Items.Single(person => person.ExternalAccountId == accountId);
     }
 
-    // ---- what is written ----------------------------------------------------------------------------------------------------
+    // ---- the target time ------------------------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task ImportBatch_WritesEveryIssueWithItsDerivedValues()
+    public async Task ImportBatch_TheTargetIsTheWorklog_ThenTheEstimate_ThenNone()
     {
         var harness = new Harness();
 
-        var written = await harness.ImportAsync(Normal(), WithBot(), NoWork());
+        var written = await harness.ImportAsync(
+            Issue(1),
+            Issue(2, timeSpent: null),
+            Issue(3, timeSpent: null, estimate: null),
+            Issue(4, timeSpent: 0, estimate: 45));
 
-        written.ShouldBe(3);
-        harness.Issues.Items.Count.ShouldBe(3);
+        written.ShouldBe(4);
 
-        var normal = harness.Stored("DEMO-1");
-        normal.ProjectId.ShouldBe(harness.Project.Id);
-        normal.ActiveMinutes.ShouldBe(240);
-        normal.Episodes.ShouldBe(1);
-        normal.IsEligible.ShouldBeTrue();
-        normal.CompletedAt.ShouldBe(Mon(16));
-        normal.ActiveTimeMappingVersion.ShouldBe(harness.Project.MappingVersion);
-        normal.Url.ShouldBe($"{TrackerWorld.JiraUrl}/browse/DEMO-1");
-        normal.FinalStatusId.ShouldBe(harness.Project.Statuses.Single(status => status.ExternalStatusId == "6").Id);
-        normal.Features!.Tokens.ShouldBe(["export", "report", "csv", "large", "files", "fail"]);
+        var withWorklog = harness.Stored("DEMO-1");
+        withWorklog.ProjectId.ShouldBe(harness.Project.Id);
+        withWorklog.TargetMinutes.ShouldBe(90);
+        withWorklog.TargetSource.ShouldBe(TargetSource.Worklog);
+        withWorklog.IsEligible.ShouldBeTrue();
+        withWorklog.CompletedAt.ShouldBe(Completed);
+        withWorklog.Url.ShouldBe($"{TrackerWorld.JiraUrl}/browse/DEMO-1");
+        withWorklog.Features!.Tokens.ShouldBe(["export", "report", "csv", "large", "files", "fail"]);
 
-        var bot = harness.Stored("DEMO-2");
-        bot.ActiveMinutes.ShouldBe(120);
-        bot.IsEligible.ShouldBeTrue();
+        var estimateOnly = harness.Stored("DEMO-2");
+        (estimateOnly.TargetMinutes, estimateOnly.TargetSource).ShouldBe((120, TargetSource.Estimate));
+        estimateOnly.IsEligible.ShouldBeTrue();
 
-        var noWork = harness.Stored("DEMO-3");
-        noWork.IsEligible.ShouldBeFalse();
-        noWork.IneligibleReason.ShouldBe(IneligibleReason.NoInWorkTime);
+        var nothing = harness.Stored("DEMO-3");
+        (nothing.TargetMinutes, nothing.TargetSource).ShouldBe((null, null));
+        nothing.IneligibleReason.ShouldBe(IneligibleReason.NoTarget);
+
+        harness.Stored("DEMO-4").TargetSource.ShouldBe(TargetSource.Estimate);
     }
 
     [Fact]
-    public async Task ImportBatch_BuildsTheTimelineFromTheStatusAndAssigneeChanges()
+    public async Task ImportBatch_ALaterWorklog_MovesTheTargetFromTheEstimateToIt()
     {
         var harness = new Harness();
+        await harness.ImportAsync(Issue(1, timeSpent: null));
+        harness.Stored("DEMO-1").TargetSource.ShouldBe(TargetSource.Estimate);
 
-        await harness.ImportAsync(Normal());
+        await harness.ImportAsync(Issue(1, timeSpent: 300));
 
-        var intervals = harness.Stored("DEMO-1").Intervals;
-        intervals.Select(interval => (interval.StartAt, interval.EndAt)).ShouldBe(
-        [
-            (Mon(9), Mon(10)),
-            (Mon(10), Mon(14)),
-            (Mon(14), Mon(16)),
-            (Mon(16), (DateTimeOffset?)null),
-        ]);
-        intervals[1].PersonId.ShouldBe(harness.Person(Ann).Id);
+        harness.Issues.Items.Count.ShouldBe(1);
+        harness.Stored("DEMO-1").TargetMinutes.ShouldBe(300);
+        harness.Stored("DEMO-1").TargetSource.ShouldBe(TargetSource.Worklog);
+    }
+
+    // ---- the completion date comes from the tracker ----------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ImportBatch_DoneWithoutADate_IsNoCompletedAt()
+    {
+        var harness = new Harness();
+        var noDate = Issue(1) with { CompletedAt = null };
+
+        await harness.ImportAsync(noDate);
+
+        var stored = harness.Stored("DEMO-1");
+        stored.IsDone.ShouldBeTrue();
+        stored.CompletedAt.ShouldBeNull();
+        stored.IneligibleReason.ShouldBe(IneligibleReason.NoCompletedAt);
+        stored.CompletionBeforeCreated.ShouldBeFalse();
     }
 
     [Fact]
-    public async Task ImportBatch_RegistersTheStatusesMetInTheHistory()
+    public async Task ImportBatch_ADateEarlierThanTheCreation_IsNotUsed_AndIsFlagged()
     {
         var harness = new Harness();
-        harness.Project.Statuses.Count.ShouldBe(6);
 
-        await harness.ImportAsync(WithBot());
+        await harness.ImportAsync(Issue(1, isDone: true, completedAt: Created.AddDays(-3)));
+        await harness.ImportAsync(Issue(2) with { CompletedAt = null, CompletionBeforeCreated = true });
 
-        harness.Project.Statuses.Count.ShouldBe(7);
-        var inTesting = harness.Project.Statuses.Single(status => status.ExternalStatusId == "7");
-        inTesting.Name.ShouldBe("In Testing");
-        inTesting.InWorkflow.ShouldBeFalse();
-        inTesting.TrackerCategory.ShouldBe(TrackerCategory.Unknown);
-        inTesting.Role.ShouldBe(StatusRole.NotCounted);
-        inTesting.RoleSource.ShouldBe(RoleSource.Auto);
-
-        // The statuses the project already had keep their role, their source and their place in the workflow.
-        var inProgress = harness.Project.Statuses.Single(status => status.ExternalStatusId == "2");
-        inProgress.InWorkflow.ShouldBeTrue();
-        inProgress.Role.ShouldBe(StatusRole.InWork);
+        foreach (var key in new[] { "DEMO-1", "DEMO-2" })
+        {
+            var stored = harness.Stored(key);
+            stored.CompletedAt.ShouldBeNull();
+            stored.CompletionBeforeCreated.ShouldBeTrue();
+            stored.IneligibleReason.ShouldBe(IneligibleReason.NoCompletedAt);
+        }
     }
 
     [Fact]
-    public async Task ImportBatch_DoesNotChangeTheVersionsOfTheProject()
+    public async Task ImportBatch_AReopenedIssue_BecomesNotCompleted()
     {
         var harness = new Harness();
-        var versions = (harness.Project.MappingVersion, harness.Project.ComplexityMappingVersion, harness.Project.IndexVersion);
+        await harness.ImportAsync(Issue(1));
+        harness.Stored("DEMO-1").IsEligible.ShouldBeTrue();
 
-        await harness.ImportAsync(Normal(), WithBot());
+        await harness.ImportAsync(Issue(1, isDone: false, resolution: null));
 
-        (harness.Project.MappingVersion, harness.Project.ComplexityMappingVersion, harness.Project.IndexVersion).ShouldBe(versions);
-    }
-
-    [Fact]
-    public async Task ImportBatch_KnowsTheCategoryOfAHistoricalStatusThatIsCurrentForAnotherIssue()
-    {
-        var harness = new Harness();
-        var stuckInTesting = Issue(4, InTesting, TrackerCategory.InProgress, ToDo, null, [Status(Mon(10), ToDo, InTesting)], resolution: null);
-
-        await harness.ImportAsync(WithBot(), stuckInTesting);
-
-        var status = harness.Project.Statuses.Single(status => status.ExternalStatusId == "7");
-        status.TrackerCategory.ShouldBe(TrackerCategory.InProgress);
-
-        // The suggestion is made with the category that is known, so "In Testing" (an in-progress status whose name says "test") waits.
-        status.Role.ShouldBe(StatusRole.Waiting);
-        status.RoleSource.ShouldBe(RoleSource.Auto);
+        var stored = harness.Stored("DEMO-1");
+        stored.IsDone.ShouldBeFalse();
+        stored.CompletedAt.ShouldBeNull();
+        stored.IsEligible.ShouldBeFalse();
+        stored.IneligibleReason.ShouldBe(IneligibleReason.NotCompleted);
     }
 
     // ---- people --------------------------------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task ImportBatch_CreatesThePeopleOfTheHistory_AndFlagsTheBots()
+    public async Task ImportBatch_CreatesThePeopleOfTheAssigneeHistory_AndFlagsTheBots()
     {
         var harness = new Harness();
+        var issue = Issue(1, changes: [Assignee(Completed.AddDays(-2), null, Ann), Assignee(Completed.AddDays(-1), Ann, Bob)]);
 
-        await harness.ImportAsync(Normal(), WithBot());
+        await harness.ImportAsync(issue);
 
         harness.People.Items.Select(person => person.ExternalAccountId).Order().ShouldBe([Ann, Bob, Bot]);
         harness.People.Items.ShouldAllBe(person => person.ConnectionId == harness.Project.ConnectionId);
         harness.Person(Bot).IsBot.ShouldBeTrue();
         harness.Person(Ann).IsBot.ShouldBeFalse();
-        harness.Person(Bob).IsBot.ShouldBeFalse();
     }
 
     [Fact]
-    public async Task ImportBatch_NeverMakesABotThePrimaryPerson()
+    public async Task ImportBatch_ThePrimaryPersonIsTheAssigneeAtCompletion()
+    {
+        var harness = new Harness();
+        var reassigned = Issue(1, changes: [Assignee(Completed.AddDays(-2), null, Ann), Assignee(Completed.AddDays(-1), Ann, Bob)]);
+        var afterwards = Issue(2, changes: [Assignee(Completed.AddDays(-2), null, Ann), Assignee(Completed.AddDays(1), Ann, Bob)]);
+
+        await harness.ImportAsync(reassigned, afterwards);
+
+        harness.Stored("DEMO-1").PrimaryPersonId.ShouldBe(harness.Person(Bob).Id);
+        harness.Stored("DEMO-2").PrimaryPersonId.ShouldBe(harness.Person(Ann).Id);
+    }
+
+    [Fact]
+    public async Task ImportBatch_ABotIsNeverThePrimaryPerson()
     {
         var harness = new Harness();
 
-        await harness.ImportAsync(WithBot());
+        await harness.ImportAsync(Issue(1, initialAssignee: Bot));
 
-        // The bot held the issue in work for 90 minutes, Bob for 30: Bob is the primary person all the same.
-        harness.Stored("DEMO-2").PrimaryPersonId.ShouldBe(harness.Person(Bob).Id);
+        harness.Stored("DEMO-1").PrimaryPersonId.ShouldBeNull();
     }
 
     [Fact]
-    public async Task ImportBatch_TheOnlyAssigneeIsABot_LeavesNoPrimaryPerson()
-    {
-        var harness = new Harness();
-        var botOnly = Issue(5, Done, TrackerCategory.Done, ToDo, Bot, [Status(Mon(10), ToDo, InProgress), Status(Mon(12), InProgress, Done)]);
-
-        await harness.ImportAsync(botOnly);
-
-        harness.Stored("DEMO-5").PrimaryPersonId.ShouldBeNull();
-    }
-
-    [Fact]
-    public async Task ImportBatch_TheInitialAssigneeHoldsTheFirstInterval()
-    {
-        var harness = new Harness();
-        var assigned = Issue(6, Done, TrackerCategory.Done, ToDo, Ann, [Status(Mon(10), ToDo, InProgress), Status(Mon(12), InProgress, Done)]);
-
-        await harness.ImportAsync(assigned);
-
-        harness.Stored("DEMO-6").Intervals.ShouldAllBe(interval => interval.PersonId == harness.Person(Ann).Id);
-        harness.Stored("DEMO-6").PrimaryPersonId.ShouldBe(harness.Person(Ann).Id);
-    }
-
-    // ---- raw history ---------------------------------------------------------------------------------------------------------
-
-    [Fact]
-    public async Task ImportBatch_KeepsACleanRawHistory_WithoutNamesOrTrackerAccountIds()
+    public async Task ImportBatch_ANotCompletedIssue_HasNoPrimaryPerson()
     {
         var harness = new Harness();
 
-        await harness.ImportAsync(Normal(), WithBot());
+        await harness.ImportAsync(Issue(1, isDone: false, initialAssignee: Ann));
 
-        harness.RawHistory.Items.Count.ShouldBe(2);
-        var stored = harness.RawHistory.Items[harness.Stored("DEMO-2").Id];
-        stored.SourceVersion.ShouldBe("jira-1");
-
-        // Neither the names that the tracker reported nor the tracker's own account ids are in the payload...
-        stored.PayloadJson.ShouldNotContain("Ann Smith");
-        stored.PayloadJson.ShouldNotContain("Bob Jones");
-        stored.PayloadJson.ShouldNotContain(Bob);
-        stored.PayloadJson.ShouldNotContain(Bot);
-
-        // ...only the ids of the people of the system.
-        var changes = RawHistorySerializer.Deserialize(stored.PayloadJson);
-        changes.Count.ShouldBe(5);
-        var toBot = changes.Single(change => change.Field == "assignee" && change.ToId == harness.Person(Bot).Id.ToString());
-        toBot.FromId.ShouldBe(harness.Person(Bob).Id.ToString());
-        toBot.From.ShouldBeNull();
-        toBot.To.ShouldBeNull();
-        changes.Where(change => change.Field == "status").ShouldAllBe(change => change.FromId != null && change.From != null);
-    }
-
-    [Fact]
-    public async Task ImportBatch_TheAuthorOfAChangeIsThePersonId()
-    {
-        var harness = new Harness();
-
-        await harness.ImportAsync(Normal());
-
-        var changes = RawHistorySerializer.Deserialize(harness.RawHistory.Items.Values.Single().PayloadJson);
-        changes.Single(change => change.AuthorPersonId is not null).AuthorPersonId.ShouldBe(harness.Person(Bot).Id);
-        changes.Count(change => change.AuthorPersonId is null).ShouldBe(changes.Count - 1);
-    }
-
-    [Fact]
-    public async Task ImportBatch_FlushesBeforeWritingTheRawHistory()
-    {
-        var harness = new Harness();
-
-        await harness.ImportAsync(Normal());
-
-        harness.World.UnitOfWork.Flushes.ShouldBe(1);
-    }
-
-    [Fact]
-    public async Task ImportBatch_WithRawHistoryOff_KeepsNone()
-    {
-        var harness = new Harness(storeRawHistory: false);
-
-        await harness.ImportAsync(Normal());
-
-        harness.RawHistory.Items.ShouldBeEmpty();
-        harness.World.UnitOfWork.Flushes.ShouldBe(0);
+        harness.Stored("DEMO-1").PrimaryPersonId.ShouldBeNull();
     }
 
     // ---- story points and complexity -----------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task ImportBatch_TakesTheStoryPointsTheIssueHadWhenWorkBegan()
+    public async Task ImportBatch_TakesTheStoryPointsTheIssueHadAtCreation_NotTheCurrentOnes()
     {
         var harness = new Harness();
-        // 3 points at creation, raised to 5 at the moment work starts, 8 after the work was done.
         var issue = Issue(
-            7,
-            Done,
-            TrackerCategory.Done,
-            ToDo,
-            null,
-            [
-                Status(Mon(10), ToDo, InProgress),
-                StoryPoints(Mon(10), "3", "5"),
-                Status(Mon(12), InProgress, Done),
-                StoryPoints(Mon(15), "5", "8"),
-            ],
+            1,
+            changes: [StoryPoints(Created.AddDays(1), "3", "5"), StoryPoints(Created.AddDays(2), "5", "8")],
             initialStoryPoints: 3m,
             storyPoints: 8m);
 
         await harness.ImportAsync(issue);
 
-        var stored = harness.Stored("DEMO-7");
+        var stored = harness.Stored("DEMO-1");
         stored.StoryPoints.ShouldBe(8m);
-        stored.Features!.StoryPoints.ShouldBe(5m);
+        stored.Features!.StoryPoints.ShouldBe(3m);
+        stored.Features.StoryPointsOrigin.ShouldBe(StoryPointsOrigin.Creation);
+    }
+
+    [Fact]
+    public async Task ImportBatch_NothingAtCreation_TakesTheFirstValueEverSet_AndSaysSo()
+    {
+        var harness = new Harness();
+        var issue = Issue(
+            1,
+            changes: [StoryPoints(Created.AddDays(1), null, "5"), StoryPoints(Created.AddDays(2), "5", "8")],
+            initialStoryPoints: null,
+            storyPoints: 8m);
+
+        await harness.ImportAsync(issue);
+
+        harness.Stored("DEMO-1").Features!.StoryPoints.ShouldBe(5m);
+        harness.Stored("DEMO-1").Features!.StoryPointsOrigin.ShouldBe(StoryPointsOrigin.FirstSet);
+    }
+
+    [Fact]
+    public async Task ImportBatch_NeverSet_HasNoStoryPoints()
+    {
+        var harness = new Harness();
+
+        await harness.ImportAsync(Issue(1, initialStoryPoints: null, storyPoints: null));
+
+        harness.Stored("DEMO-1").Features!.StoryPoints.ShouldBeNull();
+        harness.Stored("DEMO-1").Features!.StoryPointsOrigin.ShouldBe(StoryPointsOrigin.None);
     }
 
     [Fact]
@@ -407,53 +307,38 @@ public class IssueImporterTests
             ComplexityMapping.Create(ComplexitySource.Manual, harness.World.Time.GetUtcNow(), [new ComplexityRule(0, 99999.99m, 7)]),
             harness.World.Time.GetUtcNow());
 
-        await harness.ImportAsync(Normal());
+        await harness.ImportAsync(Issue(1));
 
         var features = harness.Stored("DEMO-1").Features!;
         features.Complexity.ShouldBe(7);
         features.ComplexityMappingVersion.ShouldBe(harness.Project.ComplexityMappingVersion);
     }
 
-    // ---- upsert --------------------------------------------------------------------------------------------------------------
+    // ---- upsert and privacy --------------------------------------------------------------------------------------------------
 
     [Fact]
     public async Task ImportBatch_TheSameIssueAgain_UpdatesItInsteadOfAddingAnother()
     {
         var harness = new Harness();
-        await harness.ImportAsync(Normal());
+        await harness.ImportAsync(Issue(1));
         var id = harness.Stored("DEMO-1").Id;
 
-        await harness.ImportAsync(Normal() with { Summary = "Export report to CSV, renamed" });
+        await harness.ImportAsync(Issue(1) with { Summary = "Export report to CSV, renamed" });
 
         harness.Issues.Items.Count.ShouldBe(1);
         harness.Stored("DEMO-1").Id.ShouldBe(id);
         harness.Stored("DEMO-1").Summary.ShouldBe("Export report to CSV, renamed");
-        harness.Stored("DEMO-1").Intervals.Count.ShouldBe(4);
-        harness.RawHistory.Items.Count.ShouldBe(1);
-        harness.People.Items.Count.ShouldBe(2);
     }
 
     [Fact]
-    public async Task ImportBatch_AReopenedIssue_BecomesNotCompleted()
+    public async Task ImportBatch_DoesNotChangeTheVersionsOfTheProject()
     {
         var harness = new Harness();
-        await harness.ImportAsync(Normal());
-        harness.Stored("DEMO-1").IsEligible.ShouldBeTrue();
+        var versions = (harness.Project.ComplexityMappingVersion, harness.Project.IndexVersion);
 
-        // The same issue, reopened: it ends in In Progress now.
-        var reopened = Normal() with
-        {
-            CurrentStatus = InProgress,
-            CurrentStatusCategory = TrackerCategory.InProgress,
-            Resolution = null,
-            Changes = [.. Normal().Changes, Status(Mon(17), Done, InProgress)],
-        };
-        await harness.ImportAsync(reopened);
+        await harness.ImportAsync(Issue(1), Issue(2, timeSpent: null));
 
-        var stored = harness.Stored("DEMO-1");
-        stored.CompletedAt.ShouldBeNull();
-        stored.IsEligible.ShouldBeFalse();
-        stored.IneligibleReason.ShouldBe(IneligibleReason.NotCompleted);
+        (harness.Project.ComplexityMappingVersion, harness.Project.IndexVersion).ShouldBe(versions);
     }
 
     [Fact]
@@ -468,13 +353,14 @@ public class IssueImporterTests
     }
 
     [Fact]
-    public void RawHistory_IsAnArrayOfCamelCaseObjects()
+    public void TrackerIssue_HasExactlyTwoFieldsAboutTime_AndNothingByAuthorOfAWorklog()
     {
-        var json = RawHistorySerializer.Serialize([new RawChange(Mon(10), "status", "status", "1", "To Do", "2", "In Progress", null)]);
+        // Privacy (ADR 0014): of the time only the total logged and the estimate come from the tracker; no record of a worklog, no author.
+        var names = typeof(TrackerIssue).GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(property => property.Name).ToArray();
 
-        using var document = JsonDocument.Parse(json);
-        document.RootElement.ValueKind.ShouldBe(JsonValueKind.Array);
-        document.RootElement[0].EnumerateObject().Select(property => property.Name)
-            .ShouldBe(["at", "fieldId", "field", "fromId", "from", "toId", "to", "authorPersonId"]);
+        names.Where(name => name.Contains("TimeSpent", StringComparison.Ordinal) || name.Contains("Estimate", StringComparison.Ordinal) || name.Contains("Worklog", StringComparison.OrdinalIgnoreCase))
+            .Order()
+            .ShouldBe(["OriginalEstimateMinutes", "TimeSpentMinutes"]);
+        typeof(TrackerIssue).GetProperties().Select(property => property.PropertyType.Name).ShouldNotContain(name => name.Contains("Worklog", StringComparison.OrdinalIgnoreCase));
     }
 }

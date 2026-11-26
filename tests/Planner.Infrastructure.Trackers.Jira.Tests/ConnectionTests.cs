@@ -234,7 +234,6 @@ public class ConnectionTests
         var connection = Harness.Connection(stub.Url);
 
         await Should.ThrowAsync<OperationCanceledException>(() => harness.Adapter.ListProjectsAsync(connection, cancelled.Token));
-        await Should.ThrowAsync<OperationCanceledException>(() => harness.Adapter.ListStatusesAsync(connection, "DEMO", cancelled.Token));
         await Should.ThrowAsync<OperationCanceledException>(() => harness.Adapter.ListCompletedIssueIdsAsync(connection, "DEMO", null, null, cancelled.Token));
         await Should.ThrowAsync<OperationCanceledException>(() => harness.Adapter.GetIssuesWithHistoryAsync(connection, "DEMO", ["10001"], cancelled.Token));
         await Should.ThrowAsync<OperationCanceledException>(() => harness.Adapter.GetIssueByKeyAsync(connection, "DEMO", "DEMO-1", cancelled.Token));

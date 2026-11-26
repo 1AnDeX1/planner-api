@@ -8,9 +8,14 @@ using Planner.Application.Common;
 
 namespace Planner.Infrastructure.IntegrationTests.Support;
 
-internal sealed class TestHostEnvironment(string name) : IHostEnvironment
+internal sealed class TestHostEnvironment : IHostEnvironment
 {
-    public string EnvironmentName { get; set; } = name;
+    public TestHostEnvironment(string name)
+    {
+        EnvironmentName = name;
+    }
+
+    public string EnvironmentName { get; set; }
 
     public string ApplicationName { get; set; } = "Planner.Tests";
 

@@ -26,7 +26,7 @@ public class ForecastFeedbackTests
     private static LinkForecastCommand LinkTo(ForecastWorld world, ForecastDto forecast, string? key)
         => new(world.Project.Id, forecast.Id, key);
 
-    private static IssueLinkTarget Usable(int activeMinutes) => new(Guid.NewGuid(), true, false, Completed, activeMinutes);
+    private static IssueLinkTarget Usable(int activeMinutes) => new(Guid.NewGuid(), true, false, Completed, Domain.Issues.TargetSource.Worklog, activeMinutes);
 
     private static string[] FieldCodes(Result<ForecastDto> result, string field)
         => result.Error!.FieldErrors![field];
@@ -153,7 +153,7 @@ public class ForecastFeedbackTests
     {
         var world = new ForecastWorld();
         var forecast = await CreatedAsync(world);
-        var open = new IssueLinkTarget(Guid.NewGuid(), false, false, null, null);
+        var open = new IssueLinkTarget(Guid.NewGuid(), false, false, null, null, null);
         world.Issues.Stored["DEMO-716"] = open;
 
         var result = await world.Link().HandleAsync(LinkTo(world, forecast, "DEMO-716"), Ct);
@@ -164,7 +164,7 @@ public class ForecastFeedbackTests
         var stored = world.Predictions.Items.Single();
         stored.LinkedExternalKey.ShouldBe("DEMO-716");
         stored.LinkedIssueId.ShouldBe(open.Id);
-        stored.ActualActiveMinutes.ShouldBeNull();
+        stored.ActualEffortMinutes.ShouldBeNull();
         result.Value.Actual.ShouldBeNull();
     }
 
@@ -174,9 +174,9 @@ public class ForecastFeedbackTests
         var world = new ForecastWorld();
         var targets = new[]
         {
-            new IssueLinkTarget(Guid.NewGuid(), false, false, Completed, 300),
-            new IssueLinkTarget(Guid.NewGuid(), true, true, Completed, 300),
-            new IssueLinkTarget(Guid.NewGuid(), true, false, null, 300),
+            new IssueLinkTarget(Guid.NewGuid(), false, false, Completed, Domain.Issues.TargetSource.Worklog, 300),
+            new IssueLinkTarget(Guid.NewGuid(), true, true, Completed, Domain.Issues.TargetSource.Worklog, 300),
+            new IssueLinkTarget(Guid.NewGuid(), true, false, null, Domain.Issues.TargetSource.Worklog, 300),
         };
 
         foreach (var target in targets)
@@ -203,7 +203,7 @@ public class ForecastFeedbackTests
         var result = await world.Link().HandleAsync(LinkTo(world, forecast, "DEMO-716"), Ct);
 
         var actual = result.Value.Actual.ShouldNotBeNull();
-        actual.ActiveMinutes.ShouldBe(410);
+        actual.EffortMinutes.ShouldBe(410);
         actual.FilledAt.ShouldBe(world.World.Time.GetUtcNow());
         actual.WithinRange.ShouldBe(forecast.P15Minutes <= 410 && 410 <= forecast.P85Minutes);
         actual.ActualToP50!.Value.ShouldBe(410.0 / forecast.P50Minutes!.Value, 1e-12);
@@ -227,7 +227,7 @@ public class ForecastFeedbackTests
         again.Error.Type.ShouldBe(ErrorType.Conflict);
         var stored = world.Predictions.Items.Single();
         stored.LinkedExternalKey.ShouldBe("DEMO-716");
-        stored.ActualActiveMinutes.ShouldBe(410);
+        stored.ActualEffortMinutes.ShouldBe(410);
         world.World.Audit.Records.ShouldBeEmpty();
     }
 
@@ -294,7 +294,7 @@ public class ForecastFeedbackTests
     {
         var world = new ForecastWorld();
         var forecast = await CreatedAsync(world);
-        var first = new IssueLinkTarget(Guid.NewGuid(), false, false, null, null);
+        var first = new IssueLinkTarget(Guid.NewGuid(), false, false, null, null, null);
         world.Issues.Stored["DEMO-1"] = first;
         (await world.Link().HandleAsync(LinkTo(world, forecast, "DEMO-1"), Ct)).IsSuccess.ShouldBeTrue();
         world.World.Adapter.IssueByKeyResult = Result.Success<TrackerIssue?>(NewTrackerIssue());
@@ -346,7 +346,7 @@ public class ForecastFeedbackTests
     {
         var world = new ForecastWorld();
         var forecast = await CreatedAsync(world);
-        world.Issues.Stored["DEMO-716"] = new IssueLinkTarget(Guid.NewGuid(), false, false, null, null);
+        world.Issues.Stored["DEMO-716"] = new IssueLinkTarget(Guid.NewGuid(), false, false, null, null, null);
         world.World.Audit.Records.Clear();
 
         await world.Link().HandleAsync(LinkTo(world, forecast, "DEMO-716"), Ct);
@@ -361,7 +361,7 @@ public class ForecastFeedbackTests
     {
         var world = new ForecastWorld();
         var forecast = await CreatedAsync(world);
-        world.Issues.Stored["DEMO-1"] = new IssueLinkTarget(Guid.NewGuid(), false, false, null, null);
+        world.Issues.Stored["DEMO-1"] = new IssueLinkTarget(Guid.NewGuid(), false, false, null, null, null);
         await world.Link().HandleAsync(LinkTo(world, forecast, "DEMO-1"), Ct);
         world.World.Audit.Records.Clear();
 
@@ -429,7 +429,7 @@ public class ForecastFeedbackTests
         var list = await world.List().HandleAsync(new ListForecastsQuery(world.Project.Id, 1, 20), Ct);
 
         var item = list.Value.Items.Single();
-        item.ActualActiveMinutes.ShouldBe(410);
+        item.ActualEffortMinutes.ShouldBe(410);
         item.WithinRange.ShouldBe(forecast.P15Minutes <= 410 && 410 <= forecast.P85Minutes);
         item.LinkedExternalKey.ShouldBe("DEMO-716");
     }
@@ -451,11 +451,11 @@ public class ForecastFeedbackTests
             OriginalEstimateMinutes: null,
             TimeSpentMinutes: null,
             StoryPoints: null,
-            CurrentStatus: new TrackerStatusRef("2", "In Progress"),
-            CurrentStatusCategory: TrackerCategory.InProgress,
+            IsDone: false,
+            CompletedAt: null,
+            CompletionBeforeCreated: false,
             Snapshot: new Domain.Issues.CreationSnapshot("Task", [], [], "A task", string.Empty),
             SnapshotQuality: Domain.Issues.SnapshotQuality.Reliable,
-            InitialStatus: new TrackerStatusRef("1", "To Do"),
             InitialAssigneeId: null,
             InitialStoryPoints: null,
             BotAccountIds: [],

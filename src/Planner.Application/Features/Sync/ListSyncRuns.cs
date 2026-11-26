@@ -19,18 +19,25 @@ public sealed class ListSyncRunsValidator : AbstractValidator<ListSyncRunsQuery>
 }
 
 /// <summary>The runs of a project, for its team lead.</summary>
-public sealed class ListSyncRunsHandler(
-    IProjectAccess access,
-    ISyncRunQueries queries) : IQueryHandler<ListSyncRunsQuery, PagedResult<SyncRunDto>>
+public sealed class ListSyncRunsHandler : IQueryHandler<ListSyncRunsQuery, PagedResult<SyncRunDto>>
 {
+    private readonly IProjectAccess _access;
+    private readonly ISyncRunQueries _queries;
+
+    public ListSyncRunsHandler(IProjectAccess access, ISyncRunQueries queries)
+    {
+        _access = access;
+        _queries = queries;
+    }
+
     public async Task<Result<PagedResult<SyncRunDto>>> HandleAsync(ListSyncRunsQuery query, CancellationToken ct)
     {
-        var teamLead = await access.RequireTeamLeadAsync(query.ProjectId, ct);
+        var teamLead = await _access.RequireTeamLeadAsync(query.ProjectId, ct);
         if (teamLead.IsFailure)
         {
             return teamLead.Error!;
         }
 
-        return Result.Success(await queries.ListAsync(query.ProjectId, query.Page, query.PageSize, ct));
+        return Result.Success(await _queries.ListAsync(query.ProjectId, query.Page, query.PageSize, ct));
     }
 }

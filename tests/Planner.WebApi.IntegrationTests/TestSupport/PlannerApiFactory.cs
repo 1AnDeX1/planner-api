@@ -134,13 +134,20 @@ public class PlannerApiFactory : WebApplicationFactory<Program>
 }
 
 /// <summary>Sets the address of the connection before anything else runs: the test server has none, a proxy-aware pipeline needs one.</summary>
-internal sealed class RemoteAddressStartupFilter(System.Net.IPAddress address) : IStartupFilter
+internal sealed class RemoteAddressStartupFilter : IStartupFilter
 {
+    private readonly System.Net.IPAddress _address;
+
+    public RemoteAddressStartupFilter(System.Net.IPAddress address)
+    {
+        _address = address;
+    }
+
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
     {
         app.Use((context, nextMiddleware) =>
         {
-            context.Connection.RemoteIpAddress = address;
+            context.Connection.RemoteIpAddress = _address;
             return nextMiddleware(context);
         });
         next(app);

@@ -23,8 +23,15 @@ public sealed class JwtOptions
 }
 
 /// <summary>Fails the start of the application on a missing or weak JWT configuration.</summary>
-public sealed class JwtOptionsValidator(IHostEnvironment environment) : IValidateOptions<JwtOptions>
+public sealed class JwtOptionsValidator : IValidateOptions<JwtOptions>
 {
+    private readonly IHostEnvironment _environment;
+
+    public JwtOptionsValidator(IHostEnvironment environment)
+    {
+        _environment = environment;
+    }
+
     public ValidateOptionsResult Validate(string? name, JwtOptions options)
     {
         var failures = new List<string>();
@@ -50,7 +57,7 @@ public sealed class JwtOptionsValidator(IHostEnvironment environment) : IValidat
         {
             failures.Add($"{JwtOptions.SectionName}:SigningKey must be at least {JwtOptions.MinSigningKeyBytes} bytes.");
         }
-        else if (!environment.IsDevelopment()
+        else if (!_environment.IsDevelopment()
                  && key.Contains(JwtOptions.PlaceholderMarker, StringComparison.OrdinalIgnoreCase))
         {
             failures.Add($"{JwtOptions.SectionName}:SigningKey is still the placeholder from .env.example; set a real secret.");

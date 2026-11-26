@@ -9,19 +9,27 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 namespace Planner.WebApi.IntegrationTests;
 
 /// <summary>Authentication failures and the public endpoints. Needs no database: nothing here reaches it.</summary>
-public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<PlannerApiFactory>
+public class AuthorizationTests : IClassFixture<PlannerApiFactory>
 {
     private static readonly JsonSerializerOptions StrictWeb = new(JsonSerializerDefaults.Web)
     {
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
+
+    private readonly PlannerApiFactory _factory;
+
+    public AuthorizationTests(PlannerApiFactory factory)
+    {
+        _factory = factory;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task Me_WithoutToken_Returns401ProblemWithCodeAndTraceId()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.GetAsync("/api/v1/me", Ct);
 
@@ -32,7 +40,7 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [Fact]
     public async Task Me_WithAForgedToken_Returns401()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var forged = ApiHelpers.ForgeToken(Guid.NewGuid(), key: "a-completely-different-signing-key-0123456789");
 
         await AssertUnauthorizedAsync(await client.GetAsync("/api/v1/me", forged));
@@ -41,7 +49,7 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [Fact]
     public async Task Me_WithAnExpiredToken_Returns401()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var expired = ApiHelpers.ForgeToken(Guid.NewGuid(), expiresIn: TimeSpan.FromMinutes(-5));
 
         await AssertUnauthorizedAsync(await client.GetAsync("/api/v1/me", expired));
@@ -50,7 +58,7 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [Fact]
     public async Task Me_WithATokenForAnotherAudience_Returns401()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var token = ApiHelpers.ForgeToken(Guid.NewGuid(), audience: "some-other-app");
 
         await AssertUnauthorizedAsync(await client.GetAsync("/api/v1/me", token));
@@ -59,7 +67,7 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [Fact]
     public async Task Me_WithGarbageInTheAuthorizationHeader_Returns401()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         await AssertUnauthorizedAsync(await client.GetAsync("/api/v1/me", "not.a.jwt"));
     }
@@ -67,7 +75,7 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [Fact]
     public async Task EveryNonPublicEndpoint_RequiresSignIn()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         // The test-only controller is public; the real ones (me) are not. An unknown path also falls back to "sign in first".
         (await client.GetAsync("/api/v1/me", Ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -80,7 +88,7 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [InlineData("/health/live")]
     public async Task PublicEndpoints_AreReachableWithoutAToken(string path)
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         (await client.GetAsync(path, Ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
     }
@@ -88,7 +96,7 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [Fact]
     public async Task AuthEndpoints_AreReachableWithoutAToken()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         // They answer with their own errors (validation / credentials), not with 401 from the fallback policy.
         var login = await client.PostAsJsonAsync("/api/v1/auth/login", new { }, Ct);
@@ -104,14 +112,14 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [Fact]
     public async Task Meta_Anonymous_ReturnsVersionEngineCalibrationAndTrackers()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.GetAsync("/api/v1/meta", Ct);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var meta = await response.ReadJsonAsync();
         meta.RootElement.GetProperty("version").GetString().ShouldStartWith("0.1.0");
-        meta.RootElement.GetProperty("engine").GetString().ShouldBe("simple");
+        meta.RootElement.GetProperty("engine").GetString().ShouldBe("cluster");
         meta.RootElement.GetProperty("calibration").GetProperty("enabled").GetBoolean().ShouldBeFalse();
         var trackers = meta.RootElement.GetProperty("trackers").EnumerateArray()
             .ToDictionary(t => t.GetProperty("type").GetString()!, t => t.GetProperty("available").GetBoolean());
@@ -136,13 +144,14 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
     [Fact]
     public async Task Meta_ForecastParameterDefaults_AreTheDomainDefaults()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         using var meta = await (await client.GetAsync("/api/v1/meta", Ct)).ReadJsonAsync();
 
         var defaults = meta.RootElement.GetProperty("forecastParameterDefaults").Deserialize<ForecastParameters>(StrictWeb);
         defaults.ShouldBe(ForecastParameters.Default);
-        meta.RootElement.GetProperty("forecastParameterDefaults").GetProperty("nominalCoverage").GetDouble().ShouldBe(0.7);
+        meta.RootElement.GetProperty("forecastParameterDefaults").GetProperty("textMode").GetString().ShouldBe("words");
+        meta.RootElement.GetProperty("availableTextModes").EnumerateArray().Select(mode => mode.GetString()).ShouldBe(["words"]);
     }
 
     [Fact]
@@ -156,14 +165,6 @@ public class AuthorizationTests(PlannerApiFactory factory) : IClassFixture<Plann
             .Single(t => t.GetProperty("type").GetString() == "fake").GetProperty("available").GetBoolean().ShouldBeTrue();
     }
 
-    [Fact]
-    public void EuropeKyivTimeZone_IsAvailableInThisEnvironment()
-    {
-        // The default calendar of every project; the Docker image has tzdata (checked when the compose stack is built and run).
-        TimeZoneInfo.FindSystemTimeZoneById("Europe/Kyiv").ShouldNotBeNull();
-        WorkCalendar.Default.ResolveTimeZone().GetUtcOffset(new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc)).ShouldBe(TimeSpan.FromHours(3));
-        WorkCalendar.Default.ResolveTimeZone().GetUtcOffset(new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)).ShouldBe(TimeSpan.FromHours(2));
-    }
 
     private static async Task AssertUnauthorizedAsync(HttpResponseMessage response)
     {

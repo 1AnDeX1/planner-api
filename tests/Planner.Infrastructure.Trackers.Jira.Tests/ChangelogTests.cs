@@ -19,26 +19,6 @@ public class ChangelogTests
         => JiraChangelogNormalizer.Normalize(histories, new NormalizationContext(points ?? Points, currentComponents ?? []));
 
     // ---- Normalizer
-
-    [Fact]
-    public void Status_Chain_IsOrderedByMomentAndKeepsIdsAndNames()
-    {
-        var result = Normalize(
-        [
-            B.History("3", "2026-03-03T09:00:00.000+0000", B.Status("3", "Code Review", "6", "Done")),
-            B.History("1", "2026-03-01T09:00:00.000+0000", B.Status("1", "To Do", "2", "In Progress")),
-            B.History("2", "2026-03-02T09:00:00.000+0000", B.Status("2", "In Progress", "3", "Code Review")),
-        ]);
-
-        result.Changes.Select(change => (change.Field, change.FromId, change.From, change.ToId, change.To)).ShouldBe(
-        [
-            ("status", "1", "To Do", "2", "In Progress"),
-            ("status", "2", "In Progress", "3", "Code Review"),
-            ("status", "3", "Code Review", "6", "Done"),
-        ]);
-        result.Changes.ShouldAllBe(change => change.FieldId == "status" && change.At.Offset == TimeSpan.Zero && change.AuthorId == "acc-1");
-    }
-
     [Fact]
     public void Assignee_AssignedAndUnassigned_KeepOnlyAccountIds_NeverTheNames()
     {
@@ -146,7 +126,6 @@ public class ChangelogTests
         [
             B.History("1", "2026-03-01T09:00:00.000+0000", B.Item("Story Point Estimate", null, null, "3.0", null, "5.0")),
             B.History("2", "2026-03-01T10:00:00.000+0000", B.Item("Component", null, null, null, "7", "UI")),
-            B.History("3", "2026-03-01T11:00:00.000+0000", B.Item("STATUS", null, "1", "To Do", "2", "In Progress")),
             B.History("4", "2026-03-01T12:00:00.000+0000", B.Item("Issue Type", null, "1", "Task", "2", "Bug")),
         ],
         currentComponents: ["UI"]);
@@ -155,7 +134,6 @@ public class ChangelogTests
         [
             ("storyPoints", "customfield_10016"),
             ("components", "components"),
-            ("status", "status"),
             ("issueType", "issuetype"),
         ]);
     }
@@ -165,11 +143,11 @@ public class ChangelogTests
     {
         var result = Normalize(
         [
-            B.History("10", "2026-03-01T09:00:00.000+0000", B.Status("2", "In Progress", "3", "Code Review")),
-            B.History("9", "2026-03-01T09:00:00.000+0000", B.Status("1", "To Do", "2", "In Progress")),
+            B.History("10", "2026-03-01T09:00:00.000+0000", B.Item("assignee", "assignee", "acc-2", null, "acc-3", null)),
+            B.History("9", "2026-03-01T09:00:00.000+0000", B.Item("assignee", "assignee", "acc-1", null, "acc-2", null)),
         ]);
 
-        result.Changes.Select(change => change.ToId).ShouldBe(["2", "3"]);
+        result.Changes.Select(change => change.ToId).ShouldBe(["acc-2", "acc-3"]);
     }
 
     [Fact]
@@ -180,21 +158,19 @@ public class ChangelogTests
             B.History("1", "2026-03-01T09:00:00.000+0000", B.Item("Fix Version", "fixVersions", null, null, "1", "v2")),
             B.History("2", "2026-03-01T09:30:00.000+0000", B.Item("Sprint", "customfield_10020", null, "S1", null, "S2")),
             B.History("3", "2026-03-01T10:00:00.000+0000", B.Item("Rank", null, null, null, null, "Ranked higher")),
-            B.History("4", "2026-03-01T11:00:00.000+0000", B.Status("1", "To Do", "2", "In Progress")),
+            B.History("4", "2026-03-01T11:00:00.000+0000", B.Item("assignee", "assignee", null, null, "acc-2", null)),
         ]);
 
-        result.Changes.Single().Field.ShouldBe("status");
+        result.Changes.Single().Field.ShouldBe("assignee");
         result.Histories.Count.ShouldBe(1);
     }
 
     [Fact]
-    public void Summary_PriorityResolutionAndType_KeepTheirTexts_AndDescriptionBecomesPlain()
+    public void Summary_AndType_KeepTheirTexts_AndDescriptionBecomesPlain()
     {
         var result = Normalize(
         [
             B.History("1", "2026-03-01T09:00:00.000+0000", B.Summary("Old", "New")),
-            B.History("2", "2026-03-01T10:00:00.000+0000", B.Item("priority", "priority", "3", "Medium", "2", "High")),
-            B.History("3", "2026-03-01T11:00:00.000+0000", B.Item("resolution", "resolution", null, null, "10000", "Done")),
             B.History("4", "2026-03-01T12:00:00.000+0000", B.IssueType("Task", "Bug")),
             B.History("5", "2026-03-01T13:00:00.000+0000", B.Description("h1. Old\n* a", "*New* text [~accountid:abc]")),
         ]);
@@ -202,8 +178,6 @@ public class ChangelogTests
         result.Changes.Select(change => (change.Field, change.From, change.To)).ShouldBe(
         [
             ("summary", "Old", "New"),
-            ("priority", "Medium", "High"),
-            ("resolution", null, "Done"),
             ("issueType", "Task", "Bug"),
             ("description", "Old\na", "New text"),
         ]);
@@ -214,12 +188,12 @@ public class ChangelogTests
     {
         var result = Normalize(
         [
-            new JiraChangeHistory("1", null, B.Text("not a date"), [B.Status("1", "To Do", "2", "In Progress")]),
-            B.History("2", "2026-03-01T10:00:00.000+0000", B.Status("2", "In Progress", "6", "Done")),
+            new JiraChangeHistory("1", null, B.Text("not a date"), [B.Item("assignee", "assignee", null, null, "acc-1", null)]),
+            B.History("2", "2026-03-01T10:00:00.000+0000", B.Item("assignee", "assignee", "acc-1", null, "acc-2", null)),
         ]);
 
         result.Readable.ShouldBeFalse();
-        result.Changes.Single().ToId.ShouldBe("6");
+        result.Changes.Single().ToId.ShouldBe("acc-2");
     }
 
     [Fact]
@@ -227,8 +201,8 @@ public class ChangelogTests
     {
         var result = Normalize(
         [
-            B.HistoryBy("1", "2026-03-01T09:00:00.000+0000", "bot-1", "app", B.Status("1", "To Do", "2", "In Progress")),
-            B.HistoryBy("2", "2026-03-01T10:00:00.000+0000", "acc-3", "atlassian", B.Status("2", "In Progress", "6", "Done")),
+            B.HistoryBy("1", "2026-03-01T09:00:00.000+0000", "bot-1", "app", B.Item("assignee", "assignee", null, null, "acc-1", null)),
+            B.HistoryBy("2", "2026-03-01T10:00:00.000+0000", "acc-3", "atlassian", B.Item("assignee", "assignee", "acc-1", null, "acc-2", null)),
             B.HistoryBy("3", "2026-03-01T11:00:00.000+0000", null, null, B.Summary("a", "b")),
         ]);
 
@@ -303,30 +277,6 @@ public class ChangelogTests
 
         issue.SnapshotQuality.ShouldBe(SnapshotQuality.Inconsistent);
     }
-
-    [Fact]
-    public void StatusChain_Broken_MakesTheQualityUnknown_AndKeepsEveryChange()
-    {
-        // 1 -> 2, then 5 -> 6: the history lacks the step from 2 to 5.
-        var issue = Map(
-            B.Issue(),
-            B.History("1", "2026-03-01T09:00:00.000+0000", B.Status("1", "To Do", "2", "In Progress")),
-            B.History("2", "2026-03-02T09:00:00.000+0000", B.Status("5", "Blocked", "6", "Done")));
-
-        issue.SnapshotQuality.ShouldBe(SnapshotQuality.Unknown);
-        issue.Changes.Count(change => change.Field == TrackerFields.Status).ShouldBe(2);
-    }
-
-    [Fact]
-    public void StatusChain_NotEndingAtTheCurrentStatus_IsUnknown()
-    {
-        var issue = Map(
-            B.Issue(statusId: "6", statusName: "Done"),
-            B.History("1", "2026-03-01T09:00:00.000+0000", B.Status("1", "To Do", "2", "In Progress")));
-
-        issue.SnapshotQuality.ShouldBe(SnapshotQuality.Unknown);
-    }
-
     [Fact]
     public void UnreadableHistory_IsUnknown()
     {
@@ -373,11 +323,9 @@ public class ChangelogTests
         var withoutHistory = Map(
             B.Issue(extra: System.Text.Json.Nodes.JsonNode.Parse("""{"customfield_10016": 3}""")));
 
-        withHistory.InitialStatus.ShouldBe(new TrackerStatusRef("1", "To Do"));
         withHistory.InitialAssigneeId.ShouldBe("acc-1");
         withHistory.InitialStoryPoints.ShouldBe(5m);
         withHistory.StoryPoints.ShouldBe(8m);
-        withoutHistory.InitialStatus.ShouldBe(new TrackerStatusRef("6", "Done"));
         withoutHistory.InitialAssigneeId.ShouldBeNull("B.Issue has no assignee field");
         withoutHistory.InitialStoryPoints.ShouldBe(3m);
     }
@@ -400,14 +348,6 @@ public class ChangelogTests
     [Fact]
     public void MissingEstimate_StaysNull() => Map(B.Issue()).OriginalEstimateMinutes.ShouldBeNull();
 
-    [Theory]
-    [InlineData("new", Planner.Domain.Projects.TrackerCategory.ToDo)]
-    [InlineData("indeterminate", Planner.Domain.Projects.TrackerCategory.InProgress)]
-    [InlineData("done", Planner.Domain.Projects.TrackerCategory.Done)]
-    [InlineData("undefined", Planner.Domain.Projects.TrackerCategory.Unknown)]
-    [InlineData("something", Planner.Domain.Projects.TrackerCategory.Unknown)]
-    public void StatusCategory_IsMappedByItsKey(string key, Planner.Domain.Projects.TrackerCategory expected)
-        => Map(B.Issue(statusCategory: key)).CurrentStatusCategory.ShouldBe(expected);
 
     [Fact]
     public void ParentResolutionAndPriority_AreTaken_WhenPresent_AndNullWhenNot()

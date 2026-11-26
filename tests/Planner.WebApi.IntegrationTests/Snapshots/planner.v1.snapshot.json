@@ -4,6 +4,7 @@
       "AbstainReason": {
         "enum": [
           "noHistory",
+          "noSimilar",
           "tooFewIssues",
           "spreadTooLarge"
         ],
@@ -25,6 +26,13 @@
               "number"
             ]
           },
+          "overrunShare": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/AccuracyStatus"
           },
@@ -40,7 +48,8 @@
           "status",
           "issueCount",
           "medianActualToEstimate",
-          "withinFactorShare"
+          "withinFactorShare",
+          "overrunShare"
         ],
         "type": "object"
       },
@@ -67,6 +76,10 @@
           "status": {
             "$ref": "#/components/schemas/AccuracyStatus"
           },
+          "unavailableCount": {
+            "format": "int32",
+            "type": "integer"
+          },
           "withinRangeShare": {
             "format": "double",
             "type": [
@@ -80,7 +93,8 @@
           "count",
           "withinRangeShare",
           "nominalCoverage",
-          "medianActualToP50"
+          "medianActualToP50",
+          "unavailableCount"
         ],
         "type": "object"
       },
@@ -122,6 +136,23 @@
         ],
         "type": "string"
       },
+      "ActualStatus": {
+        "enum": [
+          "notLinked",
+          "pending",
+          "available",
+          "unavailable"
+        ],
+        "type": "string"
+      },
+      "ActualUnavailableReason": {
+        "enum": [
+          "noWorklog",
+          "notUsable",
+          null
+        ],
+        "type": "string"
+      },
       "AddMemberRequest": {
         "properties": {
           "email": {
@@ -145,30 +176,12 @@
       },
       "AnalogDto": {
         "properties": {
-          "activeMinutes": {
-            "format": "int32",
-            "type": "integer"
-          },
           "addedManually": {
             "type": "boolean"
           },
           "completedAt": {
             "format": "date-time",
             "type": "string"
-          },
-          "contribution": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ContributionDto"
-              }
-            ]
-          },
-          "distance": {
-            "format": "double",
-            "type": "number"
           },
           "excluded": {
             "type": "boolean"
@@ -188,9 +201,6 @@
                 "$ref": "#/components/schemas/ExclusionReason"
               }
             ]
-          },
-          "hint": {
-            "$ref": "#/components/schemas/WeightHint"
           },
           "issueId": {
             "format": "uuid",
@@ -220,21 +230,28 @@
             "format": "double",
             "type": "number"
           },
+          "targetMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "targetSource": {
+            "$ref": "#/components/schemas/TargetSource"
+          },
           "title": {
             "type": "string"
           },
           "url": {
             "type": "string"
           },
-          "weight": {
-            "format": "double",
-            "type": "number"
-          },
           "whySimilar": {
-            "items": {
-              "$ref": "#/components/schemas/WhySimilarDto"
-            },
-            "type": "array"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WhySimilarDto"
+              }
+            ]
           }
         },
         "required": [
@@ -244,19 +261,33 @@
           "url",
           "issueType",
           "rank",
-          "distance",
           "similarity",
-          "weight",
-          "activeMinutes",
+          "targetMinutes",
+          "targetSource",
           "originalEstimateMinutes",
           "completedAt",
           "excluded",
           "exclusionReason",
           "exclusionNote",
           "addedManually",
-          "hint",
-          "whySimilar",
-          "contribution"
+          "whySimilar"
+        ],
+        "type": "object"
+      },
+      "AnalogSourcesDto": {
+        "properties": {
+          "estimate": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "worklog": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "worklog",
+          "estimate"
         ],
         "type": "object"
       },
@@ -432,112 +463,6 @@
         ],
         "type": "object"
       },
-      "ComplexityMappingDto": {
-        "properties": {
-          "builtAt": {
-            "format": "date-time"
-          },
-          "rules": {
-            "items": {
-              "$ref": "#/components/schemas/ComplexityRuleDto"
-            },
-            "type": "array"
-          },
-          "source": {
-            "$ref": "#/components/schemas/ComplexitySource"
-          }
-        },
-        "required": [
-          "source",
-          "builtAt",
-          "rules"
-        ],
-        "type": "object"
-      },
-      "ComplexityMappingUpdateDto": {
-        "properties": {
-          "builtAt": {
-            "format": "date-time"
-          },
-          "rules": {
-            "items": {
-              "$ref": "#/components/schemas/ComplexityRuleDto"
-            },
-            "type": "array"
-          },
-          "source": {
-            "$ref": "#/components/schemas/ComplexitySource"
-          },
-          "version": {
-            "format": "int32",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "version"
-        ],
-        "type": "object"
-      },
-      "ComplexityRuleDto": {
-        "properties": {
-          "from": {
-            "format": "double",
-            "type": "number"
-          },
-          "level": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "to": {
-            "format": "double",
-            "type": "number"
-          }
-        },
-        "required": [
-          "from",
-          "to",
-          "level"
-        ],
-        "type": "object"
-      },
-      "ComplexityRuleRequest": {
-        "properties": {
-          "from": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          },
-          "level": {
-            "format": "int32",
-            "type": [
-              "null",
-              "integer"
-            ]
-          },
-          "to": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          }
-        },
-        "required": [
-          "from",
-          "to",
-          "level"
-        ],
-        "type": "object"
-      },
-      "ComplexitySource": {
-        "enum": [
-          "auto",
-          "manual"
-        ],
-        "type": "string"
-      },
       "Confidence": {
         "enum": [
           "low",
@@ -650,53 +575,6 @@
         ],
         "type": "object"
       },
-      "ContributionDto": {
-        "properties": {
-          "complexity": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          },
-          "components": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          },
-          "labels": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          },
-          "text": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          },
-          "type": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          }
-        },
-        "required": [
-          "type",
-          "labels",
-          "components",
-          "complexity",
-          "text"
-        ],
-        "type": "object"
-      },
       "CreateConnectionRequest": {
         "properties": {
           "authMode": {
@@ -753,13 +631,6 @@
       },
       "CreateForecastRequest": {
         "properties": {
-          "complexity": {
-            "format": "int32",
-            "type": [
-              "null",
-              "integer"
-            ]
-          },
           "components": {
             "items": {
               "type": "string"
@@ -810,7 +681,6 @@
           "issueType",
           "components",
           "labels",
-          "complexity",
           "userEstimateMinutes"
         ],
         "type": "object"
@@ -910,9 +780,8 @@
               }
             ]
           },
-          "rawHistoryCoverage": {
-            "format": "double",
-            "type": "number"
+          "noCompletedAt": {
+            "$ref": "#/components/schemas/NoCompletedAtDto"
           },
           "readiness": {
             "$ref": "#/components/schemas/ReadinessDto"
@@ -927,9 +796,15 @@
             "format": "int32",
             "type": "integer"
           },
-          "unconfirmedStatuses": {
+          "storyPointsOrigins": {
             "items": {
-              "$ref": "#/components/schemas/UnconfirmedStatusDto"
+              "$ref": "#/components/schemas/StoryPointsOriginCountDto"
+            },
+            "type": "array"
+          },
+          "targetSources": {
+            "items": {
+              "$ref": "#/components/schemas/TargetSourceCountDto"
             },
             "type": "array"
           }
@@ -941,13 +816,14 @@
           "snapshotQuality",
           "completedRange",
           "complexityCoverage",
-          "unconfirmedStatuses",
+          "targetSources",
+          "storyPointsOrigins",
+          "noCompletedAt",
           "eligibleByType",
           "eligibleByComponent",
           "readiness",
           "lastSync",
-          "staleIssueCount",
-          "rawHistoryCoverage"
+          "staleIssueCount"
         ],
         "type": "object"
       },
@@ -1003,13 +879,20 @@
           "minPersons": {
             "format": "int32",
             "type": "integer"
+          },
+          "systematicUnderestimation": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         },
         "required": [
           "groupBy",
           "minPersons",
           "factor",
-          "groups"
+          "groups",
+          "systematicUnderestimation"
         ],
         "type": "object"
       },
@@ -1038,11 +921,24 @@
               "number"
             ]
           },
+          "overrunShare": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
           "personCount": {
             "format": "int32",
             "type": [
               "null",
               "integer"
+            ]
+          },
+          "systematicUnderestimation": {
+            "type": [
+              "null",
+              "boolean"
             ]
           },
           "value": {
@@ -1063,7 +959,9 @@
           "issueCount",
           "personCount",
           "medianActualToEstimate",
-          "withinFactorShare"
+          "withinFactorShare",
+          "overrunShare",
+          "systematicUnderestimation"
         ],
         "type": "object"
       },
@@ -1149,11 +1047,18 @@
       },
       "ForecastAbstainDto": {
         "properties": {
+          "analogCount": {
+            "format": "int32",
+            "type": "integer"
+          },
           "nearest": {
             "items": {
               "$ref": "#/components/schemas/NearestIssueDto"
             },
             "type": "array"
+          },
+          "nearestSources": {
+            "$ref": "#/components/schemas/AnalogSourcesDto"
           },
           "reason": {
             "$ref": "#/components/schemas/AbstainReason"
@@ -1161,26 +1066,19 @@
           "requiredIssueCount": {
             "format": "int32",
             "type": "integer"
-          },
-          "usableIssueCount": {
-            "format": "int32",
-            "type": "integer"
           }
         },
         "required": [
           "reason",
-          "usableIssueCount",
+          "analogCount",
           "requiredIssueCount",
+          "nearestSources",
           "nearest"
         ],
         "type": "object"
       },
       "ForecastActualDto": {
         "properties": {
-          "activeMinutes": {
-            "format": "int32",
-            "type": "integer"
-          },
           "actualToP50": {
             "format": "double",
             "type": [
@@ -1195,6 +1093,10 @@
               "number"
             ]
           },
+          "effortMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
           "filledAt": {
             "format": "date-time",
             "type": "string"
@@ -1207,7 +1109,7 @@
           }
         },
         "required": [
-          "activeMinutes",
+          "effortMinutes",
           "filledAt",
           "withinRange",
           "actualToP50",
@@ -1215,65 +1117,24 @@
         ],
         "type": "object"
       },
-      "ForecastBreakdownDto": {
+      "ForecastClusterDto": {
         "properties": {
-          "kappa": {
+          "merged": {
+            "type": "boolean"
+          },
+          "similarity": {
             "format": "double",
             "type": "number"
           },
-          "methodA": {
-            "$ref": "#/components/schemas/ForecastMethodDto"
-          },
-          "methodB": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ForecastMethodDto"
-              }
-            ]
-          },
-          "tauDays": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          }
-        },
-        "required": [
-          "methodA",
-          "methodB",
-          "kappa",
-          "tauDays"
-        ],
-        "type": "object"
-      },
-      "ForecastCalibrationDto": {
-        "properties": {
-          "applied": {
-            "type": "boolean"
-          },
-          "qHat": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          },
-          "sampleSize": {
+          "size": {
             "format": "int32",
-            "type": [
-              "null",
-              "integer"
-            ]
+            "type": "integer"
           }
         },
         "required": [
-          "applied",
-          "qHat",
-          "sampleSize"
+          "size",
+          "similarity",
+          "merged"
         ],
         "type": "object"
       },
@@ -1299,6 +1160,26 @@
               }
             ]
           },
+          "actualStatus": {
+            "$ref": "#/components/schemas/ActualStatus"
+          },
+          "actualUnavailableReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ActualUnavailableReason"
+              }
+            ]
+          },
+          "analogCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "analogSources": {
+            "$ref": "#/components/schemas/AnalogSourcesDto"
+          },
           "analogs": {
             "items": {
               "$ref": "#/components/schemas/AnalogDto"
@@ -1309,18 +1190,15 @@
             "format": "date-time",
             "type": "string"
           },
-          "breakdown": {
+          "cluster": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ForecastBreakdownDto"
+                "$ref": "#/components/schemas/ForecastClusterDto"
               }
             ]
-          },
-          "calibration": {
-            "$ref": "#/components/schemas/ForecastCalibrationDto"
           },
           "confidence": {
             "oneOf": [
@@ -1335,10 +1213,6 @@
           "createdAt": {
             "format": "date-time",
             "type": "string"
-          },
-          "effectiveAnalogCount": {
-            "format": "double",
-            "type": "number"
           },
           "id": {
             "format": "uuid",
@@ -1432,16 +1306,19 @@
           "status": {
             "$ref": "#/components/schemas/ForecastStatus"
           },
+          "textMode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ForecastTextModeDto"
+              }
+            ]
+          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
-          },
-          "z": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
           }
         },
         "required": [
@@ -1457,11 +1334,10 @@
           "p85Minutes",
           "source",
           "confidence",
-          "z",
           "risk",
-          "effectiveAnalogCount",
-          "calibration",
-          "breakdown",
+          "analogCount",
+          "cluster",
+          "textMode",
           "model",
           "asOf",
           "nominalCoverage",
@@ -1470,19 +1346,15 @@
           "previous",
           "linkedExternalKey",
           "linkedIssue",
-          "actual"
+          "actual",
+          "actualStatus",
+          "actualUnavailableReason",
+          "analogSources"
         ],
         "type": "object"
       },
       "ForecastInputDto": {
         "properties": {
-          "complexity": {
-            "format": "int32",
-            "type": [
-              "null",
-              "integer"
-            ]
-          },
           "components": {
             "items": {
               "type": "string"
@@ -1524,18 +1396,94 @@
           "issueType",
           "components",
           "labels",
-          "complexity",
           "userEstimateMinutes"
+        ],
+        "type": "object"
+      },
+      "ForecastInputOptionsDto": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastInputValueDto"
+            },
+            "type": "array"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastInputValueDto"
+            },
+            "type": "array"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastInputTypeDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "types",
+          "components",
+          "labels"
+        ],
+        "type": "object"
+      },
+      "ForecastInputTypeDto": {
+        "properties": {
+          "eligibleCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "forecastable": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "eligibleCount",
+          "forecastable"
+        ],
+        "type": "object"
+      },
+      "ForecastInputValueDto": {
+        "properties": {
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "count"
         ],
         "type": "object"
       },
       "ForecastListItemDto": {
         "properties": {
-          "actualActiveMinutes": {
+          "actualEffortMinutes": {
             "format": "int32",
             "type": [
               "null",
               "integer"
+            ]
+          },
+          "actualStatus": {
+            "$ref": "#/components/schemas/ActualStatus"
+          },
+          "actualUnavailableReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ActualUnavailableReason"
+              }
             ]
           },
           "confidence": {
@@ -1630,33 +1578,10 @@
           "riskLevel",
           "userEstimateMinutes",
           "linkedExternalKey",
-          "actualActiveMinutes",
+          "actualEffortMinutes",
+          "actualStatus",
+          "actualUnavailableReason",
           "withinRange"
-        ],
-        "type": "object"
-      },
-      "ForecastMethodDto": {
-        "properties": {
-          "nEff": {
-            "format": "double",
-            "type": [
-              "null",
-              "number"
-            ]
-          },
-          "p50Minutes": {
-            "format": "double",
-            "type": "number"
-          },
-          "sigma": {
-            "format": "double",
-            "type": "number"
-          }
-        },
-        "required": [
-          "p50Minutes",
-          "sigma",
-          "nEff"
         ],
         "type": "object"
       },
@@ -1677,72 +1602,37 @@
       },
       "ForecastParameters": {
         "properties": {
-          "calibrationMin": {
+          "alphaArea": {
+            "format": "double",
+            "type": "number"
+          },
+          "alphaLabels": {
+            "format": "double",
+            "type": "number"
+          },
+          "alphaText": {
+            "format": "double",
+            "type": "number"
+          },
+          "analogsShown": {
             "format": "int32",
             "type": "integer"
           },
-          "calibrationWindow": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "k": {
-            "format": "int32",
-            "type": "integer"
+          "epsBorder": {
+            "format": "double",
+            "type": "number"
           },
           "kMinGroup": {
             "format": "int32",
             "type": "integer"
           },
-          "kappa": {
-            "format": "double",
-            "type": "number"
-          },
-          "kernelMinBandwidth": {
-            "format": "double",
-            "type": "number"
-          },
-          "lambda": {
-            "format": "double",
-            "type": "number"
-          },
-          "mcRuns": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "minTypeCount": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "nEffMin": {
+          "nCl": {
             "format": "int32",
             "type": "integer"
           },
           "nMin": {
             "format": "int32",
             "type": "integer"
-          },
-          "nominalCoverage": {
-            "format": "double",
-            "type": "number"
-          },
-          "omega": {
-            "$ref": "#/components/schemas/Omega"
-          },
-          "rhoDefault": {
-            "format": "double",
-            "type": "number"
-          },
-          "rhoMinGroups": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "rhoWindow": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "ridge": {
-            "format": "double",
-            "type": "number"
           },
           "riskHighFrom": {
             "format": "double",
@@ -1752,18 +1642,30 @@
             "format": "double",
             "type": "number"
           },
-          "tauDays": {
-            "format": "int32",
-            "type": [
-              "null",
-              "integer"
-            ]
-          },
-          "trustHighFrom": {
+          "sMin": {
             "format": "double",
             "type": "number"
           },
-          "trustMediumFrom": {
+          "seed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "textMode": {
+            "$ref": "#/components/schemas/TextMode"
+          },
+          "trustHighN": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "trustHighRatio": {
+            "format": "double",
+            "type": "number"
+          },
+          "trustMediumN": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "trustMediumRatio": {
             "format": "double",
             "type": "number"
           },
@@ -1773,100 +1675,60 @@
           }
         },
         "required": [
-          "tauDays",
-          "kappa",
-          "k",
-          "omega",
-          "kernelMinBandwidth",
-          "nEffMin",
+          "alphaText",
+          "alphaLabels",
+          "alphaArea",
           "nMin",
+          "sMin",
           "wMax",
-          "nominalCoverage",
-          "calibrationWindow",
-          "calibrationMin",
-          "trustHighFrom",
-          "trustMediumFrom",
+          "epsBorder",
+          "nCl",
+          "analogsShown",
           "riskMediumFrom",
           "riskHighFrom",
-          "rhoDefault",
-          "rhoMinGroups",
-          "rhoWindow",
-          "mcRuns",
-          "lambda",
-          "kMinGroup",
-          "minTypeCount",
-          "ridge"
+          "trustHighN",
+          "trustHighRatio",
+          "trustMediumN",
+          "trustMediumRatio",
+          "textMode",
+          "seed",
+          "kMinGroup"
         ],
         "type": "object"
       },
       "ForecastParametersDto": {
         "properties": {
-          "calibrationMin": {
+          "alphaArea": {
+            "format": "double",
+            "type": "number"
+          },
+          "alphaLabels": {
+            "format": "double",
+            "type": "number"
+          },
+          "alphaText": {
+            "format": "double",
+            "type": "number"
+          },
+          "analogsShown": {
             "format": "int32",
             "type": "integer"
           },
-          "calibrationWindow": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "k": {
-            "format": "int32",
-            "type": "integer"
+          "epsBorder": {
+            "format": "double",
+            "type": "number"
           },
           "kMinGroup": {
             "format": "int32",
             "type": "integer"
           },
-          "kappa": {
-            "format": "double",
-            "type": "number"
-          },
-          "kernelMinBandwidth": {
-            "format": "double",
-            "type": "number"
-          },
-          "lambda": {
-            "format": "double",
-            "type": "number"
-          },
-          "mcRuns": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "minTypeCount": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "nEffMin": {
+          "nCl": {
             "format": "int32",
             "type": "integer"
           },
           "nMin": {
             "format": "int32",
             "type": "integer"
-          },
-          "nominalCoverage": {
-            "format": "double",
-            "type": "number"
-          },
-          "omega": {
-            "$ref": "#/components/schemas/OmegaDto"
-          },
-          "rhoDefault": {
-            "format": "double",
-            "type": "number"
-          },
-          "rhoMinGroups": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "rhoWindow": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "ridge": {
-            "format": "double",
-            "type": "number"
           },
           "riskHighFrom": {
             "format": "double",
@@ -1876,18 +1738,30 @@
             "format": "double",
             "type": "number"
           },
-          "tauDays": {
-            "format": "int32",
-            "type": [
-              "null",
-              "integer"
-            ]
-          },
-          "trustHighFrom": {
+          "sMin": {
             "format": "double",
             "type": "number"
           },
-          "trustMediumFrom": {
+          "seed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "textMode": {
+            "$ref": "#/components/schemas/TextMode"
+          },
+          "trustHighN": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "trustHighRatio": {
+            "format": "double",
+            "type": "number"
+          },
+          "trustMediumN": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "trustMediumRatio": {
             "format": "double",
             "type": "number"
           },
@@ -1897,45 +1771,43 @@
           }
         },
         "required": [
-          "tauDays",
-          "kappa",
-          "k",
-          "omega",
-          "kernelMinBandwidth",
-          "nEffMin",
+          "alphaText",
+          "alphaLabels",
+          "alphaArea",
           "nMin",
+          "sMin",
           "wMax",
-          "nominalCoverage",
-          "calibrationWindow",
-          "calibrationMin",
-          "trustHighFrom",
-          "trustMediumFrom",
+          "epsBorder",
+          "nCl",
+          "analogsShown",
           "riskMediumFrom",
           "riskHighFrom",
-          "rhoDefault",
-          "rhoMinGroups",
-          "rhoWindow",
-          "mcRuns",
-          "lambda",
-          "kMinGroup",
-          "minTypeCount",
-          "ridge"
+          "trustHighN",
+          "trustHighRatio",
+          "trustMediumN",
+          "trustMediumRatio",
+          "textMode",
+          "seed",
+          "kMinGroup"
         ],
         "type": "object"
       },
       "ForecastParametersSettingsDto": {
         "properties": {
-          "activeInCurrentEngine": {
-            "additionalProperties": {
-              "type": "boolean"
+          "availableTextModes": {
+            "items": {
+              "type": "string"
             },
-            "type": "object"
+            "type": "array"
           },
           "bounds": {
             "additionalProperties": {
               "$ref": "#/components/schemas/ParameterBoundsDto"
             },
             "type": "object"
+          },
+          "defaultTextMode": {
+            "type": "string"
           },
           "defaults": {
             "additionalProperties": {
@@ -1959,91 +1831,59 @@
               ]
             },
             "type": "object"
+          },
+          "textIndex": {
+            "$ref": "#/components/schemas/TextIndexDto"
+          },
+          "textMode": {
+            "type": "string"
           }
         },
         "required": [
           "engine",
           "parameters",
           "defaults",
-          "activeInCurrentEngine",
-          "bounds"
+          "bounds",
+          "textMode",
+          "defaultTextMode",
+          "availableTextModes",
+          "textIndex"
         ],
         "type": "object"
       },
       "ForecastParametersUpdateDto": {
         "properties": {
-          "activeInCurrentEngine": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+          "alphaArea": {
+            "format": "double",
+            "type": "number"
           },
-          "calibrationMin": {
+          "alphaLabels": {
+            "format": "double",
+            "type": "number"
+          },
+          "alphaText": {
+            "format": "double",
+            "type": "number"
+          },
+          "analogsShown": {
             "format": "int32",
             "type": "integer"
           },
-          "calibrationWindow": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "k": {
-            "format": "int32",
-            "type": "integer"
+          "epsBorder": {
+            "format": "double",
+            "type": "number"
           },
           "kMinGroup": {
             "format": "int32",
             "type": "integer"
           },
-          "kappa": {
-            "format": "double",
-            "type": "number"
-          },
-          "kernelMinBandwidth": {
-            "format": "double",
-            "type": "number"
-          },
-          "lambda": {
-            "format": "double",
-            "type": "number"
-          },
-          "mcRuns": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "minTypeCount": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "nEffMin": {
+          "nCl": {
             "format": "int32",
             "type": "integer"
           },
           "nMin": {
             "format": "int32",
             "type": "integer"
-          },
-          "nominalCoverage": {
-            "format": "double",
-            "type": "number"
-          },
-          "omega": {
-            "$ref": "#/components/schemas/OmegaDto"
-          },
-          "rhoDefault": {
-            "format": "double",
-            "type": "number"
-          },
-          "rhoMinGroups": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "rhoWindow": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "ridge": {
-            "format": "double",
-            "type": "number"
           },
           "riskHighFrom": {
             "format": "double",
@@ -2053,18 +1893,30 @@
             "format": "double",
             "type": "number"
           },
-          "tauDays": {
-            "format": "int32",
-            "type": [
-              "null",
-              "integer"
-            ]
-          },
-          "trustHighFrom": {
+          "sMin": {
             "format": "double",
             "type": "number"
           },
-          "trustMediumFrom": {
+          "seed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "textMode": {
+            "$ref": "#/components/schemas/TextMode"
+          },
+          "trustHighN": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "trustHighRatio": {
+            "format": "double",
+            "type": "number"
+          },
+          "trustMediumN": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "trustMediumRatio": {
             "format": "double",
             "type": "number"
           },
@@ -2073,9 +1925,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "activeInCurrentEngine"
-        ],
         "type": "object"
       },
       "ForecastPreviousDto": {
@@ -2163,6 +2012,7 @@
       "ForecastSource": {
         "enum": [
           "simple",
+          "cluster",
           null
         ],
         "type": "string"
@@ -2174,11 +2024,83 @@
         ],
         "type": "string"
       },
+      "ForecastTextModeDto": {
+        "properties": {
+          "fallbackReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TextFallbackReason"
+              }
+            ]
+          },
+          "requested": {
+            "$ref": "#/components/schemas/TextMode"
+          },
+          "used": {
+            "$ref": "#/components/schemas/TextMode"
+          }
+        },
+        "required": [
+          "requested",
+          "used",
+          "fallbackReason"
+        ],
+        "type": "object"
+      },
+      "HistoricalCoverageDto": {
+        "properties": {
+          "coverage": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "evaluated": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "nominal": {
+            "format": "double",
+            "type": "number"
+          },
+          "refused": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "sampleSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HistoricalCoverageStatus"
+          }
+        },
+        "required": [
+          "status",
+          "sampleSize",
+          "evaluated",
+          "refused",
+          "coverage",
+          "nominal"
+        ],
+        "type": "object"
+      },
+      "HistoricalCoverageStatus": {
+        "enum": [
+          "ok",
+          "insufficientData"
+        ],
+        "type": "string"
+      },
       "IneligibleReason": {
         "enum": [
           "notCompleted",
-          "noHistory",
-          "noInWorkTime",
+          "noCompletedAt",
+          "noTarget",
           "belowMinThreshold",
           "excludedResolution",
           "snapshotInconsistent"
@@ -2203,10 +2125,6 @@
       },
       "IssueDetailsDto": {
         "properties": {
-          "activeMinutes": {
-            "format": "int32",
-            "type": "integer"
-          },
           "completedAt": {
             "format": "date-time",
             "type": "string"
@@ -2233,10 +2151,6 @@
           },
           "descriptionTruncated": {
             "type": "boolean"
-          },
-          "episodes": {
-            "format": "int32",
-            "type": "integer"
           },
           "id": {
             "format": "uuid",
@@ -2267,9 +2181,6 @@
               "string"
             ]
           },
-          "reopened": {
-            "type": "boolean"
-          },
           "resolution": {
             "type": [
               "null",
@@ -2283,11 +2194,19 @@
               "number"
             ]
           },
-          "timeline": {
-            "items": {
-              "$ref": "#/components/schemas/IssueTimelineItemDto"
-            },
-            "type": "array"
+          "targetMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "targetSource": {
+            "$ref": "#/components/schemas/TargetSource"
+          },
+          "timeSpentMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
           },
           "title": {
             "type": "string"
@@ -2309,23 +2228,18 @@
           "complexity",
           "storyPoints",
           "originalEstimateMinutes",
-          "activeMinutes",
-          "episodes",
-          "reopened",
+          "timeSpentMinutes",
+          "targetMinutes",
+          "targetSource",
           "createdAt",
           "completedAt",
           "url",
-          "resolution",
-          "timeline"
+          "resolution"
         ],
         "type": "object"
       },
       "IssueSearchItemDto": {
         "properties": {
-          "activeMinutes": {
-            "format": "int32",
-            "type": "integer"
-          },
           "completedAt": {
             "format": "date-time",
             "type": "string"
@@ -2340,6 +2254,13 @@
           "key": {
             "type": "string"
           },
+          "targetMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "targetSource": {
+            "$ref": "#/components/schemas/TargetSource"
+          },
           "title": {
             "type": "string"
           },
@@ -2353,32 +2274,9 @@
           "title",
           "issueType",
           "completedAt",
-          "activeMinutes",
+          "targetMinutes",
+          "targetSource",
           "url"
-        ],
-        "type": "object"
-      },
-      "IssueTimelineItemDto": {
-        "properties": {
-          "endAt": {
-            "format": "date-time"
-          },
-          "role": {
-            "$ref": "#/components/schemas/StatusRole"
-          },
-          "startAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "statusName": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "statusName",
-          "role",
-          "startAt",
-          "endAt"
         ],
         "type": "object"
       },
@@ -2531,6 +2429,12 @@
       },
       "MetaDto": {
         "properties": {
+          "availableTextModes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "calibration": {
             "$ref": "#/components/schemas/CalibrationInfo"
           },
@@ -2559,16 +2463,13 @@
           "calibration",
           "registrationEnabled",
           "forecastParameterDefaults",
+          "availableTextModes",
           "trackers"
         ],
         "type": "object"
       },
       "NearestIssueDto": {
         "properties": {
-          "activeMinutes": {
-            "format": "int32",
-            "type": "integer"
-          },
           "completedAt": {
             "format": "date-time",
             "type": "string"
@@ -2588,6 +2489,13 @@
             "format": "double",
             "type": "number"
           },
+          "targetMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "targetSource": {
+            "$ref": "#/components/schemas/TargetSource"
+          },
           "title": {
             "type": "string"
           },
@@ -2602,72 +2510,26 @@
           "url",
           "rank",
           "similarity",
-          "activeMinutes",
+          "targetMinutes",
+          "targetSource",
           "completedAt"
         ],
         "type": "object"
       },
-      "Omega": {
+      "NoCompletedAtDto": {
         "properties": {
-          "complexity": {
-            "format": "double",
-            "type": "number"
+          "beforeCreatedCount": {
+            "format": "int32",
+            "type": "integer"
           },
-          "components": {
-            "format": "double",
-            "type": "number"
-          },
-          "labels": {
-            "format": "double",
-            "type": "number"
-          },
-          "text": {
-            "format": "double",
-            "type": "number"
-          },
-          "type": {
-            "format": "double",
-            "type": "number"
+          "count": {
+            "format": "int32",
+            "type": "integer"
           }
         },
         "required": [
-          "type",
-          "labels",
-          "components",
-          "complexity",
-          "text"
-        ],
-        "type": "object"
-      },
-      "OmegaDto": {
-        "properties": {
-          "complexity": {
-            "format": "double",
-            "type": "number"
-          },
-          "components": {
-            "format": "double",
-            "type": "number"
-          },
-          "labels": {
-            "format": "double",
-            "type": "number"
-          },
-          "text": {
-            "format": "double",
-            "type": "number"
-          },
-          "type": {
-            "format": "double",
-            "type": "number"
-          }
-        },
-        "required": [
-          "type",
-          "labels",
-          "components",
-          "complexity",
-          "text"
+          "count",
+          "beforeCreatedCount"
         ],
         "type": "object"
       },
@@ -2808,15 +2670,6 @@
               "null",
               "string"
             ]
-          },
-          "mustNotExceed": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "nullable": {
-            "type": "boolean"
           }
         },
         "required": [
@@ -2824,9 +2677,7 @@
           "max",
           "minExclusive",
           "maxExclusive",
-          "nullable",
-          "mustBeLessThan",
-          "mustNotExceed"
+          "mustBeLessThan"
         ],
         "type": "object"
       },
@@ -2895,9 +2746,6 @@
           "capabilities": {
             "$ref": "#/components/schemas/CapabilitiesDto"
           },
-          "complexityMapping": {
-            "$ref": "#/components/schemas/ComplexityMappingDto"
-          },
           "connectionId": {
             "format": "uuid",
             "type": "string"
@@ -2912,10 +2760,6 @@
             "format": "uuid",
             "type": "string"
           },
-          "mappingVersion": {
-            "format": "int32",
-            "type": "integer"
-          },
           "name": {
             "type": "string"
           },
@@ -2924,9 +2768,6 @@
           },
           "trackerType": {
             "$ref": "#/components/schemas/TrackerType"
-          },
-          "workCalendar": {
-            "$ref": "#/components/schemas/WorkCalendarDto"
           },
           "workDayMinutes": {
             "format": "int32",
@@ -2940,11 +2781,8 @@
           "externalKey",
           "trackerType",
           "workDayMinutes",
-          "workCalendar",
-          "mappingVersion",
           "readiness",
           "forecastParameters",
-          "complexityMapping",
           "capabilities"
         ],
         "type": "object"
@@ -2955,54 +2793,6 @@
           "teamLead"
         ],
         "type": "string"
-      },
-      "ProjectStatusDto": {
-        "properties": {
-          "externalStatusId": {
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "inWorkflow": {
-            "type": "boolean"
-          },
-          "name": {
-            "type": "string"
-          },
-          "position": {
-            "format": "int32",
-            "type": [
-              "null",
-              "integer"
-            ]
-          },
-          "role": {
-            "$ref": "#/components/schemas/StatusRole"
-          },
-          "roleSource": {
-            "$ref": "#/components/schemas/RoleSource"
-          },
-          "suggestedRole": {
-            "$ref": "#/components/schemas/StatusRole"
-          },
-          "trackerCategory": {
-            "$ref": "#/components/schemas/TrackerCategory"
-          }
-        },
-        "required": [
-          "id",
-          "externalStatusId",
-          "name",
-          "trackerCategory",
-          "role",
-          "roleSource",
-          "suggestedRole",
-          "inWorkflow",
-          "position"
-        ],
-        "type": "object"
       },
       "PutTrackerLinkRequest": {
         "properties": {
@@ -3030,12 +2820,16 @@
           "nMin": {
             "format": "int32",
             "type": "integer"
+          },
+          "targetSources": {
+            "$ref": "#/components/schemas/SourceCountsDto"
           }
         },
         "required": [
           "level",
           "eligibleCount",
-          "nMin"
+          "nMin",
+          "targetSources"
         ],
         "type": "object"
       },
@@ -3074,20 +2868,10 @@
               "null",
               "integer"
             ]
-          },
-          "weightHints": {
-            "items": {
-              "$ref": "#/components/schemas/WeightHintRequest"
-            },
-            "type": [
-              "null",
-              "array"
-            ]
           }
         },
         "required": [
           "excluded",
-          "weightHints",
           "forced",
           "userEstimateMinutes"
         ],
@@ -3138,23 +2922,6 @@
         ],
         "type": "string"
       },
-      "RoleSource": {
-        "enum": [
-          "auto",
-          "confirmed"
-        ],
-        "type": "string"
-      },
-      "SimilarityReasonCode": {
-        "enum": [
-          "sameType",
-          "sharedComponent",
-          "sharedLabel",
-          "similarComplexity",
-          "sharedTerms"
-        ],
-        "type": "string"
-      },
       "SnapshotQuality": {
         "enum": [
           "reliable",
@@ -3177,6 +2944,23 @@
         "required": [
           "quality",
           "count"
+        ],
+        "type": "object"
+      },
+      "SourceCountsDto": {
+        "properties": {
+          "estimate": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "worklog": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "worklog",
+          "estimate"
         ],
         "type": "object"
       },
@@ -3206,60 +2990,27 @@
         ],
         "type": "object"
       },
-      "StatusMappingResult": {
-        "properties": {
-          "changed": {
-            "type": "boolean"
-          },
-          "mappingVersion": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "statuses": {
-            "items": {
-              "$ref": "#/components/schemas/ProjectStatusDto"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "mappingVersion",
-          "changed",
-          "statuses"
-        ],
-        "type": "object"
-      },
-      "StatusRole": {
+      "StoryPointsOrigin": {
         "enum": [
-          "inWork",
-          "waiting",
-          "notCounted"
+          "none",
+          "creation",
+          "firstSet"
         ],
         "type": "string"
       },
-      "StatusRoleRequest": {
+      "StoryPointsOriginCountDto": {
         "properties": {
-          "role": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/StatusRole"
-              }
-            ]
+          "eligibleCount": {
+            "format": "int32",
+            "type": "integer"
           },
-          "statusId": {
-            "format": "uuid",
-            "type": [
-              "null",
-              "string"
-            ]
+          "origin": {
+            "$ref": "#/components/schemas/StoryPointsOrigin"
           }
         },
         "required": [
-          "statusId",
-          "role"
+          "origin",
+          "eligibleCount"
         ],
         "type": "object"
       },
@@ -3347,12 +3098,82 @@
         ],
         "type": "string"
       },
-      "TrackerCategory": {
+      "TargetSource": {
         "enum": [
-          "toDo",
-          "inProgress",
-          "done",
-          "unknown"
+          "worklog",
+          "estimate"
+        ],
+        "type": "string"
+      },
+      "TargetSourceCountDto": {
+        "properties": {
+          "completedCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "completedShare": {
+            "format": "double",
+            "type": "number"
+          },
+          "eligibleCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TargetSourceKind"
+          }
+        },
+        "required": [
+          "source",
+          "completedCount",
+          "completedShare",
+          "eligibleCount"
+        ],
+        "type": "object"
+      },
+      "TargetSourceKind": {
+        "enum": [
+          "worklog",
+          "estimate",
+          "none"
+        ],
+        "type": "string"
+      },
+      "TextFallbackReason": {
+        "enum": [
+          "indexIncomplete",
+          "noKey",
+          "apiUnavailable",
+          "invalidResponse",
+          null
+        ],
+        "type": "string"
+      },
+      "TextIndexDto": {
+        "properties": {
+          "eligible": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "extracted": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "extracted",
+          "eligible"
+        ],
+        "type": "object"
+      },
+      "TextMode": {
+        "enum": [
+          "words",
+          "claude"
         ],
         "type": "string"
       },
@@ -3427,6 +3248,9 @@
             "format": "int32",
             "type": "integer"
           },
+          "historicalCoverage": {
+            "$ref": "#/components/schemas/HistoricalCoverageDto"
+          },
           "minAuthors": {
             "format": "int32",
             "type": "integer"
@@ -3459,7 +3283,8 @@
           "overall",
           "overallExcludesHiddenGroups",
           "hiddenGroupCount",
-          "months"
+          "months",
+          "historicalCoverage"
         ],
         "type": "object"
       },
@@ -3561,225 +3386,25 @@
         ],
         "type": "object"
       },
-      "UnconfirmedStatusDto": {
-        "properties": {
-          "issueCount": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "name": {
-            "type": "string"
-          },
-          "role": {
-            "$ref": "#/components/schemas/StatusRole"
-          },
-          "statusId": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "trackerCategory": {
-            "$ref": "#/components/schemas/TrackerCategory"
-          }
-        },
-        "required": [
-          "statusId",
-          "name",
-          "trackerCategory",
-          "role",
-          "issueCount"
-        ],
-        "type": "object"
-      },
-      "UpdateCalendarRequest": {
-        "properties": {
-          "holidays": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "null",
-              "array"
-            ]
-          },
-          "timeZone": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "workDays": {
-            "items": {
-              "format": "int32",
-              "type": "integer"
-            },
-            "type": [
-              "null",
-              "array"
-            ]
-          },
-          "workHours": {
-            "items": {
-              "$ref": "#/components/schemas/WorkHoursRequest"
-            },
-            "type": [
-              "null",
-              "array"
-            ]
-          }
-        },
-        "required": [
-          "timeZone",
-          "workDays",
-          "workHours",
-          "holidays"
-        ],
-        "type": "object"
-      },
-      "UpdateComplexityMappingRequest": {
-        "properties": {
-          "rules": {
-            "items": {
-              "$ref": "#/components/schemas/ComplexityRuleRequest"
-            },
-            "type": [
-              "null",
-              "array"
-            ]
-          }
-        },
-        "required": [
-          "rules"
-        ],
-        "type": "object"
-      },
-      "UpdateStatusMappingRequest": {
-        "properties": {
-          "statuses": {
-            "items": {
-              "$ref": "#/components/schemas/StatusRoleRequest"
-            },
-            "type": [
-              "null",
-              "array"
-            ]
-          }
-        },
-        "required": [
-          "statuses"
-        ],
-        "type": "object"
-      },
-      "WeightHint": {
-        "enum": [
-          "less",
-          "normal",
-          "more"
-        ],
-        "type": "string"
-      },
-      "WeightHintRequest": {
-        "properties": {
-          "hint": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "issueId": {
-            "format": "uuid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "issueId",
-          "hint"
-        ],
-        "type": "object"
-      },
       "WhySimilarDto": {
         "properties": {
-          "code": {
-            "$ref": "#/components/schemas/SimilarityReasonCode"
+          "area": {
+            "format": "double",
+            "type": "number"
           },
-          "value": {
-            "type": [
-              "null",
-              "string"
-            ]
+          "labels": {
+            "format": "double",
+            "type": "number"
+          },
+          "text": {
+            "format": "double",
+            "type": "number"
           }
         },
         "required": [
-          "code",
-          "value"
-        ],
-        "type": "object"
-      },
-      "WorkCalendarDto": {
-        "properties": {
-          "holidays": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "timeZone": {
-            "type": "string"
-          },
-          "workDays": {
-            "items": {
-              "format": "int32",
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          "workHours": {
-            "items": {
-              "$ref": "#/components/schemas/WorkHoursDto"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "timeZone",
-          "workDays",
-          "workHours",
-          "holidays"
-        ],
-        "type": "object"
-      },
-      "WorkHoursDto": {
-        "properties": {
-          "from": {
-            "type": "string"
-          },
-          "to": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "from",
-          "to"
-        ],
-        "type": "object"
-      },
-      "WorkHoursRequest": {
-        "properties": {
-          "from": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "to": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        },
-        "required": [
-          "from",
-          "to"
+          "text",
+          "labels",
+          "area"
         ],
         "type": "object"
       }
@@ -4872,40 +4497,32 @@
             "content": {
               "application/json": {
                 "example": {
+                  "availableTextModes": [
+                    "words"
+                  ],
                   "calibration": {
                     "enabled": false
                   },
-                  "engine": "simple",
+                  "engine": "cluster",
                   "forecastParameterDefaults": {
-                    "calibrationMin": 20,
-                    "calibrationWindow": 60,
-                    "k": 10,
-                    "kMinGroup": 3,
-                    "kappa": 5,
-                    "kernelMinBandwidth": 0.05,
-                    "lambda": 0.3,
-                    "mcRuns": 10000,
-                    "minTypeCount": 3,
-                    "nEffMin": 3,
-                    "nMin": 20,
-                    "nominalCoverage": 0.7,
-                    "omega": {
-                      "complexity": 1,
-                      "components": 1,
-                      "labels": 1,
-                      "text": 2,
-                      "type": 1
-                    },
-                    "rhoDefault": 0.2,
-                    "rhoMinGroups": 5,
-                    "rhoWindow": 150,
-                    "ridge": 0.000000001,
+                    "alphaArea": 0.2,
+                    "alphaLabels": 0.2,
+                    "alphaText": 0.6,
+                    "analogsShown": 10,
+                    "epsBorder": 0.05,
+                    "kMinGroup": 5,
+                    "nCl": 10,
+                    "nMin": 5,
                     "riskHighFrom": 0.6,
                     "riskMediumFrom": 0.3,
-                    "tauDays": 365,
-                    "trustHighFrom": 0.6,
-                    "trustMediumFrom": 0.3,
-                    "wMax": 20
+                    "sMin": 0.2,
+                    "seed": 42,
+                    "textMode": "words",
+                    "trustHighN": 15,
+                    "trustHighRatio": 3,
+                    "trustMediumN": 8,
+                    "trustMediumRatio": 5,
+                    "wMax": 10
                   },
                   "registrationEnabled": true,
                   "trackers": [
@@ -5046,71 +4663,41 @@
                     "supportsLinks": false,
                     "supportsSprints": false
                   },
-                  "complexityMapping": {
-                    "builtAt": null,
-                    "rules": [],
-                    "source": "auto"
-                  },
                   "connectionId": "0192a3f3-2e4f-7a7d-8c51-8c9d0e1f2a34",
                   "externalKey": "DEMO",
                   "forecastParameters": {
-                    "calibrationMin": 20,
-                    "calibrationWindow": 60,
-                    "k": 10,
-                    "kMinGroup": 3,
-                    "kappa": 5,
-                    "kernelMinBandwidth": 0.05,
-                    "lambda": 0.3,
-                    "mcRuns": 10000,
-                    "minTypeCount": 3,
-                    "nEffMin": 3,
-                    "nMin": 20,
-                    "nominalCoverage": 0.7,
-                    "omega": {
-                      "complexity": 1,
-                      "components": 1,
-                      "labels": 1,
-                      "text": 2,
-                      "type": 1
-                    },
-                    "rhoDefault": 0.2,
-                    "rhoMinGroups": 5,
-                    "rhoWindow": 150,
-                    "ridge": 0.000000001,
+                    "alphaArea": 0.2,
+                    "alphaLabels": 0.2,
+                    "alphaText": 0.6,
+                    "analogsShown": 10,
+                    "epsBorder": 0.05,
+                    "kMinGroup": 5,
+                    "nCl": 10,
+                    "nMin": 5,
                     "riskHighFrom": 0.6,
                     "riskMediumFrom": 0.3,
-                    "tauDays": 365,
-                    "trustHighFrom": 0.6,
-                    "trustMediumFrom": 0.3,
-                    "wMax": 20
+                    "sMin": 0.2,
+                    "seed": 42,
+                    "textMode": "words",
+                    "trustHighN": 15,
+                    "trustHighRatio": 3,
+                    "trustMediumN": 8,
+                    "trustMediumRatio": 5,
+                    "wMax": 10
                   },
                   "id": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12",
-                  "mappingVersion": 1,
                   "name": "Demo Shop",
                   "readiness": {
                     "eligibleCount": 0,
                     "level": "red",
-                    "nMin": 20
+                    "nMin": 5,
+                    "targetSources": {
+                      "estimate": 0,
+                      "worklog": 0
+                    }
                   },
                   "trackerType": "fake",
-                  "workCalendar": {
-                    "holidays": [],
-                    "timeZone": "Europe/Kyiv",
-                    "workDays": [
-                      1,
-                      2,
-                      3,
-                      4,
-                      5
-                    ],
-                    "workHours": [
-                      {
-                        "from": "09:00",
-                        "to": "18:00"
-                      }
-                    ]
-                  },
-                  "workDayMinutes": 540
+                  "workDayMinutes": 480
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ProjectDto"
@@ -5322,239 +4909,6 @@
         ]
       }
     },
-    "/api/v1/projects/{id}/calendar": {
-      "put": {
-        "operationId": "updateCalendar",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateCalendarRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectDto"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Only a team lead of the project may do this (`project.team_lead_required`)."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Error (problem details with a stable `code`)."
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "Projects"
-        ]
-      }
-    },
-    "/api/v1/projects/{id}/complexity-mapping": {
-      "put": {
-        "operationId": "updateComplexityMapping",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "example": {
-                "rules": [
-                  {
-                    "from": 0,
-                    "level": 2,
-                    "to": 1
-                  },
-                  {
-                    "from": 2,
-                    "level": 4,
-                    "to": 2
-                  },
-                  {
-                    "from": 5,
-                    "level": 7,
-                    "to": 8
-                  }
-                ]
-              },
-              "schema": {
-                "$ref": "#/components/schemas/UpdateComplexityMappingRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "builtAt": "2026-11-05T09:00:00Z",
-                  "rules": [
-                    {
-                      "from": 0,
-                      "level": 2,
-                      "to": 1
-                    },
-                    {
-                      "from": 2,
-                      "level": 4,
-                      "to": 2
-                    },
-                    {
-                      "from": 5,
-                      "level": 7,
-                      "to": 8
-                    }
-                  ],
-                  "source": "manual",
-                  "version": 2
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ComplexityMappingUpdateDto"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Only a team lead of the project may do this (`project.team_lead_required`)."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Error (problem details with a stable `code`)."
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "Projects"
-        ]
-      }
-    },
     "/api/v1/projects/{id}/data-quality": {
       "get": {
         "operationId": "getDataQuality",
@@ -5606,7 +4960,7 @@
                     },
                     {
                       "count": 12,
-                      "reason": "noInWorkTime"
+                      "reason": "noTarget"
                     },
                     {
                       "count": 4,
@@ -5618,11 +4972,18 @@
                     "kind": "full",
                     "status": "succeeded"
                   },
-                  "rawHistoryCoverage": 1.0,
+                  "noCompletedAt": {
+                    "beforeCreatedCount": 0,
+                    "count": 0
+                  },
                   "readiness": {
                     "eligibleCount": 640,
                     "level": "green",
-                    "nMin": 20
+                    "nMin": 20,
+                    "targetSources": {
+                      "estimate": 240,
+                      "worklog": 400
+                    }
                   },
                   "snapshotQuality": [
                     {
@@ -5643,13 +5004,38 @@
                     }
                   ],
                   "staleIssueCount": 0,
-                  "unconfirmedStatuses": [
+                  "storyPointsOrigins": [
                     {
-                      "issueCount": 25,
-                      "name": "In Testing",
-                      "role": "notCounted",
-                      "statusId": "0192a3f4-3f54-7fc2-9106-3b4c5d6e7f89",
-                      "trackerCategory": "unknown"
+                      "eligibleCount": 540,
+                      "origin": "creation"
+                    },
+                    {
+                      "eligibleCount": 40,
+                      "origin": "firstSet"
+                    },
+                    {
+                      "eligibleCount": 60,
+                      "origin": "none"
+                    }
+                  ],
+                  "targetSources": [
+                    {
+                      "completedCount": 444,
+                      "completedShare": 0.634,
+                      "eligibleCount": 400,
+                      "source": "worklog"
+                    },
+                    {
+                      "completedCount": 244,
+                      "completedShare": 0.349,
+                      "eligibleCount": 240,
+                      "source": "estimate"
+                    },
+                    {
+                      "completedCount": 12,
+                      "completedShare": 0.017,
+                      "eligibleCount": 0,
+                      "source": "none"
                     }
                   ]
                 },
@@ -5832,75 +5218,68 @@
             "content": {
               "application/json": {
                 "example": {
-                  "activeInCurrentEngine": {
-                    "calibrationMin": false,
-                    "k": true,
-                    "omega.text": true,
-                    "tauDays": false,
-                    "trustMediumFrom": false
-                  },
+                  "availableTextModes": [
+                    "words"
+                  ],
                   "bounds": {
-                    "calibrationMin": {
-                      "max": 1000,
-                      "maxExclusive": false,
-                      "min": 5,
-                      "minExclusive": false,
-                      "mustBeLessThan": null,
-                      "mustNotExceed": "calibrationWindow",
-                      "nullable": false
-                    },
-                    "k": {
-                      "max": 50,
-                      "maxExclusive": false,
-                      "min": 3,
-                      "minExclusive": false,
-                      "mustBeLessThan": null,
-                      "mustNotExceed": null,
-                      "nullable": false
-                    },
-                    "omega.text": {
-                      "max": 10,
+                    "alphaText": {
+                      "max": 1,
                       "maxExclusive": false,
                       "min": 0,
                       "minExclusive": false,
-                      "mustBeLessThan": null,
-                      "mustNotExceed": null,
-                      "nullable": false
+                      "mustBeLessThan": null
                     },
-                    "tauDays": {
-                      "max": 3650,
+                    "nMin": {
+                      "max": 500,
                       "maxExclusive": false,
-                      "min": 7,
+                      "min": 3,
                       "minExclusive": false,
-                      "mustBeLessThan": null,
-                      "mustNotExceed": null,
-                      "nullable": true
+                      "mustBeLessThan": null
                     },
-                    "trustMediumFrom": {
+                    "riskMediumFrom": {
                       "max": 1,
                       "maxExclusive": true,
                       "min": 0,
                       "minExclusive": true,
-                      "mustBeLessThan": "trustHighFrom",
-                      "mustNotExceed": null,
-                      "nullable": false
+                      "mustBeLessThan": "riskHighFrom"
+                    },
+                    "sMin": {
+                      "max": 1,
+                      "maxExclusive": false,
+                      "min": 0,
+                      "minExclusive": false,
+                      "mustBeLessThan": null
+                    },
+                    "seed": {
+                      "max": 9007199254740991,
+                      "maxExclusive": false,
+                      "min": -9007199254740991,
+                      "minExclusive": false,
+                      "mustBeLessThan": null
                     }
                   },
+                  "defaultTextMode": "words",
                   "defaults": {
-                    "calibrationMin": 20,
-                    "k": 10,
-                    "omega.text": 2,
-                    "tauDays": 365,
-                    "trustMediumFrom": 0.3
+                    "alphaText": 0.6,
+                    "nMin": 5,
+                    "riskMediumFrom": 0.3,
+                    "sMin": 0.2,
+                    "seed": 42
                   },
-                  "engine": "simple",
+                  "engine": "cluster",
                   "parameters": {
-                    "calibrationMin": 20,
-                    "k": 5,
-                    "omega.text": 3,
-                    "tauDays": null,
-                    "trustMediumFrom": 0.3
-                  }
+                    "alphaText": 0.6,
+                    "nMin": 8,
+                    "riskMediumFrom": 0.3,
+                    "sMin": 0.2,
+                    "seed": 42
+                  },
+                  "textIndex": {
+                    "eligible": 640,
+                    "extracted": 0,
+                    "mode": "words"
+                  },
+                  "textMode": "words"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ForecastParametersSettingsDto"
@@ -5976,11 +5355,9 @@
           "content": {
             "application/json": {
               "example": {
-                "k": 5,
-                "omega": {
-                  "text": 3
-                },
-                "tauDays": null
+                "alphaLabels": 0.3,
+                "alphaText": 0.5,
+                "nMin": 8
               },
               "schema": {
                 "oneOf": [
@@ -6000,43 +5377,24 @@
             "content": {
               "application/json": {
                 "example": {
-                  "activeInCurrentEngine": [
-                    "k",
-                    "nMin",
-                    "wMax",
-                    "omega",
-                    "riskMediumFrom",
-                    "riskHighFrom"
-                  ],
-                  "calibrationMin": 20,
-                  "calibrationWindow": 60,
-                  "k": 5,
-                  "kMinGroup": 3,
-                  "kappa": 5,
-                  "kernelMinBandwidth": 0.05,
-                  "lambda": 0.3,
-                  "mcRuns": 10000,
-                  "minTypeCount": 3,
-                  "nEffMin": 3,
-                  "nMin": 20,
-                  "nominalCoverage": 0.7,
-                  "omega": {
-                    "complexity": 1,
-                    "components": 1,
-                    "labels": 1,
-                    "text": 3,
-                    "type": 1
-                  },
-                  "rhoDefault": 0.2,
-                  "rhoMinGroups": 5,
-                  "rhoWindow": 150,
-                  "ridge": 0.000000001,
+                  "alphaArea": 0.2,
+                  "alphaLabels": 0.2,
+                  "alphaText": 0.6,
+                  "analogsShown": 10,
+                  "epsBorder": 0.05,
+                  "kMinGroup": 5,
+                  "nCl": 10,
+                  "nMin": 5,
                   "riskHighFrom": 0.6,
                   "riskMediumFrom": 0.3,
-                  "tauDays": null,
-                  "trustHighFrom": 0.6,
-                  "trustMediumFrom": 0.3,
-                  "wMax": 20
+                  "sMin": 0.2,
+                  "seed": 42,
+                  "textMode": "words",
+                  "trustHighN": 15,
+                  "trustHighRatio": 3,
+                  "trustMediumN": 8,
+                  "trustMediumRatio": 5,
+                  "wMax": 10
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ForecastParametersUpdateDto"
@@ -6054,227 +5412,6 @@
               }
             },
             "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Only a team lead of the project may do this (`project.team_lead_required`)."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Error (problem details with a stable `code`)."
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "Projects"
-        ]
-      }
-    },
-    "/api/v1/projects/{id}/status-mapping": {
-      "put": {
-        "operationId": "updateStatusMapping",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateStatusMappingRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StatusMappingResult"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Only a team lead of the project may do this (`project.team_lead_required`)."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Error (problem details with a stable `code`)."
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "Projects"
-        ]
-      }
-    },
-    "/api/v1/projects/{id}/statuses": {
-      "get": {
-        "operationId": "listProjectStatuses",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "example": [
-                  {
-                    "externalStatusId": "1",
-                    "id": "0192a3f4-3f50-7b8e-9d62-9d0e1f2a3b45",
-                    "inWorkflow": true,
-                    "name": "To Do",
-                    "position": 1,
-                    "role": "notCounted",
-                    "roleSource": "auto",
-                    "suggestedRole": "notCounted",
-                    "trackerCategory": "toDo"
-                  },
-                  {
-                    "externalStatusId": "2",
-                    "id": "0192a3f4-3f51-7c9f-8e73-0e1f2a3b4c56",
-                    "inWorkflow": true,
-                    "name": "In Progress",
-                    "position": 2,
-                    "role": "inWork",
-                    "roleSource": "auto",
-                    "suggestedRole": "inWork",
-                    "trackerCategory": "inProgress"
-                  },
-                  {
-                    "externalStatusId": "3",
-                    "id": "0192a3f4-3f52-7da0-9f84-1f2a3b4c5d67",
-                    "inWorkflow": true,
-                    "name": "Code Review",
-                    "position": 3,
-                    "role": "waiting",
-                    "roleSource": "auto",
-                    "suggestedRole": "waiting",
-                    "trackerCategory": "inProgress"
-                  },
-                  {
-                    "externalStatusId": "6",
-                    "id": "0192a3f4-3f53-7eb1-8095-2a3b4c5d6e78",
-                    "inWorkflow": true,
-                    "name": "Done",
-                    "position": 6,
-                    "role": "notCounted",
-                    "roleSource": "auto",
-                    "suggestedRole": "notCounted",
-                    "trackerCategory": "done"
-                  }
-                ],
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ProjectStatusDto"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "OK"
           },
           "401": {
             "content": {
@@ -6863,6 +6000,106 @@
         ]
       }
     },
+    "/api/v1/projects/{projectId}/forecast-input-options": {
+      "get": {
+        "operationId": "getForecastInputOptions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "components": [
+                    {
+                      "count": 53,
+                      "name": "auth"
+                    },
+                    {
+                      "count": 51,
+                      "name": "export"
+                    }
+                  ],
+                  "labels": [
+                    {
+                      "count": 140,
+                      "name": "backend"
+                    },
+                    {
+                      "count": 96,
+                      "name": "ui"
+                    }
+                  ],
+                  "types": [
+                    {
+                      "eligibleCount": 320,
+                      "forecastable": true,
+                      "name": "story"
+                    },
+                    {
+                      "eligibleCount": 3,
+                      "forecastable": false,
+                      "name": "epic"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ForecastInputOptionsDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ForecastInputOptions"
+        ]
+      }
+    },
     "/api/v1/projects/{projectId}/forecasts": {
       "get": {
         "operationId": "listForecasts",
@@ -6978,7 +6215,7 @@
         ]
       },
       "post": {
-        "description": "Makes a forecast for a new issue: P15-P50-P85 of active minutes, confidence, the risk of exceeding userEstimateMinutes and the analogs with the reasons they are similar. When the history is too thin or too scattered the answer is still successful: status is abstained and abstain says why (tooFewIssues, spreadTooLarge, noHistory). A forecast is private to its author.",
+        "description": "Makes a forecast for a new issue: P15-P50-P85 of minutes, confidence, the risk of exceeding userEstimateMinutes and the analogs: the completed issues of the same type in the cluster of similar tasks the new one belongs to. issueType is required. When the history is too thin, too far or too scattered the answer is still successful: status is abstained and abstain says why (noHistory, tooFewIssues, noSimilar, spreadTooLarge). A forecast is private to its author.",
         "operationId": "createForecast",
         "parameters": [
           {
@@ -6995,7 +6232,6 @@
           "content": {
             "application/json": {
               "example": {
-                "complexity": 5,
                 "components": [
                   "export"
                 ],
@@ -7023,36 +6259,42 @@
                     "summary": "Too little history: a refusal is a successful answer",
                     "value": {
                       "abstain": {
+                        "analogCount": 3,
                         "nearest": [
                           {
-                            "activeMinutes": 360,
                             "completedAt": "2026-03-01T12:00:00Z",
                             "issueId": "0192a3f7-6c85-7236-8bea-7f8a9b0c1d23",
                             "key": "SMALL-4",
                             "rank": 1,
-                            "similarity": 0.8333333333333334,
+                            "similarity": 0.83,
+                            "targetMinutes": 360,
+                            "targetSource": "worklog",
                             "title": "Export the list to CSV",
                             "url": "https://demo.fake.local/browse/SMALL-4"
                           }
                         ],
+                        "nearestSources": {
+                          "estimate": 0,
+                          "worklog": 1
+                        },
                         "reason": "tooFewIssues",
-                        "requiredIssueCount": 20,
-                        "usableIssueCount": 12
+                        "requiredIssueCount": 5
+                      },
+                      "actual": null,
+                      "actualStatus": "notLinked",
+                      "actualUnavailableReason": null,
+                      "analogCount": 3,
+                      "analogSources": {
+                        "estimate": 0,
+                        "worklog": 0
                       },
                       "analogs": [],
                       "asOf": "2026-11-05T09:31:00Z",
-                      "breakdown": null,
-                      "calibration": {
-                        "applied": false,
-                        "qHat": null,
-                        "sampleSize": null
-                      },
+                      "cluster": null,
                       "confidence": null,
                       "createdAt": "2026-11-05T09:31:00Z",
-                      "effectiveAnalogCount": 0,
                       "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a91",
                       "input": {
-                        "complexity": 5,
                         "components": [
                           "export"
                         ],
@@ -7065,9 +6307,10 @@
                         "userEstimateMinutes": 300
                       },
                       "linkedExternalKey": null,
+                      "linkedIssue": null,
                       "model": {
-                        "engine": "simple",
-                        "version": "simple-1.0"
+                        "engine": "cluster",
+                        "version": "cluster-1.0"
                       },
                       "nominalCoverage": 0.7,
                       "p15Minutes": null,
@@ -7079,121 +6322,82 @@
                       "risk": null,
                       "source": null,
                       "status": "abstained",
-                      "updatedAt": "2026-11-05T09:31:00Z",
-                      "z": null
+                      "textMode": {
+                        "fallbackReason": null,
+                        "requested": "words",
+                        "used": "words"
+                      },
+                      "updatedAt": "2026-11-05T09:31:00Z"
                     }
                   },
                   "ok": {
                     "summary": "A forecast with analogs",
                     "value": {
                       "abstain": null,
+                      "actual": null,
+                      "actualStatus": "notLinked",
+                      "actualUnavailableReason": null,
+                      "analogCount": 17,
+                      "analogSources": {
+                        "estimate": 2,
+                        "worklog": 15
+                      },
                       "analogs": [
                         {
-                          "activeMinutes": 396,
                           "addedManually": false,
                           "completedAt": "2026-03-06T12:00:00Z",
-                          "contribution": {
-                            "complexity": 0.018518518518518517,
-                            "components": 0.0,
-                            "labels": 0.0,
-                            "text": 0.055555555555555546,
-                            "type": 0.0
-                          },
-                          "distance": 0.07407407407407406,
                           "excluded": false,
                           "exclusionNote": null,
                           "exclusionReason": null,
-                          "hint": "normal",
                           "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01",
                           "issueType": "story",
                           "key": "DEMO-123",
                           "originalEstimateMinutes": 316,
                           "rank": 1,
-                          "similarity": 0.9259259259259259,
+                          "similarity": 0.93,
+                          "targetMinutes": 396,
+                          "targetSource": "worklog",
                           "title": "Export report to CSV fails for large files",
                           "url": "https://demo.fake.local/browse/DEMO-123",
-                          "weight": 0.11008020128951093,
-                          "whySimilar": [
-                            {
-                              "code": "sameType",
-                              "value": null
-                            },
-                            {
-                              "code": "sharedComponent",
-                              "value": "export"
-                            },
-                            {
-                              "code": "sharedLabel",
-                              "value": "excel"
-                            },
-                            {
-                              "code": "similarComplexity",
-                              "value": "4"
-                            },
-                            {
-                              "code": "sharedTerms",
-                              "value": "export,files,large,report"
-                            }
-                          ]
+                          "whySimilar": {
+                            "area": 1.0,
+                            "labels": 1.0,
+                            "text": 0.91
+                          }
                         },
                         {
-                          "activeMinutes": 324,
                           "addedManually": false,
                           "completedAt": "2026-02-22T12:00:00Z",
-                          "contribution": {
-                            "complexity": 0.018518518518518517,
-                            "components": 0.0,
-                            "labels": 0.0,
-                            "text": 0.055555555555555546,
-                            "type": 0.0
-                          },
-                          "distance": 0.07407407407407406,
                           "excluded": false,
                           "exclusionNote": null,
                           "exclusionReason": null,
-                          "hint": "normal",
                           "issueId": "0192a3f7-6c84-7125-9ad9-6e7f8a9b0c12",
                           "issueType": "story",
                           "key": "DEMO-98",
                           "originalEstimateMinutes": 259,
                           "rank": 2,
-                          "similarity": 0.9259259259259259,
+                          "similarity": 0.88,
+                          "targetMinutes": 324,
+                          "targetSource": "estimate",
                           "title": "Export of the sales report is slow",
                           "url": "https://demo.fake.local/browse/DEMO-98",
-                          "weight": 0.11008020128951093,
-                          "whySimilar": [
-                            {
-                              "code": "sameType",
-                              "value": null
-                            },
-                            {
-                              "code": "sharedComponent",
-                              "value": "export"
-                            },
-                            {
-                              "code": "sharedLabel",
-                              "value": "excel"
-                            },
-                            {
-                              "code": "similarComplexity",
-                              "value": "6"
-                            }
-                          ]
+                          "whySimilar": {
+                            "area": 1.0,
+                            "labels": 1.0,
+                            "text": 0.82
+                          }
                         }
                       ],
                       "asOf": "2026-11-05T09:30:00Z",
-                      "breakdown": null,
-                      "calibration": {
-                        "applied": false,
-                        "qHat": null,
-                        "sampleSize": null
+                      "cluster": {
+                        "merged": false,
+                        "similarity": 0.71,
+                        "size": 19
                       },
                       "confidence": "high",
                       "createdAt": "2026-11-05T09:30:00Z",
-                      "effectiveAnalogCount": 9.970960420075132,
                       "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90",
                       "input": {
-                        "complexity": 5,
                         "components": [
                           "export"
                         ],
@@ -7206,9 +6410,10 @@
                         "userEstimateMinutes": 300
                       },
                       "linkedExternalKey": null,
+                      "linkedIssue": null,
                       "model": {
-                        "engine": "simple",
-                        "version": "simple-1.0"
+                        "engine": "cluster",
+                        "version": "cluster-1.0"
                       },
                       "nominalCoverage": 0.7,
                       "p15Minutes": 306,
@@ -7218,13 +6423,17 @@
                       "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12",
                       "revision": 1,
                       "risk": {
-                        "exceedProbability": 0.9999999999999999,
+                        "exceedProbability": 0.6,
                         "level": "high"
                       },
-                      "source": "simple",
+                      "source": "cluster",
                       "status": "ok",
-                      "updatedAt": "2026-11-05T09:30:00Z",
-                      "z": null
+                      "textMode": {
+                        "fallbackReason": null,
+                        "requested": "words",
+                        "used": "words"
+                      },
+                      "updatedAt": "2026-11-05T09:30:00Z"
                     }
                   }
                 },
@@ -7335,93 +6544,70 @@
               "application/json": {
                 "example": {
                   "abstain": null,
+                  "actual": null,
+                  "actualStatus": "notLinked",
+                  "actualUnavailableReason": null,
+                  "analogCount": 16,
+                  "analogSources": {
+                    "estimate": 2,
+                    "worklog": 14
+                  },
                   "analogs": [
                     {
-                      "activeMinutes": 396,
                       "addedManually": false,
                       "completedAt": "2026-03-06T12:00:00Z",
-                      "contribution": {
-                        "complexity": 0.018518518518518517,
-                        "components": 0.0,
-                        "labels": 0.0,
-                        "text": 0.055555555555555546,
-                        "type": 0.0
-                      },
-                      "distance": 0.07407407407407406,
                       "excluded": true,
                       "exclusionNote": "one-off migration",
                       "exclusionReason": "otherTechnology",
-                      "hint": "normal",
                       "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01",
                       "issueType": "story",
                       "key": "DEMO-123",
                       "originalEstimateMinutes": 316,
                       "rank": 1,
-                      "similarity": 0.9259259259259259,
+                      "similarity": 0.93,
+                      "targetMinutes": 396,
+                      "targetSource": "worklog",
                       "title": "Export report to CSV fails for large files",
                       "url": "https://demo.fake.local/browse/DEMO-123",
-                      "weight": 0.0,
-                      "whySimilar": [
-                        {
-                          "code": "sameType",
-                          "value": null
-                        },
-                        {
-                          "code": "sharedComponent",
-                          "value": "export"
-                        }
-                      ]
+                      "whySimilar": {
+                        "area": 1.0,
+                        "labels": 1.0,
+                        "text": 0.91
+                      }
                     },
                     {
-                      "activeMinutes": 324,
                       "addedManually": false,
                       "completedAt": "2026-02-22T12:00:00Z",
-                      "contribution": {
-                        "complexity": 0.018518518518518517,
-                        "components": 0.0,
-                        "labels": 0.0,
-                        "text": 0.055555555555555546,
-                        "type": 0.0
-                      },
-                      "distance": 0.07407407407407406,
                       "excluded": false,
                       "exclusionNote": null,
                       "exclusionReason": null,
-                      "hint": "more",
                       "issueId": "0192a3f7-6c84-7125-9ad9-6e7f8a9b0c12",
                       "issueType": "story",
                       "key": "DEMO-98",
                       "originalEstimateMinutes": 259,
                       "rank": 2,
-                      "similarity": 0.9259259259259259,
+                      "similarity": 0.88,
+                      "targetMinutes": 324,
+                      "targetSource": "estimate",
                       "title": "Export of the sales report is slow",
                       "url": "https://demo.fake.local/browse/DEMO-98",
-                      "weight": 0.2,
-                      "whySimilar": [
-                        {
-                          "code": "sameType",
-                          "value": null
-                        },
-                        {
-                          "code": "sharedComponent",
-                          "value": "export"
-                        }
-                      ]
+                      "whySimilar": {
+                        "area": 1.0,
+                        "labels": 1.0,
+                        "text": 0.82
+                      }
                     }
                   ],
                   "asOf": "2026-11-05T09:30:00Z",
-                  "breakdown": null,
-                  "calibration": {
-                    "applied": false,
-                    "qHat": null,
-                    "sampleSize": null
+                  "cluster": {
+                    "merged": false,
+                    "similarity": 0.71,
+                    "size": 19
                   },
                   "confidence": "high",
                   "createdAt": "2026-11-05T09:30:00Z",
-                  "effectiveAnalogCount": 9.969366855584054,
                   "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90",
                   "input": {
-                    "complexity": 5,
                     "components": [
                       "export"
                     ],
@@ -7434,33 +6620,38 @@
                     "userEstimateMinutes": 240
                   },
                   "linkedExternalKey": null,
+                  "linkedIssue": null,
                   "model": {
-                    "engine": "simple",
-                    "version": "simple-1.0"
+                    "engine": "cluster",
+                    "version": "cluster-1.0"
                   },
                   "nominalCoverage": 0.7,
-                  "p15Minutes": 306,
+                  "p15Minutes": 300,
                   "p50Minutes": 342,
                   "p85Minutes": 397,
                   "previous": {
-                    "exceedProbability": 0.9999999999999999,
+                    "exceedProbability": 0.6,
                     "p15Minutes": 306,
                     "p50Minutes": 351,
                     "p85Minutes": 413,
                     "revision": 1,
                     "riskLevel": "high",
-                    "source": "simple"
+                    "source": "cluster"
                   },
                   "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12",
                   "revision": 2,
                   "risk": {
-                    "exceedProbability": 1.0,
+                    "exceedProbability": 0.8125,
                     "level": "high"
                   },
-                  "source": "simple",
+                  "source": "cluster",
                   "status": "ok",
-                  "updatedAt": "2026-11-05T09:34:00Z",
-                  "z": null
+                  "textMode": {
+                    "fallbackReason": null,
+                    "requested": "words",
+                    "used": "words"
+                  },
+                  "updatedAt": "2026-11-05T09:34:00Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ForecastDto"
@@ -7693,7 +6884,7 @@
     },
     "/api/v1/projects/{projectId}/forecasts/{forecastId}/recalculate": {
       "post": {
-        "description": "Calculates the forecast again from what the user did to the analogs: excluded, weightHints, forced (issues of their own) and userEstimateMinutes. The body is the complete state of those actions, not a change: send the state you want; a missing list is empty, so an empty body cancels all earlier actions. The result is a new revision whose previous holds the numbers it replaced. It uses the parameters and the moment (asOf) of the original forecast with the current history. Known limitation: when the recalculation ends in a refusal (status abstained) the actions are not stored, only the nearest issues are; keep the state on the client and send it again to change it. Unknown ids in excluded and weightHints are ignored; forced ids must be in the history (not_found) and completed before asOf (completed_after_as_of).",
+        "description": "Calculates the forecast again from what the user did to the analogs: excluded, forced (issues of their own) and userEstimateMinutes. The body is the complete state of those actions, not a change: send the state you want; a missing list is empty, so an empty body cancels all earlier actions. The result is a new revision whose previous holds the numbers it replaced. It uses the parameters and the moment (asOf) of the original forecast with the current history. Known limitation: when the recalculation ends in a refusal (status abstained) the actions are not stored, only the nearest issues are; keep the state on the client and send it again to change it. Unknown ids in excluded are ignored; forced ids must be in the history (not_found) and completed before asOf (completed_after_as_of).",
         "operationId": "recalculateForecast",
         "parameters": [
           {
@@ -7727,13 +6918,7 @@
                   }
                 ],
                 "forced": [],
-                "userEstimateMinutes": 240,
-                "weightHints": [
-                  {
-                    "hint": "more",
-                    "issueId": "0192a3f7-6c84-7125-9ad9-6e7f8a9b0c12"
-                  }
-                ]
+                "userEstimateMinutes": 240
               },
               "schema": {
                 "$ref": "#/components/schemas/RecalculateForecastRequest"
@@ -7748,93 +6933,70 @@
               "application/json": {
                 "example": {
                   "abstain": null,
+                  "actual": null,
+                  "actualStatus": "notLinked",
+                  "actualUnavailableReason": null,
+                  "analogCount": 16,
+                  "analogSources": {
+                    "estimate": 2,
+                    "worklog": 14
+                  },
                   "analogs": [
                     {
-                      "activeMinutes": 396,
                       "addedManually": false,
                       "completedAt": "2026-03-06T12:00:00Z",
-                      "contribution": {
-                        "complexity": 0.018518518518518517,
-                        "components": 0.0,
-                        "labels": 0.0,
-                        "text": 0.055555555555555546,
-                        "type": 0.0
-                      },
-                      "distance": 0.07407407407407406,
                       "excluded": true,
                       "exclusionNote": "one-off migration",
                       "exclusionReason": "otherTechnology",
-                      "hint": "normal",
                       "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01",
                       "issueType": "story",
                       "key": "DEMO-123",
                       "originalEstimateMinutes": 316,
                       "rank": 1,
-                      "similarity": 0.9259259259259259,
+                      "similarity": 0.93,
+                      "targetMinutes": 396,
+                      "targetSource": "worklog",
                       "title": "Export report to CSV fails for large files",
                       "url": "https://demo.fake.local/browse/DEMO-123",
-                      "weight": 0.0,
-                      "whySimilar": [
-                        {
-                          "code": "sameType",
-                          "value": null
-                        },
-                        {
-                          "code": "sharedComponent",
-                          "value": "export"
-                        }
-                      ]
+                      "whySimilar": {
+                        "area": 1.0,
+                        "labels": 1.0,
+                        "text": 0.91
+                      }
                     },
                     {
-                      "activeMinutes": 324,
                       "addedManually": false,
                       "completedAt": "2026-02-22T12:00:00Z",
-                      "contribution": {
-                        "complexity": 0.018518518518518517,
-                        "components": 0.0,
-                        "labels": 0.0,
-                        "text": 0.055555555555555546,
-                        "type": 0.0
-                      },
-                      "distance": 0.07407407407407406,
                       "excluded": false,
                       "exclusionNote": null,
                       "exclusionReason": null,
-                      "hint": "more",
                       "issueId": "0192a3f7-6c84-7125-9ad9-6e7f8a9b0c12",
                       "issueType": "story",
                       "key": "DEMO-98",
                       "originalEstimateMinutes": 259,
                       "rank": 2,
-                      "similarity": 0.9259259259259259,
+                      "similarity": 0.88,
+                      "targetMinutes": 324,
+                      "targetSource": "estimate",
                       "title": "Export of the sales report is slow",
                       "url": "https://demo.fake.local/browse/DEMO-98",
-                      "weight": 0.2,
-                      "whySimilar": [
-                        {
-                          "code": "sameType",
-                          "value": null
-                        },
-                        {
-                          "code": "sharedComponent",
-                          "value": "export"
-                        }
-                      ]
+                      "whySimilar": {
+                        "area": 1.0,
+                        "labels": 1.0,
+                        "text": 0.82
+                      }
                     }
                   ],
                   "asOf": "2026-11-05T09:30:00Z",
-                  "breakdown": null,
-                  "calibration": {
-                    "applied": false,
-                    "qHat": null,
-                    "sampleSize": null
+                  "cluster": {
+                    "merged": false,
+                    "similarity": 0.71,
+                    "size": 19
                   },
                   "confidence": "high",
                   "createdAt": "2026-11-05T09:30:00Z",
-                  "effectiveAnalogCount": 9.969366855584054,
                   "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90",
                   "input": {
-                    "complexity": 5,
                     "components": [
                       "export"
                     ],
@@ -7847,33 +7009,38 @@
                     "userEstimateMinutes": 240
                   },
                   "linkedExternalKey": null,
+                  "linkedIssue": null,
                   "model": {
-                    "engine": "simple",
-                    "version": "simple-1.0"
+                    "engine": "cluster",
+                    "version": "cluster-1.0"
                   },
                   "nominalCoverage": 0.7,
-                  "p15Minutes": 306,
+                  "p15Minutes": 300,
                   "p50Minutes": 342,
                   "p85Minutes": 397,
                   "previous": {
-                    "exceedProbability": 0.9999999999999999,
+                    "exceedProbability": 0.6,
                     "p15Minutes": 306,
                     "p50Minutes": 351,
                     "p85Minutes": 413,
                     "revision": 1,
                     "riskLevel": "high",
-                    "source": "simple"
+                    "source": "cluster"
                   },
                   "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12",
                   "revision": 2,
                   "risk": {
-                    "exceedProbability": 1.0,
+                    "exceedProbability": 0.8125,
                     "level": "high"
                   },
-                  "source": "simple",
+                  "source": "cluster",
                   "status": "ok",
-                  "updatedAt": "2026-11-05T09:34:00Z",
-                  "z": null
+                  "textMode": {
+                    "fallbackReason": null,
+                    "requested": "words",
+                    "used": "words"
+                  },
+                  "updatedAt": "2026-11-05T09:34:00Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ForecastDto"
@@ -7989,11 +7156,12 @@
               "application/json": {
                 "example": [
                   {
-                    "activeMinutes": 396,
                     "completedAt": "2026-03-06T12:00:00Z",
                     "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01",
                     "issueType": "story",
                     "key": "DEMO-123",
+                    "targetMinutes": 396,
+                    "targetSource": "worklog",
                     "title": "Export report to CSV fails for large files",
                     "url": "https://demo.fake.local/browse/DEMO-123"
                   }
@@ -8097,7 +7265,6 @@
             "content": {
               "application/json": {
                 "example": {
-                  "activeMinutes": 396,
                   "completedAt": "2026-03-06T12:00:00Z",
                   "complexity": 4,
                   "components": [
@@ -8106,7 +7273,6 @@
                   "createdAt": "2026-02-20T09:00:00Z",
                   "description": "The export stops after 10 000 rows.",
                   "descriptionTruncated": false,
-                  "episodes": 1,
                   "id": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01",
                   "issueType": "story",
                   "key": "DEMO-123",
@@ -8115,29 +7281,11 @@
                   ],
                   "originalEstimateMinutes": 316,
                   "priority": "Medium",
-                  "reopened": false,
                   "resolution": "Done",
                   "storyPoints": 5,
-                  "timeline": [
-                    {
-                      "endAt": "2026-02-24T10:00:00Z",
-                      "role": "notCounted",
-                      "startAt": "2026-02-20T09:00:00Z",
-                      "statusName": "To Do"
-                    },
-                    {
-                      "endAt": "2026-03-06T12:00:00Z",
-                      "role": "inWork",
-                      "startAt": "2026-02-24T10:00:00Z",
-                      "statusName": "In Progress"
-                    },
-                    {
-                      "endAt": null,
-                      "role": "notCounted",
-                      "startAt": "2026-03-06T12:00:00Z",
-                      "statusName": "Done"
-                    }
-                  ],
+                  "targetMinutes": 396,
+                  "targetSource": "worklog",
+                  "timeSpentMinutes": 396,
                   "title": "Export report to CSV fails for large files",
                   "url": "https://demo.fake.local/browse/DEMO-123"
                 },
@@ -8913,6 +8061,9 @@
     },
     {
       "name": "Connections"
+    },
+    {
+      "name": "ForecastInputOptions"
     },
     {
       "name": "Forecasts"

@@ -14,8 +14,15 @@ namespace Planner.WebApi.Controllers;
 [AllowAnonymous]
 [EnableRateLimiting(RateLimitPolicies.Auth)]
 [Route("auth")]
-public sealed class AuthController(RefreshCookie refreshCookie) : ApiControllerBase
+public sealed class AuthController : ApiControllerBase
 {
+    private readonly RefreshCookie _refreshCookie;
+
+    public AuthController(RefreshCookie refreshCookie)
+    {
+        _refreshCookie = refreshCookie;
+    }
+
     [HttpPost("register", Name = "register")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status201Created)]
     public async Task<IActionResult> Register(
@@ -45,11 +52,11 @@ public sealed class AuthController(RefreshCookie refreshCookie) : ApiControllerB
         [FromServices] ICommandHandler<RefreshCommand, AuthResult> handler,
         CancellationToken ct)
     {
-        var result = await handler.HandleAsync(new RefreshCommand(refreshCookie.Read(Request)), ct);
+        var result = await handler.HandleAsync(new RefreshCommand(_refreshCookie.Read(Request)), ct);
         if (result.IsFailure)
         {
             // Whatever went wrong, the cookie is useless now.
-            refreshCookie.Clear(Response);
+            _refreshCookie.Clear(Response);
             return result.Error!.ToProblem(HttpContext);
         }
 
@@ -63,8 +70,8 @@ public sealed class AuthController(RefreshCookie refreshCookie) : ApiControllerB
         [FromServices] ICommandHandler<LogoutCommand, Unit> handler,
         CancellationToken ct)
     {
-        await handler.HandleAsync(new LogoutCommand(refreshCookie.Read(Request)), ct);
-        refreshCookie.Clear(Response);
+        await handler.HandleAsync(new LogoutCommand(_refreshCookie.Read(Request)), ct);
+        _refreshCookie.Clear(Response);
         return NoContent();
     }
 
@@ -76,7 +83,7 @@ public sealed class AuthController(RefreshCookie refreshCookie) : ApiControllerB
         }
 
         var auth = result.Value;
-        refreshCookie.Append(Response, auth.RefreshToken, auth.RefreshExpiresAt);
+        _refreshCookie.Append(Response, auth.RefreshToken, auth.RefreshExpiresAt);
 
         return StatusCode(successStatus, new AuthResponse(
             auth.AccessToken,

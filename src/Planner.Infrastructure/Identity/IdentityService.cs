@@ -12,19 +12,30 @@ namespace Planner.Infrastructure.Identity;
 /// Users on top of ASP.NET Identity (core only: no roles, no sign-in manager, no cookies). Identity saves its own changes,
 /// so the failed-attempt counter survives a failed login. Nothing here logs a password, an email or a hash.
 /// </summary>
-public sealed partial class IdentityService(
-    UserManager<ApplicationUser> users,
-    TimeProvider timeProvider,
-    ILogger<IdentityService> logger) : IIdentityService
+public sealed partial class IdentityService : IIdentityService
 {
     public const string EmailTakenCode = "auth.email_taken";
     public const string InvalidCredentialsCode = "auth.invalid_credentials";
     public const string LockedOutCode = "auth.locked_out";
 
-    private static readonly PasswordHasher<ApplicationUser> Hasher = new();
+    private static readonly PasswordHasher<ApplicationUser> _hasher = new();
 
     // A real hash computed once, so that "no such user" costs the same as "wrong password".
-    private static readonly Lazy<string> DummyHash = new(() => Hasher.HashPassword(new ApplicationUser(), "dummy-password-for-timing"));
+    private static readonly Lazy<string> _dummyHash = new(() => _hasher.HashPassword(new ApplicationUser(), "dummy-password-for-timing"));
+
+    private readonly UserManager<ApplicationUser> _users;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<IdentityService> _logger;
+
+    public IdentityService(
+        UserManager<ApplicationUser> users,
+        TimeProvider timeProvider,
+        ILogger<IdentityService> logger)
+    {
+        _users = users;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
 
     public async Task<Result<UserInfo>> CreateUserAsync(string email, string password, string displayName, CancellationToken ct)
     {
@@ -35,13 +46,13 @@ public sealed partial class IdentityService(
             Email = email,
             DisplayName = displayName,
             IsActive = true,
-            CreatedAt = timeProvider.GetUtcNow(),
+            CreatedAt = _timeProvider.GetUtcNow(),
         };
 
         IdentityResult created;
         try
         {
-            created = await users.CreateAsync(user, password);
+            created = await _users.CreateAsync(user, password);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
@@ -54,19 +65,19 @@ public sealed partial class IdentityService(
 
     public async Task<Result<UserInfo>> CheckPasswordAsync(string email, string password, CancellationToken ct)
     {
-        var user = await users.FindByEmailAsync(email);
+        var user = await _users.FindByEmailAsync(email);
         if (user is null)
         {
-            Hasher.VerifyHashedPassword(new ApplicationUser(), DummyHash.Value, password);
+            _hasher.VerifyHashedPassword(new ApplicationUser(), _dummyHash.Value, password);
             return Error.Unauthorized(InvalidCredentialsCode);
         }
 
-        if (await users.IsLockedOutAsync(user))
+        if (await _users.IsLockedOutAsync(user))
         {
             return Error.Forbidden(LockedOutCode);
         }
 
-        var passwordMatches = await users.CheckPasswordAsync(user, password);
+        var passwordMatches = await _users.CheckPasswordAsync(user, password);
         if (!user.IsActive)
         {
             // Same answer and same cost as a wrong password; a disabled account does not count failed attempts.
@@ -75,25 +86,25 @@ public sealed partial class IdentityService(
 
         if (!passwordMatches)
         {
-            await users.AccessFailedAsync(user);
+            await _users.AccessFailedAsync(user);
             return Error.Unauthorized(InvalidCredentialsCode);
         }
 
-        await users.ResetAccessFailedCountAsync(user);
-        user.LastLoginAt = timeProvider.GetUtcNow();
-        await users.UpdateAsync(user);
+        await _users.ResetAccessFailedCountAsync(user);
+        user.LastLoginAt = _timeProvider.GetUtcNow();
+        await _users.UpdateAsync(user);
         return ToInfo(user);
     }
 
     public async Task<UserInfo?> FindByIdAsync(Guid id, CancellationToken ct)
     {
-        var user = await users.FindByIdAsync(id.ToString());
+        var user = await _users.FindByIdAsync(id.ToString());
         return user is null ? null : ToInfo(user);
     }
 
     public async Task<UserInfo?> FindByEmailAsync(string normalizedEmail, CancellationToken ct)
     {
-        var user = await users.FindByEmailAsync(normalizedEmail);
+        var user = await _users.FindByEmailAsync(normalizedEmail);
         return user is null ? null : ToInfo(user);
     }
 
@@ -105,7 +116,7 @@ public sealed partial class IdentityService(
         }
 
         var wanted = ids.ToArray();
-        var found = await users.Users
+        var found = await _users.Users
             .AsNoTracking()
             .Where(user => wanted.Contains(user.Id))
             .ToListAsync(ct);
@@ -139,7 +150,7 @@ public sealed partial class IdentityService(
         }
 
         // Only the Identity error codes are logged: their descriptions can contain the email.
-        LogUnexpectedFailure(logger, string.Join(", ", codes));
+        LogUnexpectedFailure(_logger, string.Join(", ", codes));
         return Error.Unexpected("unexpected");
     }
 

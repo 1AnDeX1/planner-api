@@ -45,9 +45,8 @@ public class IssueHistoryTests
             () => issue.ExternalId.ShouldBe("10001"),
             () => issue.Key.ShouldBe("DEMO-1"),
             () => issue.Changes.ShouldBeEmpty(),
-            () => issue.InitialStatus.ShouldBe(new TrackerStatusRef("1", "To Do")),
-            () => issue.CurrentStatus.ShouldBe(new TrackerStatusRef("1", "To Do")),
-            () => issue.CurrentStatusCategory.ShouldBe(TrackerCategory.ToDo),
+            () => issue.IsDone.ShouldBeFalse(),
+            () => issue.CompletedAt.ShouldBeNull(),
             () => issue.StoryPoints.ShouldBe(3m),
             () => issue.InitialStoryPoints.ShouldBe(3m),
             () => issue.OriginalEstimateMinutes.ShouldBe(120),
@@ -66,17 +65,12 @@ public class IssueHistoryTests
 
         var issue = (await LoadAll(harness, stub, "10002")).Single();
 
-        issue.Changes.Where(change => change.Field == TrackerFields.Status).Select(change => (change.FromId, change.From, change.ToId, change.To))
-            .ShouldBe([("1", "To Do", "2", "In Progress"), ("2", "In Progress", "3", "Code Review"), ("3", "Code Review", "6", "Done")]);
         issue.Changes.Select(change => (change.Field, change.AuthorId)).ShouldBe(
         [
-            ("status", Olena),
             ("assignee", Olena),
-            ("status", Olena),
             ("storyPoints", Olena),
-            ("status", Bot),
         ]);
-        issue.Changes[^1].At.ShouldBe(new DateTimeOffset(2026, 3, 4, 9, 0, 0, TimeSpan.Zero), "the epoch form of 'created' is read too");
+        issue.Changes[^1].At.ShouldBe(new DateTimeOffset(2026, 3, 3, 10, 30, 0, TimeSpan.Zero));
         issue.Changes.Single(change => change.Field == TrackerFields.Assignee).ShouldSatisfyAllConditions(
             change => change.ToId.ShouldBe(Olena),
             change => change.To.ShouldBeNull("the name Jira sends along is dropped"),
@@ -86,7 +80,6 @@ public class IssueHistoryTests
             change => change.From.ShouldBe("5"),
             change => change.To.ShouldBe("8"));
         issue.ShouldSatisfyAllConditions(
-            () => issue.InitialStatus.ShouldBe(new TrackerStatusRef("1", "To Do")),
             () => issue.InitialStoryPoints.ShouldBe(5m),
             () => issue.StoryPoints.ShouldBe(8m),
             () => issue.InitialAssigneeId.ShouldBeNull("the first assignee change comes from nobody; the assignee field of the issue is not looked at"),
@@ -114,8 +107,7 @@ public class IssueHistoryTests
         var issue = (await LoadAll(harness, stub, "10003")).Single();
 
         issue.Key.ShouldBe("NEW-7");
-        issue.InitialStatus.ShouldBe(new TrackerStatusRef("20", "Backlog (old project)"));
-        issue.Changes.Select(change => (change.Field, change.FromId, change.ToId)).ShouldBe([("status", "20", "21"), ("status", "21", "6")]);
+        issue.Changes.ShouldBeEmpty("moves between statuses are not followed");
         issue.SnapshotQuality.ShouldBe(SnapshotQuality.Reliable, "the edit of the key is not a followed field, and the chain is whole");
     }
 
@@ -127,8 +119,8 @@ public class IssueHistoryTests
 
         var issue = (await LoadAll(harness, stub, "10004")).Single();
 
-        issue.Changes.Select(change => (change.FromId, change.ToId)).ShouldBe([("1", "2"), ("2", "6"), ("6", "2"), ("2", "6")]);
-        issue.CurrentStatusCategory.ShouldBe(TrackerCategory.Done);
+        issue.Changes.ShouldBeEmpty("moves between statuses are not followed");
+        issue.IsDone.ShouldBeTrue();
     }
 
     [Fact]
@@ -139,7 +131,7 @@ public class IssueHistoryTests
 
         var issue = (await LoadAll(harness, stub, "10005")).Single();
 
-        issue.Changes.Select(change => (change.ToId, change.To)).ShouldContain(("99", "Legacy QA"));
+        issue.Changes.ShouldNotContain(change => change.ToId == "99");
         issue.SnapshotQuality.ShouldBe(SnapshotQuality.Reliable);
     }
 
@@ -193,7 +185,7 @@ public class IssueHistoryTests
 
         var issues = await LoadAll(harness, stub, "10001", "10002");
 
-        issues.Single(issue => issue.Key == "DEMO-2").Changes.Select(change => change.Field).ShouldBe(["status", "assignee"]);
+        issues.Single(issue => issue.Key == "DEMO-2").Changes.Select(change => change.Field).ShouldBe(["assignee"]);
         issues.Single(issue => issue.Key == "DEMO-1").Changes.ShouldBeEmpty("an issue that has gone has no history");
         stub.Count("GET", "/rest/api/3/issue/10002/changelog").ShouldBe(2);
     }
@@ -322,7 +314,7 @@ public class IssueHistoryTests
         var result = await harness.Adapter.GetIssueByKeyAsync(Harness.Connection(stub.Url), "DEMO", " demo-2 ", Ct);
 
         result.Value!.Key.ShouldBe("DEMO-2");
-        result.Value.Changes.Count.ShouldBe(5);
+        result.Value.Changes.Count.ShouldBe(2);
     }
 
     [Fact]
@@ -364,7 +356,7 @@ public class IssueHistoryTests
     // ---- Story points (test 12)
 
     [Fact]
-    public async Task StoryPointsField_IsFoundByName_AndUsedInBothRequests_TheHistoryAskingForExactlyTenFields()
+    public async Task StoryPointsField_IsFoundByName_AndUsedInBothRequests_TheHistoryAskingForTheSevenFollowedFields()
     {
         using var stub = FullStub();
         using var harness = Harness.Create();
@@ -376,9 +368,14 @@ public class IssueHistoryTests
         var fieldIds = BodyOf(stub, "/rest/api/3/changelog/bulkfetch")["fieldIds"]!.AsArray().Select(node => node!.GetValue<string>()).ToList();
         fields.ShouldContain("customfield_10016", "the estimate is preferred to the older 'Story Points' (customfield_10024)");
         fields.ShouldNotContain("customfield_10024");
-        fieldIds.Count.ShouldBe(10);
+        fields.ShouldContain("timespent");
+        fields.ShouldContain("timeoriginalestimate");
+        fields.ShouldContain("resolutiondate");
+        fields.ShouldContain("statuscategorychangedate");
+        fields.ShouldNotContain(field => field.Contains("worklog", StringComparison.OrdinalIgnoreCase) || field.StartsWith("aggregate", StringComparison.OrdinalIgnoreCase));
+        fieldIds.Count.ShouldBe(7);
         fieldIds.ShouldContain("customfield_10016");
-        fieldIds.ShouldBe(["status", "assignee", "summary", "description", "labels", "components", "issuetype", "priority", "resolution", "customfield_10016"]);
+        fieldIds.ShouldBe(["assignee", "summary", "description", "labels", "components", "issuetype", "customfield_10016"]);
     }
 
     [Fact]
@@ -404,7 +401,7 @@ public class IssueHistoryTests
         issue.StoryPoints.ShouldBeNull();
         issue.InitialStoryPoints.ShouldBeNull();
         issue.Changes.ShouldNotContain(change => change.Field == TrackerFields.StoryPoints, "without the field the history is not asked for it, and an item that arrives anyway is not Story Points");
-        BodyOf(stub, "/rest/api/3/changelog/bulkfetch")["fieldIds"]!.AsArray().Count.ShouldBe(9);
+        BodyOf(stub, "/rest/api/3/changelog/bulkfetch")["fieldIds"]!.AsArray().Count.ShouldBe(6);
         BodyOf(stub, "/rest/api/3/issue/bulkfetch")["fields"]!.AsArray().Select(node => node!.GetValue<string>()).ShouldNotContain(field => field.StartsWith("customfield_", StringComparison.Ordinal));
     }
 

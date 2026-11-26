@@ -59,8 +59,15 @@ public sealed class UnsafeProductionApiFactory : PlannerApiFactory
     };
 }
 
-public class SecurityHeadersAndLimitsTests(PlannerApiFactory factory) : IClassFixture<PlannerApiFactory>
+public class SecurityHeadersAndLimitsTests : IClassFixture<PlannerApiFactory>
 {
+    private readonly PlannerApiFactory _factory;
+
+    public SecurityHeadersAndLimitsTests(PlannerApiFactory factory)
+    {
+        _factory = factory;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static void ShouldHaveSecurityHeaders(HttpResponseMessage response)
@@ -80,7 +87,7 @@ public class SecurityHeadersAndLimitsTests(PlannerApiFactory factory) : IClassFi
     [InlineData("/api/v1/test-errors/throw", 500)]
     public async Task EveryAnswer_CarriesTheSecurityHeaders_ErrorsIncluded(string path, int status)
     {
-        var response = await factory.CreateClient().GetAsync(path, Ct);
+        var response = await _factory.CreateClient().GetAsync(path, Ct);
 
         ((int)response.StatusCode).ShouldBe(status);
         ShouldHaveSecurityHeaders(response);
@@ -108,7 +115,7 @@ public class SecurityHeadersAndLimitsTests(PlannerApiFactory factory) : IClassFi
     [Fact]
     public async Task PersonalAnswers_AreNotStored_OthersAreNot_Marked()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var personal = await client.GetAsync("/api/v1/me", Ct);
         personal.Headers.CacheControl!.NoStore.ShouldBeTrue("the refusal of a personal endpoint is not to be cached either");
@@ -122,7 +129,7 @@ public class SecurityHeadersAndLimitsTests(PlannerApiFactory factory) : IClassFi
     [Fact]
     public async Task CreateForecast_ABodyOf300KB_Gets413WithTheCode_BeforeAnythingIsRead()
     {
-        var response = await factory.CreateClient().PostAsync($"/api/v1/projects/{Guid.NewGuid()}/forecasts", Json(300 * 1024), Ct);
+        var response = await _factory.CreateClient().PostAsync($"/api/v1/projects/{Guid.NewGuid()}/forecasts", Json(300 * 1024), Ct);
 
         response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
         using var problem = await response.ReadJsonAsync();
@@ -134,7 +141,7 @@ public class SecurityHeadersAndLimitsTests(PlannerApiFactory factory) : IClassFi
     [Fact]
     public async Task CreateForecast_ABodyOf200KB_IsNotTooLarge()
     {
-        var response = await factory.CreateClient().PostAsync($"/api/v1/projects/{Guid.NewGuid()}/forecasts", Json(200 * 1024), Ct);
+        var response = await _factory.CreateClient().PostAsync($"/api/v1/projects/{Guid.NewGuid()}/forecasts", Json(200 * 1024), Ct);
 
         // Not signed in, so 401: the body was not what stopped it.
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -143,7 +150,7 @@ public class SecurityHeadersAndLimitsTests(PlannerApiFactory factory) : IClassFi
     [Fact]
     public async Task OtherEndpoints_AcceptUpTo1024KB_AndRefuseMore()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         (await client.PostAsync("/api/v1/auth/login", Json(1000 * 1024), Ct)).StatusCode.ShouldNotBe(HttpStatusCode.RequestEntityTooLarge);
 
@@ -154,15 +161,26 @@ public class SecurityHeadersAndLimitsTests(PlannerApiFactory factory) : IClassFi
     }
 }
 
-public class ProductionHostTests(ProductionApiFactory production, ProductionWithFakeTrackerApiFactory withFakeTracker)
+public class ProductionHostTests
     : IClassFixture<ProductionApiFactory>, IClassFixture<ProductionWithFakeTrackerApiFactory>
 {
+    private readonly ProductionApiFactory _production;
+    private readonly ProductionWithFakeTrackerApiFactory _withFakeTracker;
+
+    public ProductionHostTests(
+        ProductionApiFactory production,
+        ProductionWithFakeTrackerApiFactory withFakeTracker)
+    {
+        _production = production;
+        _withFakeTracker = withFakeTracker;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task AValidProductionConfiguration_Starts_AndAnswers()
     {
-        var response = await production.CreateClient().GetAsync("/api/v1/system/ping", Ct);
+        var response = await _production.CreateClient().GetAsync("/api/v1/system/ping", Ct);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
@@ -170,7 +188,7 @@ public class ProductionHostTests(ProductionApiFactory production, ProductionWith
     [Fact]
     public async Task OpenApiAndSwaggerAreNotPublished_InProduction()
     {
-        var client = production.CreateClient();
+        var client = _production.CreateClient();
 
         // Nothing is mapped there; to an anonymous caller the fallback policy answers 401 before a 404 could, which discloses nothing either.
         foreach (var path in new[] { "/openapi/planner.v1.json", "/swagger", "/swagger/index.html" })
@@ -182,8 +200,8 @@ public class ProductionHostTests(ProductionApiFactory production, ProductionWith
     [Fact]
     public async Task Hsts_IsSentOverHttps_InProduction_ButNotOverHttp()
     {
-        var https = production.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://planner.example") });
-        var http = production.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("http://planner.example") });
+        var https = _production.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://planner.example") });
+        var http = _production.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("http://planner.example") });
 
         (await https.GetAsync("/api/v1/system/ping", Ct)).Headers.Contains("Strict-Transport-Security").ShouldBeTrue();
         (await http.GetAsync("/api/v1/system/ping", Ct)).Headers.Contains("Strict-Transport-Security").ShouldBeFalse();
@@ -201,12 +219,12 @@ public class ProductionHostTests(ProductionApiFactory production, ProductionWith
     [Fact]
     public async Task TheDemoTracker_InProduction_IsOnlyAWarning()
     {
-        var mark = withFakeTracker.Logs.Mark();
+        var mark = _withFakeTracker.Logs.Mark();
 
-        var response = await withFakeTracker.CreateClient().GetAsync("/api/v1/system/ping", Ct);
+        var response = await _withFakeTracker.CreateClient().GetAsync("/api/v1/system/ping", Ct);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        withFakeTracker.Logs.EventsSince(mark).ShouldContain(
+        _withFakeTracker.Logs.EventsSince(mark).ShouldContain(
             logEvent => logEvent.Level == Serilog.Events.LogEventLevel.Warning && logEvent.Rendered.Contains("Trackers:EnableFake", StringComparison.Ordinal));
     }
 

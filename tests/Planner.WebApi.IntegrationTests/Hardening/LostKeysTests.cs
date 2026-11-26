@@ -7,7 +7,13 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 namespace Planner.WebApi.IntegrationTests.Hardening;
 
 /// <summary>An application over a copy of a database, with a key ring of its own: what the stored credentials say to it is noise.</summary>
-public sealed class KeylessApiFactory(Func<string> database) : SyncApiFactory(database);
+public sealed class KeylessApiFactory : SyncApiFactory
+{
+    public KeylessApiFactory(Func<string> database)
+        : base(database)
+    {
+    }
+}
 
 /// <summary>
 /// The Data Protection keys that encrypted the credentials of a tracker connection are gone (a volume lost, a restore from a dump without

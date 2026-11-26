@@ -14,28 +14,27 @@ public class PredictionFeedbackTests
     private static readonly DateTimeOffset Later = Now.AddDays(3);
     private static readonly Guid ProjectId = Guid.CreateVersion7();
     private static readonly Guid Author = Guid.CreateVersion7();
-    private static readonly SimpleForecastEngine Engine = new(SimpleEngineSettings.Default);
     private static readonly ForecastParameters Parameters = ForecastParameters.Default with { NMin = 5 };
 
     private static readonly PredictionInput Input = new(
-        "Export of reports to Excel", "Large projects", "story", ["export"], ["excel"], 5, 300);
+        "Export of reports to Excel", "Large projects", "story", ["export"], ["excel"], 300);
 
-    private static List<HistoricalIssue> History(int count = 25)
+    private static List<HistoricalIssue> History(int count = 9)
         => [.. Enumerable.Range(0, count).Select(i => Issue(
-            $"P-{i:000}", "story", ["export"], ["excel"], 5, ["export", "report", $"w{i}"], daysBeforeAsOf: 2 + i, activeMinutes: 200 + (i * 10), estimate: 180 + i))];
+            $"P-{i:000}", "story", ["export"], ["excel"], ["export", "report", $"w{i}"], daysBeforeAsOf: 2 + i, minutes: 200 + (i * 10), estimate: 180 + i))];
 
     private static Prediction OkPrediction(int? estimate = 300)
     {
-        var request = Request("story", ["export"], ["excel"], 5, ["export", "report"], estimate);
-        var result = Engine.Run(request, Snapshot(History()), Parameters);
+        var request = Request("story", ["export"], ["excel"], ["export", "report"], estimate: estimate);
+        var result = Run(request, History(), Parameters);
         result.Status.ShouldBe(ForecastStatus.Ok);
         return Prediction.Create(ProjectId, Author, Input with { UserEstimateMinutes = estimate }, Parameters, 1, AsOf, result, new Dictionary<Guid, ExclusionInfo>(), Now);
     }
 
     private static Prediction AbstainedPrediction()
     {
-        var request = Request("story", ["export"], ["excel"], 5, ["export", "report"], 300);
-        var result = Engine.Run(request, Snapshot(History()), Parameters with { NMin = 500 });
+        var request = Request("story", ["export"], ["excel"], ["export", "report"], estimate: 300);
+        var result = Run(request, History(), Parameters with { NMin = 500 });
         result.Status.ShouldBe(ForecastStatus.Abstained);
         return Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, result, new Dictionary<Guid, ExclusionInfo>(), Now);
     }
@@ -49,7 +48,7 @@ public class PredictionFeedbackTests
 
         prediction.LinkedExternalKey.ShouldBeNull();
         prediction.LinkedIssueId.ShouldBeNull();
-        prediction.ActualActiveMinutes.ShouldBeNull();
+        prediction.ActualEffortMinutes.ShouldBeNull();
         prediction.ActualFilledAt.ShouldBeNull();
         prediction.WithinRange.ShouldBeNull();
         prediction.ActualToP50.ShouldBeNull();
@@ -163,7 +162,7 @@ public class PredictionFeedbackTests
 
         Should.Throw<DomainException>(() => prediction.ApplyActual(300, Later));
 
-        prediction.ActualActiveMinutes.ShouldBeNull();
+        prediction.ActualEffortMinutes.ShouldBeNull();
     }
 
     [Fact]
@@ -182,11 +181,11 @@ public class PredictionFeedbackTests
         prediction.LinkTo("DEMO-1", null, Later);
 
         prediction.ApplyActual(410, Later);
-        prediction.ActualActiveMinutes.ShouldBe(410);
+        prediction.ActualEffortMinutes.ShouldBe(410);
         prediction.ActualFilledAt.ShouldBe(Later.ToUniversalTime());
 
         prediction.ApplyActual(380, Later.AddDays(1));
-        prediction.ActualActiveMinutes.ShouldBe(380);
+        prediction.ActualEffortMinutes.ShouldBe(380);
         prediction.ActualFilledAt.ShouldBe(Later.AddDays(1).ToUniversalTime());
     }
 
@@ -199,7 +198,7 @@ public class PredictionFeedbackTests
 
         prediction.ClearActual();
 
-        prediction.ActualActiveMinutes.ShouldBeNull();
+        prediction.ActualEffortMinutes.ShouldBeNull();
         prediction.ActualFilledAt.ShouldBeNull();
         prediction.LinkedExternalKey.ShouldBe("DEMO-1");
         prediction.WithinRange.ShouldBeNull();
@@ -268,7 +267,7 @@ public class PredictionFeedbackTests
         prediction.LinkTo("DEMO-1", null, Later);
         prediction.ApplyActual(410, Later);
 
-        prediction.ActualActiveMinutes.ShouldBe(410);
+        prediction.ActualEffortMinutes.ShouldBe(410);
         prediction.WithinRange.ShouldBeNull();
         prediction.ActualToP50.ShouldBeNull();
         prediction.ActualToUserEstimate!.Value.ShouldBe(410.0 / 300.0, 1e-12);
@@ -291,13 +290,13 @@ public class PredictionFeedbackTests
         var prediction = OkPrediction();
         prediction.LinkTo("DEMO-1", Guid.CreateVersion7(), Later);
         prediction.ApplyActual(410, Later);
-        var request = Request("story", ["export"], ["excel"], 5, ["export", "report"], 250);
-        var result = Engine.Run(request, Snapshot(History()), Parameters);
+        var request = Request("story", ["export"], ["excel"], ["export", "report"], estimate: 250);
+        var result = Run(request, History(), Parameters);
 
         prediction.Recalculate(Input with { UserEstimateMinutes = 250 }, 2, result, new Dictionary<Guid, ExclusionInfo>(), Later.AddDays(1));
 
         prediction.LinkedExternalKey.ShouldBe("DEMO-1");
-        prediction.ActualActiveMinutes.ShouldBe(410);
+        prediction.ActualEffortMinutes.ShouldBe(410);
         prediction.ActualToUserEstimate!.Value.ShouldBe(410.0 / 250.0, 1e-12);
     }
 }

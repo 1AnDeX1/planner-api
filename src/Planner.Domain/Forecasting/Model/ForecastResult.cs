@@ -1,51 +1,45 @@
+using Planner.Domain.Issues;
+
 namespace Planner.Domain.Forecasting.Model;
 
-/// <summary>One reason an analog is similar; <see cref="Value"/> is the shared component, label, terms or the complexity of the analog.</summary>
-public sealed record SimilarityReason(SimilarityReasonCode Code, string? Value);
+/// <summary>The cosines of the three blocks between the new issue and an analog; a block that is empty on either side gives 0.</summary>
+public sealed record BlockSimilarity(double Text, double Labels, double Area);
 
-/// <summary>How much each feature added to the distance (they add up to it); null when the feature was skipped.</summary>
-public sealed record FeatureContribution(double? Type, double? Labels, double? Components, double? Complexity, double? Text);
-
-/// <summary>An analog of the forecast, including the ones the user excluded (weight 0).</summary>
+/// <summary>An analog of the forecast, including the ones the user excluded (they do not count).</summary>
 public sealed record AnalogResult(
     Guid IssueId,
     int Rank,
-    double Distance,
     double Similarity,
-    double Weight,
+    BlockSimilarity WhySimilar,
     bool Excluded,
     bool AddedManually,
-    WeightHint Hint,
-    int ActiveMinutes,
+    int TargetMinutes,
     int? OriginalEstimateMinutes,
     DateTimeOffset CompletedAt,
-    IReadOnlyList<SimilarityReason> WhySimilar,
-    FeatureContribution Contribution);
+    TargetSource TargetSource = TargetSource.Worklog);
 
-/// <summary>One of the nearest issues, shown with a refusal.</summary>
+/// <summary>One of the nearest issues of the type, shown with a refusal.</summary>
 public sealed record NearestIssue(
     Guid IssueId,
     int Rank,
-    double Distance,
     double Similarity,
-    int ActiveMinutes,
+    int TargetMinutes,
     int? OriginalEstimateMinutes,
-    DateTimeOffset CompletedAt);
+    DateTimeOffset CompletedAt,
+    TargetSource TargetSource = TargetSource.Worklog);
 
 public sealed record RiskAssessment(double ExceedProbability, RiskLevel Level);
 
-// Fields for the real engine of a later plan. They are declared now so that the shape of ForecastResult does not change;
-// the primitive engine leaves them empty.
-public sealed record MethodEstimate(double P50Minutes, double Sigma, double? NEff);
-
-public sealed record ForecastBreakdown(MethodEstimate MethodA, MethodEstimate? MethodB, double Kappa, double? TauDays);
-
-public sealed record CalibrationInfo(bool Applied, double? QHat, int? SampleSize);
+/// <summary>The cluster the issue was assigned to: its size, the cosine to its centre, and whether the two nearest clusters were merged.</summary>
+public sealed record ClusterInfo(int Size, double Similarity, bool Merged);
 
 /// <summary>
-/// The answer of an engine. For a refusal (<see cref="ForecastStatus.Abstained"/>) there are no percentiles, source, confidence or
-/// risk and no analogs; <see cref="Nearest"/> lists up to 5 issues for <c>TooFewIssues</c> and <c>SpreadTooLarge</c>.
+/// The answer of an engine. For a refusal (<see cref="ForecastStatus.Abstained"/>) there are no percentiles, confidence, risk, cluster
+/// or analogs; <see cref="Nearest"/> lists up to 5 issues for <c>TooFewIssues</c>.
 /// </summary>
+/// <param name="AnalogCount">The issues the percentiles are made of (the cluster minus the excluded plus the added); 0 when there was no cluster.</param>
+/// <param name="TextModeUsed">The space the text was compared in; the fallback reason (if any) is added by the caller that chose the model.</param>
+/// <param name="Concepts">The concepts of the new issue, when the model is in the mode <c>claude</c>.</param>
 public sealed record ForecastResult(
     ForecastStatus Status,
     AbstainReason? AbstainReason,
@@ -54,15 +48,14 @@ public sealed record ForecastResult(
     int? P85Minutes,
     ForecastSource? Source,
     Confidence? Confidence,
-    double? Z,
-    double EffectiveAnalogCount,
-    double? MeanSimilarity,
     RiskAssessment? Risk,
-    int UsableIssueCount,
+    int AnalogCount,
+    ClusterInfo? Cluster,
+    TextMode TextModeUsed,
+    TextFallbackReason? TextFallback,
+    IReadOnlyList<string>? Concepts,
     IReadOnlyList<AnalogResult> Analogs,
     IReadOnlyList<NearestIssue> Nearest,
-    ForecastBreakdown? Breakdown,
-    CalibrationInfo Calibration,
     string Engine,
     string ModelVersion,
     double NominalCoverage);

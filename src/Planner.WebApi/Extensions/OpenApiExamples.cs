@@ -12,41 +12,37 @@ internal static class OpenApiExamples
 {
     private const string Json = "application/json";
 
-    // The numbers are those of the reference scenario ok_typical (tests/fixtures/simple), cut down to two analogs.
+    // A forecast from the cluster method (plan 14): the numbers are made up but consistent (nine analogs of the cluster, P15 / P50 / P85 of their times).
     private const string ForecastOkJson =
         """
         { "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90", "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12",
           "revision": 1, "createdAt": "2026-11-05T09:30:00Z", "updatedAt": "2026-11-05T09:30:00Z",
           "input": { "title": "Export reports to Excel for large projects", "description": "Reports of big projects time out.", "issueType": "story",
-                     "components": ["export"], "labels": ["excel"], "complexity": 5, "userEstimateMinutes": 300 },
+                     "components": ["export"], "labels": ["excel"], "userEstimateMinutes": 300 },
           "status": "ok",
           "p15Minutes": 306, "p50Minutes": 351, "p85Minutes": 413,
-          "source": "simple", "confidence": "high", "z": null,
-          "risk": { "exceedProbability": 0.9999999999999999, "level": "high" },
-          "effectiveAnalogCount": 9.970960420075132,
-          "calibration": { "applied": false, "qHat": null, "sampleSize": null },
-          "breakdown": null,
-          "model": { "engine": "simple", "version": "simple-1.0" },
+          "source": "cluster", "confidence": "high",
+          "risk": { "exceedProbability": 0.6, "level": "high" },
+          "analogCount": 17,
+          "cluster": { "size": 19, "similarity": 0.71, "merged": false },
+          "textMode": { "requested": "words", "used": "words", "fallbackReason": null },
+          "model": { "engine": "cluster", "version": "cluster-1.0" },
           "asOf": "2026-11-05T09:30:00Z", "nominalCoverage": 0.7,
           "analogs": [
             { "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01", "key": "DEMO-123", "title": "Export report to CSV fails for large files",
               "url": "https://demo.fake.local/browse/DEMO-123", "issueType": "story",
-              "rank": 1, "distance": 0.07407407407407406, "similarity": 0.9259259259259259, "weight": 0.11008020128951093,
-              "activeMinutes": 396, "originalEstimateMinutes": 316, "completedAt": "2026-03-06T12:00:00Z",
-              "excluded": false, "exclusionReason": null, "exclusionNote": null, "addedManually": false, "hint": "normal",
-              "whySimilar": [ { "code": "sameType", "value": null }, { "code": "sharedComponent", "value": "export" },
-                              { "code": "sharedLabel", "value": "excel" }, { "code": "similarComplexity", "value": "4" },
-                              { "code": "sharedTerms", "value": "export,files,large,report" } ],
-              "contribution": { "type": 0.0, "labels": 0.0, "components": 0.0, "complexity": 0.018518518518518517, "text": 0.055555555555555546 } },
+              "rank": 1, "similarity": 0.93,
+              "targetMinutes": 396, "targetSource": "worklog", "originalEstimateMinutes": 316, "completedAt": "2026-03-06T12:00:00Z",
+              "excluded": false, "exclusionReason": null, "exclusionNote": null, "addedManually": false,
+              "whySimilar": { "text": 0.91, "labels": 1.0, "area": 1.0 } },
             { "issueId": "0192a3f7-6c84-7125-9ad9-6e7f8a9b0c12", "key": "DEMO-98", "title": "Export of the sales report is slow",
               "url": "https://demo.fake.local/browse/DEMO-98", "issueType": "story",
-              "rank": 2, "distance": 0.07407407407407406, "similarity": 0.9259259259259259, "weight": 0.11008020128951093,
-              "activeMinutes": 324, "originalEstimateMinutes": 259, "completedAt": "2026-02-22T12:00:00Z",
-              "excluded": false, "exclusionReason": null, "exclusionNote": null, "addedManually": false, "hint": "normal",
-              "whySimilar": [ { "code": "sameType", "value": null }, { "code": "sharedComponent", "value": "export" },
-                              { "code": "sharedLabel", "value": "excel" }, { "code": "similarComplexity", "value": "6" } ],
-              "contribution": { "type": 0.0, "labels": 0.0, "components": 0.0, "complexity": 0.018518518518518517, "text": 0.055555555555555546 } } ],
-          "abstain": null, "previous": null, "linkedExternalKey": null }
+              "rank": 2, "similarity": 0.88,
+              "targetMinutes": 324, "targetSource": "estimate", "originalEstimateMinutes": 259, "completedAt": "2026-02-22T12:00:00Z",
+              "excluded": false, "exclusionReason": null, "exclusionNote": null, "addedManually": false,
+              "whySimilar": { "text": 0.82, "labels": 1.0, "area": 1.0 } } ],
+          "abstain": null, "previous": null, "linkedExternalKey": null, "linkedIssue": null, "actual": null,
+          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 15, "estimate": 2 } }
         """;
 
     private const string ForecastAbstainedJson =
@@ -54,57 +50,57 @@ internal static class OpenApiExamples
         { "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a91", "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e13",
           "revision": 1, "createdAt": "2026-11-05T09:31:00Z", "updatedAt": "2026-11-05T09:31:00Z",
           "input": { "title": "Export reports to Excel for large projects", "description": null, "issueType": "story",
-                     "components": ["export"], "labels": ["excel"], "complexity": 5, "userEstimateMinutes": 300 },
+                     "components": ["export"], "labels": ["excel"], "userEstimateMinutes": 300 },
           "status": "abstained",
           "p15Minutes": null, "p50Minutes": null, "p85Minutes": null,
-          "source": null, "confidence": null, "z": null, "risk": null,
-          "effectiveAnalogCount": 0,
-          "calibration": { "applied": false, "qHat": null, "sampleSize": null },
-          "breakdown": null,
-          "model": { "engine": "simple", "version": "simple-1.0" },
+          "source": null, "confidence": null, "risk": null,
+          "analogCount": 3,
+          "cluster": null,
+          "textMode": { "requested": "words", "used": "words", "fallbackReason": null },
+          "model": { "engine": "cluster", "version": "cluster-1.0" },
           "asOf": "2026-11-05T09:31:00Z", "nominalCoverage": 0.7,
           "analogs": [],
-          "abstain": { "reason": "tooFewIssues", "usableIssueCount": 12, "requiredIssueCount": 20,
+          "abstain": { "reason": "tooFewIssues", "analogCount": 3, "requiredIssueCount": 5, "nearestSources": { "worklog": 1, "estimate": 0 },
                        "nearest": [ { "issueId": "0192a3f7-6c85-7236-8bea-7f8a9b0c1d23", "key": "SMALL-4", "title": "Export the list to CSV",
-                                      "url": "https://demo.fake.local/browse/SMALL-4", "rank": 1, "similarity": 0.8333333333333334,
-                                      "activeMinutes": 360, "completedAt": "2026-03-01T12:00:00Z" } ] },
-          "previous": null, "linkedExternalKey": null }
+                                      "url": "https://demo.fake.local/browse/SMALL-4", "rank": 1, "similarity": 0.83,
+                                      "targetMinutes": 360, "targetSource": "worklog", "completedAt": "2026-03-01T12:00:00Z" } ] },
+          "previous": null, "linkedExternalKey": null, "linkedIssue": null, "actual": null,
+          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 0, "estimate": 0 } }
         """;
 
-    // A second revision: one analog excluded, one made to count more, the estimate lowered; "previous" holds what it replaced.
+    // A second revision: one analog excluded and the estimate lowered; "previous" holds what it replaced.
     private const string ForecastRecalculatedJson =
         """
         { "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90", "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12",
           "revision": 2, "createdAt": "2026-11-05T09:30:00Z", "updatedAt": "2026-11-05T09:34:00Z",
           "input": { "title": "Export reports to Excel for large projects", "description": "Reports of big projects time out.", "issueType": "story",
-                     "components": ["export"], "labels": ["excel"], "complexity": 5, "userEstimateMinutes": 240 },
+                     "components": ["export"], "labels": ["excel"], "userEstimateMinutes": 240 },
           "status": "ok",
-          "p15Minutes": 306, "p50Minutes": 342, "p85Minutes": 397,
-          "source": "simple", "confidence": "high", "z": null,
-          "risk": { "exceedProbability": 1.0, "level": "high" },
-          "effectiveAnalogCount": 9.969366855584054,
-          "calibration": { "applied": false, "qHat": null, "sampleSize": null },
-          "breakdown": null,
-          "model": { "engine": "simple", "version": "simple-1.0" },
+          "p15Minutes": 300, "p50Minutes": 342, "p85Minutes": 397,
+          "source": "cluster", "confidence": "high",
+          "risk": { "exceedProbability": 0.8125, "level": "high" },
+          "analogCount": 16,
+          "cluster": { "size": 19, "similarity": 0.71, "merged": false },
+          "textMode": { "requested": "words", "used": "words", "fallbackReason": null },
+          "model": { "engine": "cluster", "version": "cluster-1.0" },
           "asOf": "2026-11-05T09:30:00Z", "nominalCoverage": 0.7,
           "analogs": [
             { "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01", "key": "DEMO-123", "title": "Export report to CSV fails for large files",
               "url": "https://demo.fake.local/browse/DEMO-123", "issueType": "story",
-              "rank": 1, "distance": 0.07407407407407406, "similarity": 0.9259259259259259, "weight": 0.0,
-              "activeMinutes": 396, "originalEstimateMinutes": 316, "completedAt": "2026-03-06T12:00:00Z",
-              "excluded": true, "exclusionReason": "otherTechnology", "exclusionNote": "one-off migration", "addedManually": false, "hint": "normal",
-              "whySimilar": [ { "code": "sameType", "value": null }, { "code": "sharedComponent", "value": "export" } ],
-              "contribution": { "type": 0.0, "labels": 0.0, "components": 0.0, "complexity": 0.018518518518518517, "text": 0.055555555555555546 } },
+              "rank": 1, "similarity": 0.93,
+              "targetMinutes": 396, "targetSource": "worklog", "originalEstimateMinutes": 316, "completedAt": "2026-03-06T12:00:00Z",
+              "excluded": true, "exclusionReason": "otherTechnology", "exclusionNote": "one-off migration", "addedManually": false,
+              "whySimilar": { "text": 0.91, "labels": 1.0, "area": 1.0 } },
             { "issueId": "0192a3f7-6c84-7125-9ad9-6e7f8a9b0c12", "key": "DEMO-98", "title": "Export of the sales report is slow",
               "url": "https://demo.fake.local/browse/DEMO-98", "issueType": "story",
-              "rank": 2, "distance": 0.07407407407407406, "similarity": 0.9259259259259259, "weight": 0.2,
-              "activeMinutes": 324, "originalEstimateMinutes": 259, "completedAt": "2026-02-22T12:00:00Z",
-              "excluded": false, "exclusionReason": null, "exclusionNote": null, "addedManually": false, "hint": "more",
-              "whySimilar": [ { "code": "sameType", "value": null }, { "code": "sharedComponent", "value": "export" } ],
-              "contribution": { "type": 0.0, "labels": 0.0, "components": 0.0, "complexity": 0.018518518518518517, "text": 0.055555555555555546 } } ],
+              "rank": 2, "similarity": 0.88,
+              "targetMinutes": 324, "targetSource": "estimate", "originalEstimateMinutes": 259, "completedAt": "2026-02-22T12:00:00Z",
+              "excluded": false, "exclusionReason": null, "exclusionNote": null, "addedManually": false,
+              "whySimilar": { "text": 0.82, "labels": 1.0, "area": 1.0 } } ],
           "abstain": null,
-          "previous": { "revision": 1, "p15Minutes": 306, "p50Minutes": 351, "p85Minutes": 413, "riskLevel": "high", "exceedProbability": 0.9999999999999999, "source": "simple" },
-          "linkedExternalKey": null }
+          "previous": { "revision": 1, "p15Minutes": 306, "p50Minutes": 351, "p85Minutes": 413, "riskLevel": "high", "exceedProbability": 0.6, "source": "cluster" },
+          "linkedExternalKey": null, "linkedIssue": null, "actual": null,
+          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 14, "estimate": 2 } }
         """;
 
     private sealed record Example(
@@ -139,17 +135,14 @@ internal static class OpenApiExamples
             null,
             """
             { "version": "0.1.0",
-              "engine": "simple",
+              "engine": "cluster",
               "calibration": { "enabled": false },
               "registrationEnabled": true,
               "forecastParameterDefaults": {
-                "tauDays": 365, "kappa": 5, "k": 10,
-                "omega": { "type": 1, "labels": 1, "components": 1, "complexity": 1, "text": 2 },
-                "kernelMinBandwidth": 0.05, "nEffMin": 3, "nMin": 20, "wMax": 20, "nominalCoverage": 0.7,
-                "calibrationWindow": 60, "calibrationMin": 20,
-                "trustHighFrom": 0.6, "trustMediumFrom": 0.3, "riskMediumFrom": 0.3, "riskHighFrom": 0.6,
-                "rhoDefault": 0.2, "rhoMinGroups": 5, "rhoWindow": 150, "mcRuns": 10000, "lambda": 0.3,
-                "kMinGroup": 3, "minTypeCount": 3, "ridge": 1e-9 },
+                "alphaText": 0.6, "alphaLabels": 0.2, "alphaArea": 0.2, "nMin": 5, "sMin": 0.2, "wMax": 10, "epsBorder": 0.05, "nCl": 10, "analogsShown": 10,
+                "riskMediumFrom": 0.3, "riskHighFrom": 0.6, "trustHighN": 15, "trustHighRatio": 3, "trustMediumN": 8, "trustMediumRatio": 5,
+                "textMode": "words", "seed": 42, "kMinGroup": 5 },
+              "availableTextModes": [ "words" ],
               "trackers": [
                 { "type": "jira", "available": false },
                 { "type": "azureDevOps", "available": false },
@@ -183,19 +176,12 @@ internal static class OpenApiExamples
               "name": "Demo Shop",
               "externalKey": "DEMO",
               "trackerType": "fake",
-              "workDayMinutes": 540,
-              "workCalendar": { "timeZone": "Europe/Kyiv", "workDays": [1, 2, 3, 4, 5], "workHours": [ { "from": "09:00", "to": "18:00" } ], "holidays": [] },
-              "mappingVersion": 1,
-              "readiness": { "level": "red", "eligibleCount": 0, "nMin": 20 },
+              "workDayMinutes": 480,
+              "readiness": { "level": "red", "eligibleCount": 0, "nMin": 5, "targetSources": { "worklog": 0, "estimate": 0 } },
               "forecastParameters": {
-                "tauDays": 365, "kappa": 5, "k": 10,
-                "omega": { "type": 1, "labels": 1, "components": 1, "complexity": 1, "text": 2 },
-                "kernelMinBandwidth": 0.05, "nEffMin": 3, "nMin": 20, "wMax": 20, "nominalCoverage": 0.7,
-                "calibrationWindow": 60, "calibrationMin": 20,
-                "trustHighFrom": 0.6, "trustMediumFrom": 0.3, "riskMediumFrom": 0.3, "riskHighFrom": 0.6,
-                "rhoDefault": 0.2, "rhoMinGroups": 5, "rhoWindow": 150, "mcRuns": 10000, "lambda": 0.3,
-                "kMinGroup": 3, "minTypeCount": 3, "ridge": 1e-9 },
-              "complexityMapping": { "source": "auto", "builtAt": null, "rules": [] },
+                "alphaText": 0.6, "alphaLabels": 0.2, "alphaArea": 0.2, "nMin": 5, "sMin": 0.2, "wMax": 10, "epsBorder": 0.05, "nCl": 10, "analogsShown": 10,
+                "riskMediumFrom": 0.3, "riskHighFrom": 0.6, "trustHighN": 15, "trustHighRatio": 3, "trustMediumN": 8, "trustMediumRatio": 5,
+                "textMode": "words", "seed": 42, "kMinGroup": 5 },
               "capabilities": { "supportsSprints": false, "supportsLinks": false } }
             """,
             "201"),
@@ -218,18 +204,21 @@ internal static class OpenApiExamples
             """
             { "completedCount": 700, "eligibleCount": 640,
               "ineligible": [ { "reason": "excludedResolution", "count": 24 }, { "reason": "belowMinThreshold", "count": 20 },
-                              { "reason": "noInWorkTime", "count": 12 }, { "reason": "snapshotInconsistent", "count": 4 } ],
+                              { "reason": "noTarget", "count": 12 }, { "reason": "snapshotInconsistent", "count": 4 } ],
               "snapshotQuality": [ { "quality": "reliable", "count": 630 }, { "quality": "reconstructed", "count": 56 },
                                    { "quality": "unknown", "count": 10 }, { "quality": "inconsistent", "count": 4 } ],
               "completedRange": { "from": "2025-04-03T10:15:00Z", "to": "2026-09-30T16:40:00Z" },
               "complexityCoverage": 0.85,
-              "unconfirmedStatuses": [ { "statusId": "0192a3f4-3f54-7fc2-9106-3b4c5d6e7f89", "name": "In Testing",
-                                         "trackerCategory": "unknown", "role": "notCounted", "issueCount": 25 } ],
+              "targetSources": [ { "source": "worklog", "completedCount": 444, "completedShare": 0.634, "eligibleCount": 400 },
+                                 { "source": "estimate", "completedCount": 244, "completedShare": 0.349, "eligibleCount": 240 },
+                                 { "source": "none", "completedCount": 12, "completedShare": 0.017, "eligibleCount": 0 } ],
+              "storyPointsOrigins": [ { "origin": "creation", "eligibleCount": 540 }, { "origin": "firstSet", "eligibleCount": 40 }, { "origin": "none", "eligibleCount": 60 } ],
+              "noCompletedAt": { "count": 0, "beforeCreatedCount": 0 },
               "eligibleByType": [ { "value": "story", "count": 320, "lowData": false } ],
               "eligibleByComponent": [ { "value": "auth", "count": 53, "lowData": false } ],
-              "readiness": { "level": "green", "eligibleCount": 640, "nMin": 20 },
+              "readiness": { "level": "green", "eligibleCount": 640, "nMin": 20, "targetSources": { "worklog": 400, "estimate": 240 } },
               "lastSync": { "kind": "full", "status": "succeeded", "finishedAt": "2026-11-03T10:00:41Z" },
-              "staleIssueCount": 0, "rawHistoryCoverage": 1.0 }
+              "staleIssueCount": 0 }
             """),
         ["getFacets"] = new(
             null,
@@ -238,10 +227,17 @@ internal static class OpenApiExamples
               "components": [ { "value": "auth", "count": 53 }, { "value": "export", "count": 51 } ],
               "labels": [ { "value": "backend", "count": 140 }, { "value": "ui", "count": 96 } ] }
             """),
+        ["getForecastInputOptions"] = new(
+            null,
+            """
+            { "types": [ { "name": "story", "eligibleCount": 320, "forecastable": true }, { "name": "epic", "eligibleCount": 3, "forecastable": false } ],
+              "components": [ { "name": "auth", "count": 53 }, { "name": "export", "count": 51 } ],
+              "labels": [ { "name": "backend", "count": 140 }, { "name": "ui", "count": 96 } ] }
+            """),
         ["createForecast"] = new(
             """
             { "title": "Export reports to Excel for large projects", "description": "Reports of big projects time out.",
-              "issueType": "story", "components": ["export"], "labels": ["excel"], "complexity": 5, "userEstimateMinutes": 300 }
+              "issueType": "story", "components": ["export"], "labels": ["excel"], "userEstimateMinutes": 300 }
             """,
             null,
             "201",
@@ -253,7 +249,6 @@ internal static class OpenApiExamples
         ["recalculateForecast"] = new(
             """
             { "excluded": [ { "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01", "reason": "otherTechnology", "note": "one-off migration" } ],
-              "weightHints": [ { "issueId": "0192a3f7-6c84-7125-9ad9-6e7f8a9b0c12", "hint": "more" } ],
               "forced": [],
               "userEstimateMinutes": 240 }
             """,
@@ -273,7 +268,7 @@ internal static class OpenApiExamples
             null,
             """
             [ { "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01", "key": "DEMO-123", "title": "Export report to CSV fails for large files",
-                "issueType": "story", "completedAt": "2026-03-06T12:00:00Z", "activeMinutes": 396,
+                "issueType": "story", "completedAt": "2026-03-06T12:00:00Z", "targetMinutes": 396, "targetSource": "worklog",
                 "url": "https://demo.fake.local/browse/DEMO-123" } ]
             """),
         ["getIssue"] = new(
@@ -282,12 +277,9 @@ internal static class OpenApiExamples
             { "id": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01", "key": "DEMO-123", "title": "Export report to CSV fails for large files",
               "description": "The export stops after 10 000 rows.", "descriptionTruncated": false,
               "issueType": "story", "priority": "Medium", "components": ["export"], "labels": ["csv"], "complexity": 4,
-              "storyPoints": 5, "originalEstimateMinutes": 316, "activeMinutes": 396, "episodes": 1, "reopened": false,
+              "storyPoints": 5, "originalEstimateMinutes": 316, "timeSpentMinutes": 396, "targetMinutes": 396, "targetSource": "worklog",
               "createdAt": "2026-02-20T09:00:00Z", "completedAt": "2026-03-06T12:00:00Z",
-              "url": "https://demo.fake.local/browse/DEMO-123", "resolution": "Done",
-              "timeline": [ { "statusName": "To Do", "role": "notCounted", "startAt": "2026-02-20T09:00:00Z", "endAt": "2026-02-24T10:00:00Z" },
-                            { "statusName": "In Progress", "role": "inWork", "startAt": "2026-02-24T10:00:00Z", "endAt": "2026-03-06T12:00:00Z" },
-                            { "statusName": "Done", "role": "notCounted", "startAt": "2026-03-06T12:00:00Z", "endAt": null } ] }
+              "url": "https://demo.fake.local/browse/DEMO-123", "resolution": "Done" }
             """),
         ["listMembers"] = new(
             null,
@@ -302,43 +294,30 @@ internal static class OpenApiExamples
         ["changeMemberRole"] = new(
             """{ "role": "teamLead" }""",
             """{ "userId": "0192a3f0-7b1e-7c4a-9d2e-5f6a7b8c9d02", "displayName": "Dan", "email": "dan@example.com", "role": "teamLead", "addedAt": "2026-11-04T08:15:00Z" }"""),
-        ["updateComplexityMapping"] = new(
-            """
-            { "rules": [ { "from": 0, "to": 1, "level": 2 },
-                         { "from": 2, "to": 2, "level": 4 },
-                         { "from": 5, "to": 8, "level": 7 } ] }
-            """,
-            """
-            { "source": "manual", "builtAt": "2026-11-05T09:00:00Z",
-              "rules": [ { "from": 0, "to": 1, "level": 2 }, { "from": 2, "to": 2, "level": 4 }, { "from": 5, "to": 8, "level": 7 } ],
-              "version": 2 }
-            """),
-        // Cut down to five of the 27 keys; the real answer has all of them in every map.
+        // Cut down to a few of the keys; the real answer has all of them in every map.
         ["getForecastParameters"] = new(
             null,
             """
-            { "engine": "simple",
-              "parameters": { "tauDays": null, "k": 5, "omega.text": 3, "trustMediumFrom": 0.3, "calibrationMin": 20 },
-              "defaults": { "tauDays": 365, "k": 10, "omega.text": 2, "trustMediumFrom": 0.3, "calibrationMin": 20 },
-              "activeInCurrentEngine": { "tauDays": false, "k": true, "omega.text": true, "trustMediumFrom": false, "calibrationMin": false },
+            { "engine": "cluster",
+              "parameters": { "alphaText": 0.6, "nMin": 8, "sMin": 0.2, "riskMediumFrom": 0.3, "seed": 42 },
+              "defaults": { "alphaText": 0.6, "nMin": 5, "sMin": 0.2, "riskMediumFrom": 0.3, "seed": 42 },
               "bounds": {
-                "tauDays": { "min": 7, "max": 3650, "minExclusive": false, "maxExclusive": false, "nullable": true, "mustBeLessThan": null, "mustNotExceed": null },
-                "k": { "min": 3, "max": 50, "minExclusive": false, "maxExclusive": false, "nullable": false, "mustBeLessThan": null, "mustNotExceed": null },
-                "omega.text": { "min": 0, "max": 10, "minExclusive": false, "maxExclusive": false, "nullable": false, "mustBeLessThan": null, "mustNotExceed": null },
-                "trustMediumFrom": { "min": 0, "max": 1, "minExclusive": true, "maxExclusive": true, "nullable": false, "mustBeLessThan": "trustHighFrom", "mustNotExceed": null },
-                "calibrationMin": { "min": 5, "max": 1000, "minExclusive": false, "maxExclusive": false, "nullable": false, "mustBeLessThan": null, "mustNotExceed": "calibrationWindow" } } }
+                "alphaText": { "min": 0, "max": 1, "minExclusive": false, "maxExclusive": false, "mustBeLessThan": null },
+                "nMin": { "min": 3, "max": 500, "minExclusive": false, "maxExclusive": false, "mustBeLessThan": null },
+                "sMin": { "min": 0, "max": 1, "minExclusive": false, "maxExclusive": false, "mustBeLessThan": null },
+                "riskMediumFrom": { "min": 0, "max": 1, "minExclusive": true, "maxExclusive": true, "mustBeLessThan": "riskHighFrom" },
+                "seed": { "min": -9007199254740991, "max": 9007199254740991, "minExclusive": false, "maxExclusive": false, "mustBeLessThan": null } },
+              "textMode": "words",
+              "defaultTextMode": "words",
+              "availableTextModes": [ "words" ],
+              "textIndex": { "mode": "words", "extracted": 0, "eligible": 640 } }
             """),
         ["updateForecastParameters"] = new(
-            """{ "k": 5, "omega": { "text": 3 }, "tauDays": null }""",
+            """{ "nMin": 8, "alphaText": 0.5, "alphaLabels": 0.3 }""",
             """
-            { "tauDays": null, "kappa": 5, "k": 5,
-              "omega": { "type": 1, "labels": 1, "components": 1, "complexity": 1, "text": 3 },
-              "kernelMinBandwidth": 0.05, "nEffMin": 3, "nMin": 20, "wMax": 20, "nominalCoverage": 0.7,
-              "calibrationWindow": 60, "calibrationMin": 20,
-              "trustHighFrom": 0.6, "trustMediumFrom": 0.3, "riskMediumFrom": 0.3, "riskHighFrom": 0.6,
-              "rhoDefault": 0.2, "rhoMinGroups": 5, "rhoWindow": 150, "mcRuns": 10000, "lambda": 0.3,
-              "kMinGroup": 3, "minTypeCount": 3, "ridge": 1e-9,
-              "activeInCurrentEngine": [ "k", "nMin", "wMax", "omega", "riskMediumFrom", "riskHighFrom" ] }
+            { "alphaText": 0.6, "alphaLabels": 0.2, "alphaArea": 0.2, "nMin": 5, "sMin": 0.2, "wMax": 10, "epsBorder": 0.05, "nCl": 10, "analogsShown": 10,
+              "riskMediumFrom": 0.3, "riskHighFrom": 0.6, "trustHighN": 15, "trustHighRatio": 3, "trustMediumN": 8, "trustMediumRatio": 5,
+              "textMode": "words", "seed": 42, "kMinGroup": 5 }
             """),
         ["deleteProject"] = new("""{ "confirmKey": "DEMO" }""", null, "204"),
         ["listAuditEntries"] = new(

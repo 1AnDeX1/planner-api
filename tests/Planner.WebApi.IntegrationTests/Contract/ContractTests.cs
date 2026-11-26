@@ -75,7 +75,7 @@ public partial class OpenApiCompletenessTests
     // The operations only a team lead may call (docs/architecture.md, "Roles"): they document 403.
     private static readonly string[] TeamLeadOperations =
     [
-        "listProjectStatuses", "updateStatusMapping", "updateCalendar", "updateComplexityMapping", "getForecastParameters", "updateForecastParameters", "deleteProject",
+        "getForecastParameters", "updateForecastParameters", "deleteProject",
         "startSync", "listSyncRuns", "getDataQuality", "listMembers", "addMember", "changeMemberRole", "removeMember", "listAuditEntries",
         "getEstimationAnalytics", "listProjectTrackerLinks", "revokeTrackerLink",
     ];
@@ -83,7 +83,7 @@ public partial class OpenApiCompletenessTests
     private static readonly string[] OperationsWithExamples =
     [
         "login", "createConnection", "createProject", "createForecast", "recalculateForecast", "getDataQuality", "addMember",
-        "updateComplexityMapping", "getForecastParameters", "updateForecastParameters",
+        "getForecastParameters", "updateForecastParameters", "getForecastInputOptions",
     ];
 
     private static async Task<(JsonObject Document, IReadOnlyList<OpenApiContract.Operation> Operations)> LoadAsync()

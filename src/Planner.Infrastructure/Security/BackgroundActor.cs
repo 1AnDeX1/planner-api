@@ -21,9 +21,14 @@ public sealed class BackgroundActor : IBackgroundActor
         return new Restore(() => _userId = previous);
     }
 
-    private sealed class Restore(Action restore) : IDisposable
+    private sealed class Restore : IDisposable
     {
-        private Action? _restore = restore;
+        public Restore(Action restore)
+        {
+            _restore = restore;
+        }
+
+        private Action? _restore;
 
         public void Dispose()
         {

@@ -11,10 +11,18 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 namespace Planner.WebApi.IntegrationTests;
 
 /// <summary>Connections and projects end to end with the real pipeline, the demo tracker and a real database.</summary>
-public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClassFixture<DatabaseApiFactory>
+public class ConnectionsAndProjectsFlowTests : IClassFixture<DatabaseApiFactory>
 {
     private const string Token = "tok-SECRET-9f3a7c1e-do-not-log";
     private const string DemoUrl = "https://demo.fake.local";
+
+    private readonly DatabaseApiFactory _factory;
+
+    public ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory)
+    {
+        _factory = factory;
+        Client = factory.CreateClient();
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -26,7 +34,7 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
 
     private static readonly string[] MayDay = ["2026-05-01"];
 
-    private HttpClient Client { get; } = factory.CreateClient();
+    private HttpClient Client { get; }
 
     // ---- helpers
 
@@ -77,14 +85,6 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
         return (user, project.RootElement.GetProperty("id").GetGuid(), connectionId);
     }
 
-    private async Task<Dictionary<string, Guid>> StatusIdsAsync(string token, Guid projectId)
-    {
-        var response = await GetAsync($"/api/v1/projects/{projectId}/statuses", token);
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        using var json = await response.ReadJsonAsync();
-        return json.RootElement.EnumerateArray().ToDictionary(s => s.GetProperty("name").GetString()!, s => s.GetProperty("id").GetGuid());
-    }
-
     private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code)
     {
         response.StatusCode.ShouldBe(status, await response.Content.ReadAsStringAsync(Ct));
@@ -103,7 +103,7 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
 
     private async Task<T> WithDbAsync<T>(Func<AppDbContext, Task<T>> action)
     {
-        await using var scope = factory.Services.CreateAsyncScope();
+        await using var scope = _factory.Services.CreateAsyncScope();
         return await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 
@@ -134,15 +134,14 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
         root.GetProperty("externalKey").GetString().ShouldBe("DEMO");
         root.GetProperty("trackerType").GetString().ShouldBe("fake");
         root.GetProperty("connectionId").GetGuid().ShouldBe(connectionId);
-        root.GetProperty("workDayMinutes").GetInt32().ShouldBe(540);
-        root.GetProperty("mappingVersion").GetInt32().ShouldBe(1);
+        root.GetProperty("workDayMinutes").GetInt32().ShouldBe(480);
+        root.TryGetProperty("mappingVersion", out _).ShouldBeFalse("there is no mapping of statuses any more");
+        root.TryGetProperty("workCalendar", out _).ShouldBeFalse("there is no working calendar any more");
         root.GetProperty("readiness").GetProperty("level").GetString().ShouldBe("red");
         root.GetProperty("readiness").GetProperty("eligibleCount").GetInt32().ShouldBe(0);
-        root.GetProperty("readiness").GetProperty("nMin").GetInt32().ShouldBe(20);
-        root.GetProperty("forecastParameters").GetProperty("nominalCoverage").GetDouble().ShouldBe(0.7);
-        root.GetProperty("complexityMapping").GetProperty("source").GetString().ShouldBe("auto");
-        root.GetProperty("complexityMapping").GetProperty("rules").GetArrayLength().ShouldBe(0);
-        root.GetProperty("workCalendar").GetProperty("timeZone").GetString().ShouldBe("Europe/Kyiv");
+        root.GetProperty("readiness").GetProperty("nMin").GetInt32().ShouldBe(5);
+        root.GetProperty("forecastParameters").GetProperty("alphaText").GetDouble().ShouldBe(0.6);
+        root.TryGetProperty("complexityMapping", out _).ShouldBeFalse("plan 14 removed it from the project");
         root.GetProperty("capabilities").GetProperty("supportsSprints").GetBoolean().ShouldBeFalse();
         root.GetProperty("capabilities").GetProperty("supportsLinks").GetBoolean().ShouldBeFalse();
         var projectId = root.GetProperty("id").GetGuid();
@@ -184,31 +183,12 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
         connection.GetProperty("lastCheckedAt").GetString().ShouldEndWith("Z");
     }
 
-    [DockerFact]
-    public async Task ProjectStatuses_AreSuggestedFromTheirNamesAndAutoSourced()
-    {
-        var (user, projectId, _) = await SetUpProjectAsync();
-
-        var response = await GetAsync($"/api/v1/projects/{projectId}/statuses", user.AccessToken);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        using var json = await response.ReadJsonAsync();
-        var statuses = json.RootElement.EnumerateArray().ToArray();
-        statuses.Select(s => s.GetProperty("name").GetString()).ShouldBe(["To Do", "In Progress", "Code Review", "QA", "Blocked", "Done"]);
-        statuses.Select(s => s.GetProperty("role").GetString()).ShouldBe(["notCounted", "inWork", "waiting", "waiting", "waiting", "notCounted"]);
-        statuses.Select(s => s.GetProperty("suggestedRole").GetString()).ShouldBe(["notCounted", "inWork", "waiting", "waiting", "waiting", "notCounted"]);
-        statuses.ShouldAllBe(s => s.GetProperty("roleSource").GetString() == "auto" && s.GetProperty("inWorkflow").GetBoolean());
-        statuses.Select(s => s.GetProperty("trackerCategory").GetString()).ShouldBe(["toDo", "inProgress", "inProgress", "inProgress", "inProgress", "done"]);
-        statuses.Select(s => s.GetProperty("position").GetInt32()).ShouldBe([1, 2, 3, 4, 5, 6]);
-        statuses.Select(s => s.GetProperty("externalStatusId").GetString()).ShouldBe(["1", "2", "3", "4", "5", "6"]);
-    }
-
     // ---- 2. no secrets in any response or log
 
     [DockerFact]
     public async Task Secrets_NeverAppearInResponsesOrLogs()
     {
-        var mark = factory.Logs.Mark();
+        var mark = _factory.Logs.Mark();
         var user = await Client.RegisterAsync();
         var raw = new List<string>();
 
@@ -268,7 +248,7 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
         raw.ShouldAllBe(body => !body.Contains("credentials", StringComparison.OrdinalIgnoreCase) || body.Contains("hasCredentials", StringComparison.Ordinal) || body.Contains("tracker.", StringComparison.Ordinal));
         raw.ShouldAllBe(body => !body.Contains("encrypted", StringComparison.OrdinalIgnoreCase));
 
-        factory.Logs.EventsSince(mark).ShouldNotContainSecrets(("tracker token", Token), ("tracker token v2", Token + "-v2"), ("tracker account email", "ann@example.com"));
+        _factory.Logs.EventsSince(mark).ShouldNotContainSecrets(("tracker token", Token), ("tracker token v2", Token + "-v2"), ("tracker account email", "ann@example.com"));
 
         // the stored payload is protected, not the plain JSON
         var stored = await WithDbAsync(db => db.TrackerConnections.AsNoTracking().Where(c => c.Id == connectionId).Select(c => c.EncryptedCredentials).SingleAsync(Ct));
@@ -305,9 +285,6 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
             "connection.not_found");
 
         await AssertProblemAsync(await GetAsync($"/api/v1/projects/{projectId}", token), HttpStatusCode.NotFound, "project.not_found");
-        await AssertProblemAsync(await GetAsync($"/api/v1/projects/{projectId}/statuses", token), HttpStatusCode.NotFound, "project.not_found");
-        await AssertProblemAsync(await PutAsync($"/api/v1/projects/{projectId}/status-mapping", token, new { statuses = Array.Empty<object>() }), HttpStatusCode.NotFound, "project.not_found");
-        await AssertProblemAsync(await PutAsync($"/api/v1/projects/{projectId}/calendar", token, CalendarBody()), HttpStatusCode.NotFound, "project.not_found");
         await AssertProblemAsync(await GetAsync($"/api/v1/projects/{Guid.NewGuid()}", token), HttpStatusCode.NotFound, "project.not_found");
 
         // the owner is unaffected
@@ -317,7 +294,7 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
     [DockerFact]
     public async Task Endpoints_RequireSignIn()
     {
-        foreach (var url in new[] { "/api/v1/connections", "/api/v1/projects", $"/api/v1/projects/{Guid.NewGuid()}", $"/api/v1/projects/{Guid.NewGuid()}/statuses" })
+        foreach (var url in new[] { "/api/v1/connections", "/api/v1/projects", $"/api/v1/projects/{Guid.NewGuid()}" })
         {
             var response = await Client.GetAsync(url, Ct);
 
@@ -349,152 +326,8 @@ public class ConnectionsAndProjectsFlowTests(DatabaseApiFactory factory) : IClas
             me.RootElement.GetProperty("memberships").EnumerateArray().Single().GetProperty("role").GetString().ShouldBe("developer");
         }
 
-        await AssertProblemAsync(await GetAsync($"/api/v1/projects/{projectId}/statuses", developer.AccessToken), HttpStatusCode.Forbidden, "project.team_lead_required");
-        await AssertProblemAsync(
-            await PutAsync($"/api/v1/projects/{projectId}/status-mapping", developer.AccessToken, new { statuses = Array.Empty<object>() }),
-            HttpStatusCode.Forbidden,
-            "project.team_lead_required");
-        await AssertProblemAsync(
-            await PutAsync($"/api/v1/projects/{projectId}/calendar", developer.AccessToken, CalendarBody()),
-            HttpStatusCode.Forbidden,
-            "project.team_lead_required");
-    }
-
-    // ---- 5. status mapping and calendar
-
-    [DockerFact]
-    public async Task StatusMapping_ChangeBumpsTheVersion_RepeatDoesNot_AndNoInWorkIsRefused()
-    {
-        var (lead, projectId, _) = await SetUpProjectAsync();
-        var ids = await StatusIdsAsync(lead.AccessToken, projectId);
-        var url = $"/api/v1/projects/{projectId}/status-mapping";
-
-        // QA waiting -> inWork
-        var first = await PutAsync(url, lead.AccessToken, new { statuses = new[] { new { statusId = ids["QA"], role = "inWork" } } });
-        first.StatusCode.ShouldBe(HttpStatusCode.OK);
-        using (var body = await first.ReadJsonAsync())
-        {
-            body.RootElement.GetProperty("changed").GetBoolean().ShouldBeTrue();
-            body.RootElement.GetProperty("mappingVersion").GetInt32().ShouldBe(2);
-            var qa = body.RootElement.GetProperty("statuses").EnumerateArray().Single(s => s.GetProperty("name").GetString() == "QA");
-            qa.GetProperty("role").GetString().ShouldBe("inWork");
-            qa.GetProperty("roleSource").GetString().ShouldBe("confirmed");
-            qa.GetProperty("suggestedRole").GetString().ShouldBe("waiting");
-            body.RootElement.GetProperty("statuses").GetArrayLength().ShouldBe(6);
-        }
-
-        // the same values again
-        var repeat = await PutAsync(url, lead.AccessToken, new { statuses = new[] { new { statusId = ids["QA"], role = "inWork" } } });
-        using (var body = await repeat.ReadJsonAsync())
-        {
-            body.RootElement.GetProperty("changed").GetBoolean().ShouldBeFalse();
-            body.RootElement.GetProperty("mappingVersion").GetInt32().ShouldBe(2);
-        }
-
-        // confirming another status without changing its role does not bump the version
-        var confirm = await PutAsync(url, lead.AccessToken, new { statuses = new[] { new { statusId = ids["Blocked"], role = "waiting" } } });
-        using (var body = await confirm.ReadJsonAsync())
-        {
-            body.RootElement.GetProperty("changed").GetBoolean().ShouldBeFalse();
-            body.RootElement.GetProperty("mappingVersion").GetInt32().ShouldBe(2);
-            body.RootElement.GetProperty("statuses").EnumerateArray().Single(s => s.GetProperty("name").GetString() == "Blocked")
-                .GetProperty("roleSource").GetString().ShouldBe("confirmed");
-        }
-
-        // no status left in work: refused, and nothing is applied
-        var none = await PutAsync(url, lead.AccessToken, new
-        {
-            statuses = new[] { new { statusId = ids["In Progress"], role = "waiting" }, new { statusId = ids["QA"], role = "waiting" } },
-        });
-        await AssertFieldErrorAsync(none, "statuses", "no_in_work_status");
-
-        // unknown status
-        await AssertFieldErrorAsync(
-            await PutAsync(url, lead.AccessToken, new { statuses = new[] { new { statusId = Guid.NewGuid(), role = "inWork" } } }),
-            "statuses",
-            "unknown_status");
-
-        using var project = await (await GetAsync($"/api/v1/projects/{projectId}", lead.AccessToken)).ReadJsonAsync();
-        project.RootElement.GetProperty("mappingVersion").GetInt32().ShouldBe(2);
-        var current = await StatusIdsAsync(lead.AccessToken, projectId);
-        current.Count.ShouldBe(6);
-
-        // exactly one audit entry for the one real change
-        var audited = await WithDbAsync(db => db.AuditLog.AsNoTracking()
-            .Where(e => e.ProjectId == projectId && e.Action == "status_mapping.changed").CountAsync(Ct));
-        audited.ShouldBe(1);
-    }
-
-    [DockerFact]
-    public async Task StatusMapping_InvalidBodies_AreValidationErrors()
-    {
-        var (lead, projectId, _) = await SetUpProjectAsync();
-        var ids = await StatusIdsAsync(lead.AccessToken, projectId);
-        var url = $"/api/v1/projects/{projectId}/status-mapping";
-
-        await AssertFieldErrorAsync(await PutAsync(url, lead.AccessToken, new { }), "statuses", "required");
-        await AssertFieldErrorAsync(
-            await PutAsync(url, lead.AccessToken, new { statuses = new[] { new { statusId = ids["QA"], role = "inWork" }, new { statusId = ids["QA"], role = "waiting" } } }),
-            "statuses",
-            "duplicate_status");
-
-        using var content = new StringContent($$"""{ "statuses": [ { "statusId": "{{ids["QA"]}}", "role": "doingStuff" } ] }""", System.Text.Encoding.UTF8, "application/json");
-        using var request = new HttpRequestMessage(HttpMethod.Put, url) { Content = content };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", lead.AccessToken);
-        var bad = await Client.SendAsync(request, Ct);
-        bad.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await bad.ReadJsonAsync()).RootElement.GetProperty("code").GetString().ShouldBe("validation.failed");
-    }
-
-    [DockerFact]
-    public async Task Calendar_ValidChange_UpdatesTheProjectBumpsVersionAndAudits()
-    {
-        var (lead, projectId, _) = await SetUpProjectAsync();
-
-        var response = await PutAsync($"/api/v1/projects/{projectId}/calendar", lead.AccessToken, new
-        {
-            timeZone = "UTC",
-            workDays = ShortWeek,
-            workHours = SplitDay,
-            holidays = MayDay,
-        });
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
-        using var json = await response.ReadJsonAsync();
-        json.RootElement.GetProperty("mappingVersion").GetInt32().ShouldBe(2);
-        json.RootElement.GetProperty("workDayMinutes").GetInt32().ShouldBe(480);
-        var calendar = json.RootElement.GetProperty("workCalendar");
-        calendar.GetProperty("timeZone").GetString().ShouldBe("UTC");
-        calendar.GetProperty("workDays").EnumerateArray().Select(d => d.GetInt32()).ShouldBe([1, 2, 3, 4]);
-        calendar.GetProperty("workHours").EnumerateArray().Select(h => h.GetProperty("from").GetString() + "-" + h.GetProperty("to").GetString())
-            .ShouldBe(["08:00-12:00", "13:00-17:00"]);
-        calendar.GetProperty("holidays").EnumerateArray().Select(h => h.GetString()).ShouldBe(["2026-05-01"]);
-
-        var audit = await WithDbAsync(db => db.AuditLog.AsNoTracking().Where(e => e.ProjectId == projectId && e.Action == "calendar.changed").ToListAsync(Ct));
-        audit.Count.ShouldBe(1);
-        audit[0].UserId.ShouldBe(lead.UserId);
-        var details = JsonSerializer.Serialize(audit[0].Details);
-        details.ShouldContain("before");
-        details.ShouldContain("after");
-    }
-
-    [DockerFact]
-    public async Task Calendar_InvalidValues_AreReportedByFieldWithCodes()
-    {
-        var (lead, projectId, _) = await SetUpProjectAsync();
-        var url = $"/api/v1/projects/{projectId}/calendar";
-
-        await AssertFieldErrorAsync(await PutAsync(url, lead.AccessToken, CalendarBody(timeZone: "Mars/Base")), "timeZone", "invalid_time_zone");
-        await AssertFieldErrorAsync(await PutAsync(url, lead.AccessToken, CalendarBody(workDays: [0, 9])), "workDays", "invalid_work_days");
-        await AssertFieldErrorAsync(await PutAsync(url, lead.AccessToken, CalendarBody(hours: [new { from = "18:00", to = "09:00" }])), "workHours", "invalid_work_hours");
-        await AssertFieldErrorAsync(
-            await PutAsync(url, lead.AccessToken, CalendarBody(hours: [new { from = "09:00", to = "13:00" }, new { from = "12:00", to = "18:00" }])),
-            "workHours",
-            "overlap");
-        await AssertFieldErrorAsync(await PutAsync(url, lead.AccessToken, CalendarBody(holidays: ["1900-01-01"])), "holidays", "invalid_holiday");
-
-        using var project = await (await GetAsync($"/api/v1/projects/{projectId}", lead.AccessToken)).ReadJsonAsync();
-        project.RootElement.GetProperty("mappingVersion").GetInt32().ShouldBe(1);
+        await AssertProblemAsync(await GetAsync($"/api/v1/projects/{projectId}/forecast-parameters", developer.AccessToken), HttpStatusCode.Forbidden, "project.team_lead_required");
+        await AssertProblemAsync(await GetAsync($"/api/v1/projects/{projectId}/members", developer.AccessToken), HttpStatusCode.Forbidden, "project.team_lead_required");
     }
 
     // ---- 6. tracker failures and the URL policy

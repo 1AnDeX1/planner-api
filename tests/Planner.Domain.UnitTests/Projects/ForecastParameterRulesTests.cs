@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Projects;
 
 namespace Planner.Domain.UnitTests.Projects;
@@ -8,29 +9,17 @@ public class ForecastParameterRulesTests
 {
     private static ForecastParameters Default => ForecastParameters.Default;
 
-    /// <summary>The keys of <see cref="ForecastParameters"/> as the canonical JSON writes them, with <c>omega</c> flattened to <c>omega.*</c>.</summary>
-    private static List<string> FlatKeysOfTheType()
-    {
-        using var document = JsonDocument.Parse(Default.CanonicalJson());
-        var keys = new List<string>();
-        foreach (var property in document.RootElement.EnumerateObject())
-        {
-            if (property.Value.ValueKind == JsonValueKind.Object)
-            {
-                keys.AddRange(property.Value.EnumerateObject().Select(child => $"{property.Name}.{child.Name}"));
-            }
-            else
-            {
-                keys.Add(property.Name);
-            }
-        }
-
-        return keys;
-    }
+    /// <summary>The keys that have no numeric range: an enumeration.</summary>
+    private static readonly string[] KeysWithoutARule = ["textMode"];
 
     [Fact]
-    public void Rules_CoverEveryParameterOfTheType_InTheOrderOfTheType()
-        => ForecastParameterRules.All.Select(rule => rule.Key).ShouldBe(FlatKeysOfTheType());
+    public void Rules_CoverEveryNumericParameterOfTheType_InTheOrderOfTheType()
+    {
+        using var document = JsonDocument.Parse(Default.CanonicalJson());
+        var keys = document.RootElement.EnumerateObject().Select(p => p.Name).Where(name => !KeysWithoutARule.Contains(name)).ToList();
+
+        ForecastParameterRules.All.Select(rule => rule.Key).ShouldBe(keys);
+    }
 
     [Fact]
     public void Rules_HaveUniqueKeys()
@@ -39,16 +28,16 @@ public class ForecastParameterRulesTests
     [Fact]
     public void Rules_ReadTheValuesTheCanonicalJsonHas()
     {
-        var changed = Default with { K = 7, TauDays = null, Omega = new Omega(2, 3, 4, 5, 6), Ridge = 1e-6 };
+        var changed = Default with
+        {
+            NMin = 7, SMin = 0.3, WMax = 12, EpsBorder = 0.1, NCl = 12, AnalogsShown = 6, TrustHighN = 20, TrustHighRatio = 4,
+            TrustMediumN = 9, TrustMediumRatio = 6, KMinGroup = 5, AlphaText = 0.5, AlphaLabels = 0.3, AlphaArea = 0.2, TextMode = TextMode.Claude,
+        };
         using var document = JsonDocument.Parse(changed.CanonicalJson());
 
         foreach (var rule in ForecastParameterRules.All)
         {
-            var parts = rule.Key.Split('.');
-            var element = parts.Aggregate(document.RootElement, (current, part) => current.GetProperty(part));
-
-            var expected = element.ValueKind == JsonValueKind.Null ? (double?)null : element.GetDouble();
-            rule.Get(changed).ShouldBe(expected, rule.Key);
+            rule.Get(changed).ShouldBe(document.RootElement.GetProperty(rule.Key).GetDouble(), rule.Key);
         }
     }
 
@@ -64,17 +53,13 @@ public class ForecastParameterRulesTests
     }
 
     [Fact]
-    public void OnlyTauDaysMayBeNull()
-        => ForecastParameterRules.All.Where(rule => rule.Nullable).Select(rule => rule.Key).ShouldBe(["tauDays"]);
-
-    [Fact]
     public void EveryBound_IsAnIntervalAndItsRelationsPointAtKeysOfTheTable()
     {
         foreach (var rule in ForecastParameterRules.All)
         {
             rule.Min.ShouldBeLessThan(rule.Max, rule.Key);
 
-            foreach (var other in new[] { rule.MustBeLessThan, rule.MustNotExceed }.OfType<string>())
+            if (rule.MustBeLessThan is { } other)
             {
                 ForecastParameterRules.ByKey.ContainsKey(other).ShouldBeTrue($"{rule.Key} refers to {other}");
             }
@@ -82,11 +67,10 @@ public class ForecastParameterRulesTests
     }
 
     [Theory]
-    [InlineData("omega.type", true, false)]
-    [InlineData("kernelMinBandwidth", true, false)]
-    [InlineData("trustHighFrom", true, true)]
-    [InlineData("rhoDefault", false, true)]
-    [InlineData("omega.labels", false, false)]
+    [InlineData("riskMediumFrom", true, true)]
+    [InlineData("riskHighFrom", true, true)]
+    [InlineData("sMin", false, false)]
+    [InlineData("epsBorder", false, false)]
     public void ExclusiveBounds_AreThoseOfTheDocumentedIntervals(string key, bool minExclusive, bool maxExclusive)
     {
         var rule = ForecastParameterRules.ByKey[key];
@@ -96,30 +80,17 @@ public class ForecastParameterRulesTests
     }
 
     [Fact]
-    public void Relations_AreTheThreeCrossFieldRulesOfValidation()
-    {
-        ForecastParameterRules.All.Where(rule => rule.MustBeLessThan is not null).Select(rule => (rule.Key, rule.MustBeLessThan))
-            .ShouldBe([("trustMediumFrom", "trustHighFrom"), ("riskMediumFrom", "riskHighFrom")]);
-        ForecastParameterRules.All.Where(rule => rule.MustNotExceed is not null).Select(rule => (rule.Key, rule.MustNotExceed))
-            .ShouldBe([("calibrationMin", "calibrationWindow")]);
-    }
+    public void Relations_AreTheCrossFieldRulesOfValidation()
+        => ForecastParameterRules.All.Where(rule => rule.MustBeLessThan is not null).Select(rule => (rule.Key, rule.MustBeLessThan))
+            .ShouldBe([("riskMediumFrom", "riskHighFrom")]);
 
     [Fact]
     public void IsOutOfRange_NaNIsOutsideBothSides()
     {
-        var rule = ForecastParameterRules.ByKey["kappa"];
+        var rule = ForecastParameterRules.ByKey["sMin"];
 
         rule.IsBelowMin(double.NaN).ShouldBeTrue();
         rule.IsAboveMax(double.NaN).ShouldBeTrue();
         rule.IsOutOfRange(double.NaN).ShouldBeTrue();
-    }
-
-    [Fact]
-    public void IsOutOfRange_AKeyWithAnUpperRelation_LeavesTheUpperSideToTheRelation()
-    {
-        var rule = ForecastParameterRules.ByKey["calibrationMin"];
-
-        rule.IsOutOfRange(2000).ShouldBeFalse("the cross-field rule reports it, with its own code");
-        rule.IsOutOfRange(4).ShouldBeTrue();
     }
 }

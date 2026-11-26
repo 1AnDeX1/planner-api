@@ -2,6 +2,7 @@ using System.Text.Json;
 using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Issues;
 using Planner.Domain.Predictions;
+using Planner.Domain.Text;
 
 namespace Planner.Application.Features.Forecasts;
 
@@ -9,25 +10,23 @@ namespace Planner.Application.Features.Forecasts;
 internal static class ForecastSupport
 {
     private static readonly IReadOnlySet<Guid> NoIds = new HashSet<Guid>();
-    private static readonly IReadOnlyDictionary<Guid, WeightHint> NoHints = new Dictionary<Guid, WeightHint>();
 
     /// <summary>The request of the engine for a stored input. The features are normalized the way the history's snapshot is.</summary>
     public static ForecastRequest RequestFor(
         PredictionInput input,
         DateTimeOffset asOf,
         IReadOnlySet<Guid>? excluded = null,
-        IReadOnlyDictionary<Guid, WeightHint>? hints = null,
-        IReadOnlySet<Guid>? forced = null)
+        IReadOnlySet<Guid>? forced = null,
+        IReadOnlyList<string>? concepts = null)
         => new(
-            FeatureNormalizer.NormalizeType(input.IssueType),
+            FeatureNormalizer.NormalizeType(input.IssueType) ?? string.Empty,
             FeatureNormalizer.NormalizeSet(input.Components),
             FeatureNormalizer.NormalizeSet(input.Labels),
-            input.Complexity,
-            FeatureNormalizer.DistinctTokens(input.Title, input.Description),
+            Tokenizer.Tokenize(input.Title, input.Description),
+            concepts,
             input.UserEstimateMinutes,
             asOf,
             excluded ?? NoIds,
-            hints ?? NoHints,
             forced ?? NoIds);
 
     /// <summary>A normalized set as the sorted list a forecast stores.</summary>
@@ -39,25 +38,18 @@ internal static class ForecastSupport
 
     /// <summary>Only the camelCase spelling of the API (<c>otherTechnology</c>, <c>tooOld</c>), exactly; <c>other_technology</c> is not a reason (contract C1).</summary>
     public static bool TryParseReason(string? text, out ExclusionReason reason)
-        => TryParseEnum(text, out reason);
-
-    public static bool TryParseHint(string? text, out WeightHint hint)
-        => TryParseEnum(text, out hint);
-
-    private static bool TryParseEnum<TEnum>(string? text, out TEnum value)
-        where TEnum : struct, Enum
     {
-        value = default;
+        reason = default;
         if (string.IsNullOrWhiteSpace(text))
         {
             return false;
         }
 
-        foreach (var candidate in Enum.GetValues<TEnum>())
+        foreach (var candidate in Enum.GetValues<ExclusionReason>())
         {
             if (string.Equals(Camel(candidate), text, StringComparison.Ordinal))
             {
-                value = candidate;
+                reason = candidate;
                 return true;
             }
         }

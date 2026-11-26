@@ -11,32 +11,47 @@ public sealed record ConnectionTestResult(bool Ok, ConnectionStatus Status, Date
 
 public sealed record TestConnectionCommand(Guid ConnectionId) : ICommand<ConnectionTestResult>;
 
-public sealed class TestConnectionHandler(
-    ICurrentUser currentUser,
-    ITrackerConnectionRepository connections,
-    ITrackerAdapterFactory adapters,
-    IConnectionInfoFactory infos,
-    TimeProvider timeProvider) : ICommandHandler<TestConnectionCommand, ConnectionTestResult>
+public sealed class TestConnectionHandler : ICommandHandler<TestConnectionCommand, ConnectionTestResult>
 {
+    private readonly ICurrentUser _currentUser;
+    private readonly ITrackerConnectionRepository _connections;
+    private readonly ITrackerAdapterFactory _adapters;
+    private readonly IConnectionInfoFactory _infos;
+    private readonly TimeProvider _timeProvider;
+
+    public TestConnectionHandler(
+        ICurrentUser currentUser,
+        ITrackerConnectionRepository connections,
+        ITrackerAdapterFactory adapters,
+        IConnectionInfoFactory infos,
+        TimeProvider timeProvider)
+    {
+        _currentUser = currentUser;
+        _connections = connections;
+        _adapters = adapters;
+        _infos = infos;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<ConnectionTestResult>> HandleAsync(TestConnectionCommand command, CancellationToken ct)
     {
-        var owned = await ConnectionAccess.GetOwnedAsync(currentUser, connections, command.ConnectionId, ct);
+        var owned = await ConnectionAccess.GetOwnedAsync(_currentUser, _connections, command.ConnectionId, ct);
         if (owned.IsFailure)
         {
             return owned.Error!;
         }
 
         var connection = owned.Value;
-        var now = timeProvider.GetUtcNow();
+        var now = _timeProvider.GetUtcNow();
 
-        var adapter = adapters.Get(connection.Type);
+        var adapter = _adapters.Get(connection.Type);
         if (adapter is null)
         {
             // Nothing was checked, so nothing is recorded.
             return new ConnectionTestResult(false, connection.Status, now, TrackerErrors.UnavailableCode);
         }
 
-        var info = infos.Create(connection);
+        var info = _infos.Create(connection);
         if (info.IsFailure)
         {
             // Nothing was checked, so nothing is recorded; the code tells the user to send the credentials again.

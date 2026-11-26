@@ -11,16 +11,23 @@ namespace Planner.WebApi.IntegrationTests.Hardening;
 /// a ceiling to be changed deliberately, with a reason, never to be raised to make a test pass.
 /// </summary>
 [Collection(ForecastTestGroup.Name)]
-public class SqlBudgetTests(ForecastFixture fixture)
+public class SqlBudgetTests
 {
     private static readonly object Gate = new();
 
+    private readonly ForecastFixture _fixture;
+
+    public SqlBudgetTests(ForecastFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private string ProjectUrl(string suffix = "") => $"/api/v1/projects/{fixture.Demo.ProjectId}{suffix}";
+    private string ProjectUrl(string suffix = "") => $"/api/v1/projects/{_fixture.Demo.ProjectId}{suffix}";
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, object? body = null)
-        => await SyncWorld.SendAsync(fixture.Demo.Client, method, url, fixture.Demo.Token, body);
+        => await SyncWorld.SendAsync(_fixture.Demo.Client, method, url, _fixture.Demo.Token, body);
 
     private static async Task<HttpResponseMessage> ExpectAsync(HttpResponseMessage response, HttpStatusCode status)
     {
@@ -51,7 +58,6 @@ public class SqlBudgetTests(ForecastFixture fixture)
         issueType = "story",
         components = new[] { "export" },
         labels = new[] { "export", "files" },
-        complexity = 5,
         userEstimateMinutes = 300,
     };
 
@@ -106,9 +112,9 @@ public class SqlBudgetTests(ForecastFixture fixture)
 
     /// <summary>
     /// Plan 11 gives 12 for the report. It sends 17: the access check, the project, and 15 independent aggregates (counts, groupings, a range,
-    /// the last run, the statuses with their use), each over an index. That is a fixed number: it does not grow with the number of issues,
-    /// statuses or groups, which is what the budget is there to guarantee, and the test below proves it (a project of 15 issues and one of 700
-    /// differ by at most the one query that is skipped when no status is unconfirmed). Folding the aggregates into fewer, larger statements would make a tested report harder to read for no gain, so the
+    /// the last run, the sources of the target time), each over an index. That is a fixed number: it does not grow with the number of issues,
+    /// groups, which is what the budget is there to guarantee, and the test below proves it (a project of 15 issues and one of 700
+    /// differ by at most one query). Folding the aggregates into fewer, larger statements would make a tested report harder to read for no gain, so the
     /// budget is raised to 17 deliberately (reported in the answer to plan 11); a request that sends more than that has grown a query.
     /// </summary>
     private const int DataQualityBudget = 17;
@@ -119,8 +125,8 @@ public class SqlBudgetTests(ForecastFixture fixture)
         var big = await ExpectAsync(await SendAsync(HttpMethod.Get, ProjectUrl("/data-quality")), HttpStatusCode.OK);
         ShouldBeWithin(big, "GET /projects/{id}/data-quality (700 issues)", DataQualityBudget);
 
-        var smallUrl = $"/api/v1/projects/{fixture.Small.ProjectId}/data-quality";
-        var small = await ExpectAsync(await SyncWorld.SendAsync(fixture.Small.Client, HttpMethod.Get, smallUrl, fixture.Small.Token), HttpStatusCode.OK);
+        var smallUrl = $"/api/v1/projects/{_fixture.Small.ProjectId}/data-quality";
+        var small = await ExpectAsync(await SyncWorld.SendAsync(_fixture.Small.Client, HttpMethod.Get, smallUrl, _fixture.Small.Token), HttpStatusCode.OK);
         ShouldBeWithin(small, "GET /projects/{id}/data-quality (15 issues)", DataQualityBudget);
 
         // SMALL has no status whose role is unconfirmed, so the one query about the use of such statuses is skipped there: that is the whole
@@ -142,7 +148,7 @@ public class SqlBudgetTests(ForecastFixture fixture)
         var response = await ExpectAsync(await SendAsync(HttpMethod.Get, "/api/v1/projects"), HttpStatusCode.OK);
         response.SqlCommands().ShouldBeGreaterThan(0);
 
-        var ping = await SyncWorld.SendAsync(fixture.Demo.Client, HttpMethod.Get, "/api/v1/system/ping", null);
+        var ping = await SyncWorld.SendAsync(_fixture.Demo.Client, HttpMethod.Get, "/api/v1/system/ping", null);
         ping.SqlCommands().ShouldBe(0, "a request that does not touch the database sends no command");
     }
 }

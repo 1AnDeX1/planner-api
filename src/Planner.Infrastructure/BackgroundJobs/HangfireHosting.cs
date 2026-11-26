@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Planner.Application.Abstractions.Forecasting;
 using Planner.Application.Abstractions.Jobs;
 using Planner.Application.Features.Sync;
 using Planner.Infrastructure.Persistence;
@@ -51,7 +52,11 @@ public static class HangfireHosting
         services.AddScoped<IncrementalSyncJob>();
         services.AddScoped<RefreshTokenCleanupJob>();
         services.AddScoped<SyncRunRetentionJob>();
+        services.AddScoped<ExtractConceptsJob>();
+        services.AddScoped<BuildForecastModelJob>();
         services.AddSingleton<IJobScheduler, HangfireJobScheduler>();
+        services.AddSingleton<IConceptIndexScheduler, HangfireConceptIndexScheduler>();
+        services.AddSingleton<IForecastModelWarmer, HangfireForecastModelWarmer>();
         services.AddHostedService<HangfireServerHost>();
         services.AddHostedService<IncrementalSyncRegistrar>();
         services.AddHostedService<CleanupJobsRegistrar>();
@@ -60,26 +65,35 @@ public static class HangfireHosting
 }
 
 /// <summary>Runs the Hangfire server in this process when <c>Hangfire:ServerEnabled</c> is true.</summary>
-internal sealed class HangfireServerHost(IServiceProvider services, IOptions<HangfireOptions> options) : IHostedService, IDisposable
+internal sealed class HangfireServerHost : IHostedService, IDisposable
 {
+    private readonly IServiceProvider _services;
+    private readonly IOptions<HangfireOptions> _options;
+
+    public HangfireServerHost(IServiceProvider services, IOptions<HangfireOptions> options)
+    {
+        _services = services;
+        _options = options;
+    }
+
     private BackgroundJobServer? _server;
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!options.Value.ServerEnabled)
+        if (!_options.Value.ServerEnabled)
         {
             return Task.CompletedTask;
         }
 
         // The global configuration (which also sets the DI-aware job activator) must exist before the server is created.
-        services.GetRequiredService<IGlobalConfiguration>();
+        _services.GetRequiredService<IGlobalConfiguration>();
         _server = new BackgroundJobServer(
             new BackgroundJobServerOptions
             {
-                WorkerCount = Math.Max(1, options.Value.WorkerCount),
-                Activator = services.GetRequiredService<JobActivator>(),
+                WorkerCount = Math.Max(1, _options.Value.WorkerCount),
+                Activator = _services.GetRequiredService<JobActivator>(),
             },
-            services.GetRequiredService<JobStorage>());
+            _services.GetRequiredService<JobStorage>());
         return Task.CompletedTask;
     }
 
@@ -95,18 +109,29 @@ internal sealed class HangfireServerHost(IServiceProvider services, IOptions<Han
 }
 
 /// <summary>Registers the recurring incremental import when the server and <c>Sync:IncrementalEnabled</c> are on.</summary>
-internal sealed class IncrementalSyncRegistrar(
-    IServiceProvider services,
-    IOptions<HangfireOptions> hangfire,
-    IOptions<SyncOptions> sync) : IHostedService
+internal sealed class IncrementalSyncRegistrar : IHostedService
 {
+    private readonly IServiceProvider _services;
+    private readonly IOptions<HangfireOptions> _hangfire;
+    private readonly IOptions<SyncOptions> _sync;
+
+    public IncrementalSyncRegistrar(
+        IServiceProvider services,
+        IOptions<HangfireOptions> hangfire,
+        IOptions<SyncOptions> sync)
+    {
+        _services = services;
+        _hangfire = hangfire;
+        _sync = sync;
+    }
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (hangfire.Value.ServerEnabled && sync.Value.IncrementalEnabled)
+        if (_hangfire.Value.ServerEnabled && _sync.Value.IncrementalEnabled)
         {
-            services.GetRequiredService<IGlobalConfiguration>();
-            services.GetRequiredService<IRecurringJobManager>()
-                .AddOrUpdate<IncrementalSyncJob>(HangfireHosting.IncrementalJobId, job => job.RunAsync(CancellationToken.None), sync.Value.IncrementalCron);
+            _services.GetRequiredService<IGlobalConfiguration>();
+            _services.GetRequiredService<IRecurringJobManager>()
+                .AddOrUpdate<IncrementalSyncJob>(HangfireHosting.IncrementalJobId, job => job.RunAsync(CancellationToken.None), _sync.Value.IncrementalCron);
         }
 
         return Task.CompletedTask;
@@ -116,14 +141,23 @@ internal sealed class IncrementalSyncRegistrar(
 }
 
 /// <summary>Registers the two cleanup jobs (plan 11) when this process runs the job server; they are always on, there is nothing to configure but the retention.</summary>
-internal sealed class CleanupJobsRegistrar(IServiceProvider services, IOptions<HangfireOptions> hangfire) : IHostedService
+internal sealed class CleanupJobsRegistrar : IHostedService
 {
+    private readonly IServiceProvider _services;
+    private readonly IOptions<HangfireOptions> _hangfire;
+
+    public CleanupJobsRegistrar(IServiceProvider services, IOptions<HangfireOptions> hangfire)
+    {
+        _services = services;
+        _hangfire = hangfire;
+    }
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (hangfire.Value.ServerEnabled)
+        if (_hangfire.Value.ServerEnabled)
         {
-            services.GetRequiredService<IGlobalConfiguration>();
-            var manager = services.GetRequiredService<IRecurringJobManager>();
+            _services.GetRequiredService<IGlobalConfiguration>();
+            var manager = _services.GetRequiredService<IRecurringJobManager>();
             var utc = new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc };
 
             manager.AddOrUpdate<RefreshTokenCleanupJob>(

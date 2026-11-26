@@ -1,6 +1,10 @@
 namespace Planner.Domain.Auditing;
 
-/// <summary>Action names of the audit log (docs/DATABASE.md, 4.17). <c>sprint_forecast.created</c> belongs to a later plan.</summary>
+/// <summary>
+/// Action names of the audit log (docs/DATABASE.md, 4.17). <c>sprint_forecast.created</c> belongs to a later plan.
+/// <c>status_mapping.changed</c> and <c>calendar.changed</c> were removed by plan 13 (there are no statuses or calendar any more); rows of
+/// that kind written earlier are never shown.
+/// </summary>
 public static class AuditActions
 {
     public const string ProjectCreated = "project.created";
@@ -11,9 +15,7 @@ public static class AuditActions
     public const string AnalogHintChanged = "analog.hint_changed";
     public const string AnalogAddedManually = "analog.added_manually";
     public const string PredictionLinked = "prediction.linked";
-    public const string StatusMappingChanged = "status_mapping.changed";
     public const string ComplexityMappingChanged = "complexity_mapping.changed";
-    public const string CalendarChanged = "calendar.changed";
     public const string ParametersChanged = "parameters.changed";
     public const string MemberAdded = "member.added";
     public const string MemberRoleChanged = "member.role_changed";
@@ -27,8 +29,7 @@ public static class AuditActions
     public static IReadOnlyList<string> All { get; } =
     [
         ProjectCreated, PredictionCreated, PredictionRecalculated, AnalogExcluded, AnalogIncluded, AnalogHintChanged,
-        AnalogAddedManually, PredictionLinked, StatusMappingChanged, ComplexityMappingChanged, CalendarChanged,
-        ParametersChanged, MemberAdded, MemberRoleChanged, MemberRemoved, SyncRequested, TrackerLinkConfirmed,
-        TrackerLinkRemoved, PredictionUnlinked, ProjectDeleted,
+        AnalogAddedManually, PredictionLinked, ComplexityMappingChanged, ParametersChanged, MemberAdded, MemberRoleChanged,
+        MemberRemoved, SyncRequested, TrackerLinkConfirmed, TrackerLinkRemoved, PredictionUnlinked, ProjectDeleted,
     ];
 }

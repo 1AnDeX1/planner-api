@@ -24,7 +24,7 @@ public sealed class GoldenPathApiFactory : SyncApiFactory
 /// The whole product in one test, from nothing to a result, as a user meets it (plan 11, 11.8). It is documentation written as code:
 /// every step says what it proves. The same path, as requests, is <c>docs/demo.http</c>.
 /// </summary>
-public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<GoldenPathApiFactory>
+public class GoldenPathTests : IClassFixture<GoldenPathApiFactory>
 {
     private const string LeadEmail = "lead@demo.local";
     private const string DeveloperEmail = "dev@demo.local";
@@ -37,6 +37,13 @@ public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<Golde
     private static readonly string[] ExportComponents = ["export"];
     private static readonly string[] ExportLabels = ["export", "files"];
 
+    private readonly GoldenPathApiFactory _factory;
+
+    public GoldenPathTests(GoldenPathApiFactory factory)
+    {
+        _factory = factory;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // Every JSON answer of the path, kept for the last step, which looks through all of them.
@@ -44,7 +51,7 @@ public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<Golde
 
     private async Task<JsonDocument> CallAsync(string name, HttpMethod method, string url, string? token, HttpStatusCode expected, object? body = null)
     {
-        var response = await SyncWorld.SendAsync(factory.CreateClient(), method, url, token, body);
+        var response = await SyncWorld.SendAsync(_factory.CreateClient(), method, url, token, body);
         var text = await response.Content.ReadAsStringAsync(Ct);
         response.StatusCode.ShouldBe(expected, $"{name}: {text}");
         if (text.Length > 0)
@@ -95,12 +102,12 @@ public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<Golde
     [DockerFact]
     public async Task FromNothingToAForecastItsActualTimeAndAProfile_TheWholePathWorks()
     {
-        var mark = factory.Logs.Mark();
+        var mark = _factory.Logs.Mark();
 
-        // 1. GET /meta needs no sign-in and says what this deployment is: the simple engine, the demo tracker on, registration open.
+        // 1. GET /meta needs no sign-in and says what this deployment is: the cluster engine, the demo tracker on, registration open.
         using (var meta = await CallAsync("getMeta", HttpMethod.Get, "/api/v1/meta", null, HttpStatusCode.OK))
         {
-            meta.RootElement.GetProperty("engine").GetString().ShouldBe("simple");
+            meta.RootElement.GetProperty("engine").GetString().ShouldBe("cluster");
             meta.RootElement.GetProperty("registrationEnabled").GetBoolean().ShouldBeTrue();
             meta.RootElement.GetProperty("trackers").EnumerateArray()
                 .Single(tracker => tracker.GetProperty("type").GetString() == "fake").GetProperty("available").GetBoolean().ShouldBeTrue();
@@ -124,11 +131,11 @@ public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<Golde
 
         var demoUrl = $"/api/v1/projects/{demoId}";
 
-        // 4. The data quality report agrees with what the generator built: the usable issues, and the one status nobody has confirmed.
+        // 4. The data quality report agrees with what the generator built: the usable issues, and where their target time comes from.
         using (var quality = await CallAsync("getDataQuality", HttpMethod.Get, $"{demoUrl}/data-quality", lead, HttpStatusCode.OK))
         {
             quality.RootElement.GetProperty("eligibleCount").GetInt32().ShouldBe(Truth.Eligible("DEMO").Count);
-            quality.RootElement.GetProperty("unconfirmedStatuses").EnumerateArray().Select(status => status.GetProperty("name").GetString()).ShouldBe(["In Testing"]);
+            quality.RootElement.GetProperty("targetSources").EnumerateArray().Sum(item => item.GetProperty("completedCount").GetInt32()).ShouldBe(Truth.Completed("DEMO").Count);
         }
 
         // 5. A forecast for a new issue: an answer with a range, and analogs that are real issues of the history.
@@ -141,7 +148,6 @@ public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<Golde
                    issueType = "story",
                    components = ExportComponents,
                    labels = ExportLabels,
-                   complexity = 5,
                    userEstimateMinutes = 300,
                }))
         {
@@ -176,22 +182,25 @@ public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<Golde
             linked.RootElement.GetProperty("linkedExternalKey").GetString().ShouldBe(openKey);
             linked.RootElement.GetProperty("linkedIssue").ValueKind.ShouldBe(JsonValueKind.Null);
             linked.RootElement.GetProperty("actual").ValueKind.ShouldBe(JsonValueKind.Null);
+            linked.RootElement.GetProperty("actualStatus").GetString().ShouldBe("pending");
         }
 
         // 8. The issue is completed in the tracker and the next incremental import picks it up: the forecast now has the real time next to it.
         using (var connections = await CallAsync("listConnections", HttpMethod.Get, "/api/v1/connections", lead, HttpStatusCode.OK))
         {
             var connectionId = connections.RootElement.EnumerateArray().Single().GetProperty("id").GetGuid();
-            var world = SyncWorld.Attach(factory.CreateClient(), new Registered(LeadEmail, GoldenPathApiFactory.Password, leadId, lead), connectionId, demoId, "DEMO");
+            var world = SyncWorld.Attach(_factory.CreateClient(), new Registered(LeadEmail, GoldenPathApiFactory.Password, leadId, lead), connectionId, demoId, "DEMO");
 
-            factory.Source.Complete("DEMO", openKey, FeedbackWorld.CompletedAt);
+            _factory.Source.WithTimeSpent("DEMO", openKey, 180, FeedbackWorld.CompletedAt);
+            _factory.Source.Complete("DEMO", openKey, FeedbackWorld.CompletedAt);
             await world.StartSyncAcceptedAsync("incremental");
         }
 
         using (var resolved = await CallAsync("getForecast", HttpMethod.Get, $"{demoUrl}/forecasts/{forecastId}", lead, HttpStatusCode.OK))
         {
             resolved.RootElement.GetProperty("linkedIssue").GetProperty("key").GetString().ShouldBe(openKey);
-            resolved.RootElement.GetProperty("actual").GetProperty("activeMinutes").GetInt32().ShouldBeGreaterThan(0);
+            resolved.RootElement.GetProperty("actual").GetProperty("effortMinutes").GetInt32().ShouldBe(180);
+            resolved.RootElement.GetProperty("actualStatus").GetString().ShouldBe("available");
         }
 
         // 9. The developer signs in and says which tracker account is theirs; their own profile of accuracy is theirs alone and, with one
@@ -214,18 +223,17 @@ public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<Golde
         }
 
         // 11. The team lead asks for 5 analogs instead of 10: the next forecast has exactly 5.
-        using (var patched = await CallAsync("updateForecastParameters", HttpMethod.Patch, $"{demoUrl}/forecast-parameters", lead, HttpStatusCode.OK, new { k = 5 }))
+        using (var patched = await CallAsync("updateForecastParameters", HttpMethod.Patch, $"{demoUrl}/forecast-parameters", lead, HttpStatusCode.OK, new { analogsShown = 5 }))
         {
-            patched.RootElement.GetProperty("k").GetInt32().ShouldBe(5);
+            patched.RootElement.GetProperty("analogsShown").GetInt32().ShouldBe(5);
         }
 
-        using (var five = await CallAsync("createForecast (k = 5)", HttpMethod.Post, $"{demoUrl}/forecasts", lead, HttpStatusCode.Created, new
+        using (var five = await CallAsync("createForecast (analogsShown = 5)", HttpMethod.Post, $"{demoUrl}/forecasts", lead, HttpStatusCode.Created, new
                {
                    title = PrivateTitle,
                    issueType = "story",
                    components = ExportComponents,
                    labels = ExportLabels,
-                   complexity = 5,
                }))
         {
             five.RootElement.GetProperty("analogs").GetArrayLength().ShouldBe(5);
@@ -263,6 +271,6 @@ public class GoldenPathTests(GoldenPathApiFactory factory) : IClassFixture<Golde
             ("a tracker account id", "acc-1"),
         };
         secrets.AddRange(Roster.People.Where(person => !person.IsBot).Select(person => ("a name from the directory of the tracker", person.DisplayName)));
-        factory.Logs.EventsSince(mark).ShouldNotContainSecrets([.. secrets]);
+        _factory.Logs.EventsSince(mark).ShouldNotContainSecrets([.. secrets]);
     }
 }

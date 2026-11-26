@@ -1,24 +1,24 @@
 namespace Planner.Domain.Forecasting.Model;
 
-/// <summary>How much the user wants an analog to count: a factor of 0.5, 1 or 2 on its weight.</summary>
-public enum WeightHint
-{
-    Less,
-    Normal,
-    More,
-}
-
 public enum ForecastStatus
 {
     Ok,
     Abstained,
 }
 
-/// <summary>Why no forecast was made. The order of the checks is the order of the members.</summary>
+/// <summary>Why no forecast was made (docs/forecasting.md). The order of the members is the order of the checks.</summary>
 public enum AbstainReason
 {
+    /// <summary>There is no usable completed issue of the requested type.</summary>
     NoHistory,
+
+    /// <summary>The new issue has no content to compare, or it is too far from every cluster of its type.</summary>
+    NoSimilar,
+
+    /// <summary>The cluster (after the user's exclusions) has fewer issues than <c>nMin</c>.</summary>
     TooFewIssues,
+
+    /// <summary>The range <c>P85 / P15</c> is wider than <c>wMax</c>.</summary>
     SpreadTooLarge,
 }
 
@@ -36,17 +36,29 @@ public enum RiskLevel
     High,
 }
 
-/// <summary>Which engine produced the numbers. Later plans add <c>Combined</c> and <c>MethodA</c>.</summary>
+/// <summary>Which engine produced the numbers. <c>Simple</c> exists only for forecasts saved before plan 14; nothing produces it any more.</summary>
 public enum ForecastSource
 {
     Simple,
+    Cluster,
 }
 
-public enum SimilarityReasonCode
+/// <summary>How the text of an issue is compared: by its words, or by the normalized concepts Claude extracts from it.</summary>
+public enum TextMode
 {
-    SameType,
-    SharedComponent,
-    SharedLabel,
-    SimilarComplexity,
-    SharedTerms,
+    Words,
+    Claude,
+}
+
+/// <summary>Why a forecast was made in the mode <c>words</c> although <c>claude</c> was requested.</summary>
+public enum TextFallbackReason
+{
+    /// <summary>Fewer than 95 % of the usable issues have their concepts extracted.</summary>
+    IndexIncomplete,
+
+    NoKey,
+
+    ApiUnavailable,
+
+    InvalidResponse,
 }

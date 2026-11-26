@@ -12,36 +12,35 @@ public class PredictionTests
     private static readonly DateTimeOffset Now = new(2026, 11, 5, 9, 30, 0, TimeSpan.FromHours(2));
     private static readonly Guid ProjectId = Guid.CreateVersion7();
     private static readonly Guid Author = Guid.CreateVersion7();
-    private static readonly SimpleForecastEngine Engine = new(SimpleEngineSettings.Default);
-
-    private static readonly ForecastParameters Parameters = ForecastParameters.Default with { NMin = 5 };
+    
+    private static readonly ForecastParameters Parameters = ForecastParameters.Default with { NMin = 6 };
 
     private static readonly PredictionInput Input = new(
-        "Export of reports to Excel", "Large projects", "story", ["export"], ["excel"], 5, 300);
+        "Export of reports to Excel", "Large projects", "story", ["export"], ["excel"], 300);
 
-    private static List<HistoricalIssue> History(int count = 25)
+    private static List<HistoricalIssue> History(int count = 9)
         => [.. Enumerable.Range(0, count).Select(i => Issue(
             $"P-{i:000}",
             "story",
             ["export"],
             ["excel"],
-            5,
             ["export", "report", $"w{i}"],
             daysBeforeAsOf: 2 + i,
-            activeMinutes: 200 + (i * 10),
+            minutes: 200 + (i * 10),
             estimate: 180 + i))];
 
     private static ForecastRequest RequestFor(PredictionInput input, IEnumerable<Guid>? excluded = null, int? estimate = null)
-        => Request(input.IssueType, [.. input.Components], [.. input.Labels], input.Complexity, ["export", "report"], estimate ?? input.UserEstimateMinutes, excluded: excluded);
+        => Request(input.IssueType!, [.. input.Components], [.. input.Labels], ["export", "report"], estimate: estimate ?? input.UserEstimateMinutes, excluded: excluded);
 
     private static ForecastResult OkResult(List<HistoricalIssue> history, IEnumerable<Guid>? excluded = null, int? estimate = null)
-        => Engine.Run(RequestFor(Input, excluded, estimate), Snapshot(history), Parameters);
+        => Run(RequestFor(Input, excluded, estimate), history, Parameters);
 
     private static ForecastResult AbstainedResult(List<HistoricalIssue> history)
-        => Engine.Run(RequestFor(Input), Snapshot(history), Parameters with { NMin = 500 });
+        => Run(RequestFor(Input), history, Parameters with { NMin = 500 });
 
     private static Dictionary<Guid, ExclusionInfo> NoExclusions() => [];
 
+    [Trait("Req", "FR-18")]
     [Fact]
     public void Create_Ok_CopiesTheInputTheResultAndTheAnalogs()
     {
@@ -63,7 +62,6 @@ public class PredictionTests
         prediction.IssueType.ShouldBe("story");
         prediction.Components.ShouldBe(["export"]);
         prediction.Labels.ShouldBe(["excel"]);
-        prediction.Complexity.ShouldBe(5);
         prediction.UserEstimateMinutes.ShouldBe(300);
 
         prediction.Status.ShouldBe(ForecastStatus.Ok);
@@ -71,36 +69,35 @@ public class PredictionTests
         prediction.P15Minutes.ShouldBe(result.P15Minutes);
         prediction.P50Minutes.ShouldBe(result.P50Minutes);
         prediction.P85Minutes.ShouldBe(result.P85Minutes);
-        prediction.Source.ShouldBe(ForecastSource.Simple);
+        prediction.Source.ShouldBe(ForecastSource.Cluster);
         prediction.Confidence.ShouldBe(result.Confidence);
-        prediction.Z.ShouldBeNull();
-        prediction.Breakdown.ShouldBeNull();
-        prediction.Calibrated.ShouldBeFalse();
-        prediction.CalibrationQHat.ShouldBeNull();
-        prediction.CalibrationSampleSize.ShouldBeNull();
+        prediction.ClusterSize.ShouldBe(9);
+        prediction.ClusterMerged.ShouldBe(false);
+        prediction.ClusterSimilarity.ShouldBe(result.Cluster!.Similarity);
+        prediction.TextModeUsed.ShouldBe(TextMode.Words);
+        prediction.TextFallback.ShouldBeNull();
+        prediction.Concepts.ShouldBeNull();
         prediction.RiskLevel.ShouldBe(result.Risk!.Level);
         prediction.RiskExceedProbability.ShouldBe(result.Risk.ExceedProbability);
-        prediction.EffectiveAnalogCount.ShouldBe(result.EffectiveAnalogCount);
-        prediction.UsableIssueCount.ShouldBe(25);
-        prediction.Engine.ShouldBe("simple");
-        prediction.ModelVersion.ShouldBe("simple-1.0");
+        prediction.AnalogCount.ShouldBe(9);
+        prediction.Engine.ShouldBe("cluster");
+        prediction.ModelVersion.ShouldBe("cluster-1.0");
         prediction.IndexVersion.ShouldBe(7);
 
         prediction.Parameters.ShouldBe(Parameters);
         prediction.ParamsHash.ShouldBe(Parameters.Hash());
 
-        prediction.Analogs.Count.ShouldBe(10);
+        prediction.Analogs.Count.ShouldBe(9);
         prediction.Analogs.ShouldAllBe(a => a.Kind == AnalogKind.Analog && a.PredictionId == prediction.Id);
-        prediction.Analogs.Sum(a => a.Weight).ShouldBe(1.0, 1e-12);
         var first = prediction.Analogs.OrderBy(a => a.Rank).First();
         var source = history.Single(h => h.Id == first.AnalogIssueId);
-        first.ActiveMinutes.ShouldBe(source.ActiveMinutes);
+        first.TargetMinutes.ShouldBe(source.TargetMinutes);
         first.OriginalEstimateMinutes.ShouldBe(source.OriginalEstimateMinutes);
         first.CompletedAt.ShouldBe(source.CompletedAt);
-        first.WhySimilar.ShouldNotBeEmpty();
-        first.Contribution.ShouldNotBeNull();
+        first.Similarity.ShouldBe(result.Analogs[0].Similarity);
+        first.WhySimilar.ShouldBe(result.Analogs[0].WhySimilar);
         prediction.LinkedExternalKey.ShouldBeNull();
-        prediction.ActualActiveMinutes.ShouldBeNull();
+        prediction.ActualEffortMinutes.ShouldBeNull();
     }
 
     [Fact]
@@ -115,7 +112,6 @@ public class PredictionTests
 
         var excluded = prediction.Analogs.Single(a => a.AnalogIssueId == firstId);
         excluded.ExcludedByUser.ShouldBeTrue();
-        excluded.Weight.ShouldBe(0.0);
         excluded.ExclusionReason.ShouldBe(ExclusionReason.Anomaly);
         excluded.ExclusionNote.ShouldBe("one-off migration");
         prediction.Analogs.Where(a => a.AnalogIssueId != firstId).ShouldAllBe(a => !a.ExcludedByUser && a.ExclusionReason == null && a.ExclusionNote == null);
@@ -137,12 +133,14 @@ public class PredictionTests
         prediction.Confidence.ShouldBeNull();
         prediction.RiskLevel.ShouldBeNull();
         prediction.RiskExceedProbability.ShouldBeNull();
-        prediction.EffectiveAnalogCount.ShouldBe(0.0);
-        prediction.UsableIssueCount.ShouldBe(25);
+        prediction.AnalogCount.ShouldBe(result.AnalogCount);
+        prediction.ClusterSize.ShouldBeNull();
+        prediction.ClusterSimilarity.ShouldBeNull();
+        prediction.ClusterMerged.ShouldBeNull();
 
         prediction.Analogs.Count.ShouldBe(5);
-        prediction.Analogs.ShouldAllBe(a => a.Kind == AnalogKind.Nearest && a.Weight == 0.0 && !a.ExcludedByUser && !a.AddedManually && a.Contribution == null);
-        prediction.Analogs.ShouldAllBe(a => a.WhySimilar.Count == 0);
+        prediction.Analogs.ShouldAllBe(a => a.Kind == AnalogKind.Nearest && !a.ExcludedByUser && !a.AddedManually);
+        prediction.Analogs.ShouldAllBe(a => a.WhySimilar == null);
         prediction.Analogs.Select(a => a.Rank).Order().ShouldBe([1, 2, 3, 4, 5]);
     }
 
@@ -154,16 +152,6 @@ public class PredictionTests
         // The stored hash is the hash of the stored parameters, which is what makes the record reproducible.
         prediction.Parameters.Hash().ShouldBe(prediction.ParamsHash);
         prediction.ParamsHash.ShouldNotBe(ForecastParameters.Default.Hash());
-    }
-
-    [Fact]
-    public void Create_ComplexityOutOfRange_Throws()
-    {
-        var result = OkResult(History());
-
-        Should.Throw<DomainException>(() => Prediction.Create(ProjectId, Author, Input with { Complexity = 0 }, Parameters, 1, AsOf, result, NoExclusions(), Now));
-        Should.Throw<DomainException>(() => Prediction.Create(ProjectId, Author, Input with { Complexity = 11 }, Parameters, 1, AsOf, result, NoExclusions(), Now));
-        Should.NotThrow(() => Prediction.Create(ProjectId, Author, Input with { Complexity = 10 }, Parameters, 1, AsOf, result, NoExclusions(), Now));
     }
 
     [Theory]
@@ -257,12 +245,11 @@ public class PredictionTests
         prediction.PreviousResult.P85Minutes.ShouldBe(first.P85Minutes);
         prediction.PreviousResult.RiskLevel.ShouldBe(first.Risk!.Level);
         prediction.PreviousResult.ExceedProbability.ShouldBe(first.Risk.ExceedProbability);
-        prediction.PreviousResult.Source.ShouldBe(ForecastSource.Simple);
+        prediction.PreviousResult.Source.ShouldBe(ForecastSource.Cluster);
 
         var row = prediction.Analogs.Single(a => a.AnalogIssueId == excludedId);
         row.ExcludedByUser.ShouldBeTrue();
         row.ExclusionReason.ShouldBe(ExclusionReason.TooOld);
-        row.Weight.ShouldBe(0.0);
         prediction.Analogs.Count.ShouldBe(second.Analogs.Count);
     }
 
@@ -288,7 +275,6 @@ public class PredictionTests
         var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), NoExclusions(), Now);
 
         Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput() with { Title = "Another" }, 2, OkResult(history), NoExclusions(), Now));
-        Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput() with { Complexity = 3 }, 2, OkResult(history), NoExclusions(), Now));
         Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput() with { Labels = ["other"] }, 2, OkResult(history), NoExclusions(), Now));
         prediction.Revision.ShouldBe(1);
     }
@@ -302,7 +288,7 @@ public class PredictionTests
         prediction.Recalculate(
             prediction.ToInput() with { UserEstimateMinutes = null },
             2,
-            Engine.Run(Request("story", ["export"], ["excel"], 5, ["export", "report"]), Snapshot(history), Parameters),
+            Run(Request("story", ["export"], ["excel"], ["export", "report"]), history, Parameters),
             NoExclusions(),
             Now);
 
@@ -368,7 +354,7 @@ public class PredictionTests
         public bool Equals(PredictionInput? x, PredictionInput? y)
             => x is not null && y is not null
                && x.Title == y.Title && x.Description == y.Description && x.IssueType == y.IssueType
-               && x.Complexity == y.Complexity && x.UserEstimateMinutes == y.UserEstimateMinutes
+               && x.UserEstimateMinutes == y.UserEstimateMinutes
                && x.Components.SequenceEqual(y.Components) && x.Labels.SequenceEqual(y.Labels);
 
         public int GetHashCode(PredictionInput obj) => obj.Title.GetHashCode(StringComparison.Ordinal);

@@ -7,26 +7,78 @@ using Planner.Application.Features.Forecasts;
 using Planner.Application.Features.Issues;
 using Planner.Domain.Forecasting.Engines;
 using Planner.Domain.Forecasting.Model;
+using Planner.Domain.Issues;
 using Planner.Domain.Predictions;
 using Planner.Domain.Projects;
 
 namespace Planner.Application.UnitTests.Fakes;
 
-/// <summary>The real primitive engine that remembers how it was called.</summary>
-internal sealed class CountingEngine(IForecastEngine inner) : IForecastEngine
+/// <summary>The real cluster engine that remembers how it was called.</summary>
+internal sealed class CountingEngine : IForecastEngine
 {
+    private readonly IForecastEngine _inner;
+
+    public CountingEngine(IForecastEngine inner)
+    {
+        _inner = inner;
+    }
+
     public int Calls { get; private set; }
 
     public ForecastRequest? LastRequest { get; private set; }
 
     public ForecastParameters? LastParameters { get; private set; }
 
-    public ForecastResult Run(ForecastRequest request, HistorySnapshot history, ForecastParameters parameters)
+    public ClusterModel? LastModel { get; private set; }
+
+    public ForecastResult Run(ForecastRequest request, ClusterModel model, ForecastParameters parameters)
     {
         Calls++;
         LastRequest = request;
         LastParameters = parameters;
-        return inner.Run(request, history, parameters);
+        LastModel = model;
+        return _inner.Run(request, model, parameters);
+    }
+
+    public ForecastResult RunHistorical(ForecastRequest request, ClusterModel model, ForecastParameters parameters)
+        => _inner.RunHistorical(request, model, parameters);
+}
+
+/// <summary>Builds the model every time (no cache) and remembers how it was asked.</summary>
+internal sealed class FakeModelProvider : IForecastModelProvider
+{
+    public int Calls { get; private set; }
+
+    public List<TextMode> ModesAsked { get; } = [];
+
+    public Task<ClusterModel> GetAsync(HistorySnapshot history, ForecastParameters parameters, TextMode mode, DateTimeOffset asOf, CancellationToken ct)
+    {
+        Calls++;
+        ModesAsked.Add(mode);
+        return Task.FromResult(ClusterModelBuilder.Build(history, parameters, asOf, mode));
+    }
+}
+
+/// <summary>The service that extracts concepts, answering what a test says; it remembers how often and with what it was asked.</summary>
+internal sealed class FakeConceptExtractor : ITextConceptExtractor
+{
+    public bool IsConfigured { get; set; }
+
+    public string Version { get; set; } = "concepts-test";
+
+    public int Calls { get; private set; }
+
+    public List<IReadOnlyList<ConceptSource>> Asked { get; } = [];
+
+    /// <summary>What the service answers; by default the same two concepts for every task.</summary>
+    public Func<IReadOnlyList<ConceptSource>, ConceptExtraction> Answer { get; set; }
+        = tasks => new ConceptExtraction(tasks.ToDictionary(task => task.Id, task => (IReadOnlyList<string>)["export", "report"]), null);
+
+    public Task<ConceptExtraction> ExtractAsync(IReadOnlyList<ConceptSource> tasks, CancellationToken ct)
+    {
+        Calls++;
+        Asked.Add(tasks);
+        return Task.FromResult(Answer(tasks));
     }
 }
 
@@ -41,6 +93,36 @@ internal sealed class FakeHistoryProvider : IHistoryProvider
         Calls++;
         return Task.FromResult(Snapshot);
     }
+}
+
+/// <summary>Remembers which projects were asked to have their concepts extracted.</summary>
+internal sealed class FakeConceptIndexScheduler : IConceptIndexScheduler
+{
+    public List<Guid> Requested { get; } = [];
+
+    public void Request(Guid projectId) => Requested.Add(projectId);
+}
+
+/// <summary>Remembers which projects were asked to have their cluster model built in the background.</summary>
+internal sealed class FakeForecastModelWarmer : IForecastModelWarmer
+{
+    public List<Guid> Requested { get; } = [];
+
+    public void Request(Guid projectId) => Requested.Add(projectId);
+}
+
+/// <summary>Answers the counts a test sets.</summary>
+internal sealed class FakeConceptIndexStore : IConceptIndexStore
+{
+    public ConceptIndexCounts Counts { get; set; } = new(0, 0);
+
+    public Task<ConceptIndexCounts> CountAsync(Guid projectId, string version, CancellationToken ct) => Task.FromResult(Counts);
+
+    public Task<IReadOnlyList<ConceptCandidate>> ListMissingAsync(Guid projectId, string version, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<ConceptCandidate>>([]);
+
+    public Task SaveAsync(IReadOnlyDictionary<Guid, IReadOnlyList<string>> concepts, string version, DateTimeOffset now, CancellationToken ct)
+        => Task.CompletedTask;
 }
 
 internal sealed class InMemoryPredictionRepository : IPredictionRepository
@@ -61,11 +143,18 @@ internal sealed class InMemoryPredictionRepository : IPredictionRepository
     }
 }
 
-internal sealed class FakePredictionQueries(InMemoryPredictionRepository predictions) : IPredictionQueries
+internal sealed class FakePredictionQueries : IPredictionQueries
 {
+    private readonly InMemoryPredictionRepository _predictions;
+
+    public FakePredictionQueries(InMemoryPredictionRepository predictions)
+    {
+        _predictions = predictions;
+    }
+
     public Task<PagedResult<ForecastListItemDto>> ListAsync(Guid projectId, Guid userId, int page, int pageSize, CancellationToken ct)
     {
-        var own = predictions.Items
+        var own = _predictions.Items
             .Where(p => p.ProjectId == projectId && p.CreatedByUserId == userId)
             .OrderByDescending(p => p.CreatedAt)
             .ThenByDescending(p => p.Id)
@@ -74,15 +163,23 @@ internal sealed class FakePredictionQueries(InMemoryPredictionRepository predict
         var items = own.Skip((page - 1) * pageSize).Take(pageSize)
             .Select(p => new ForecastListItemDto(
                 p.Id, p.Title, p.CreatedAt, p.Revision, p.Status, p.P15Minutes, p.P50Minutes, p.P85Minutes,
-                p.Confidence, p.RiskLevel, p.UserEstimateMinutes, p.LinkedExternalKey, p.ActualActiveMinutes, p.WithinRange))
+                p.Confidence, p.RiskLevel, p.UserEstimateMinutes, p.LinkedExternalKey, p.ActualEffortMinutes,
+                ActualAvailability.Evaluate(p.LinkedExternalKey is not null, p.ActualEffortMinutes is not null, null).Status, null, p.WithinRange))
             .ToArray();
         return Task.FromResult(new PagedResult<ForecastListItemDto>(items, page, pageSize, own.Length));
     }
 }
 
 /// <summary>Issues known by the id of a history snapshot; remembers what a search asked for.</summary>
-internal sealed class FakeIssueQueries(FakeHistoryProvider history) : IIssueQueries
+internal sealed class FakeIssueQueries : IIssueQueries
 {
+    private readonly FakeHistoryProvider _history;
+
+    public FakeIssueQueries(FakeHistoryProvider history)
+    {
+        _history = history;
+    }
+
     public string? LastQuery { get; private set; }
 
     public int? LastLimit { get; private set; }
@@ -102,14 +199,19 @@ internal sealed class FakeIssueQueries(FakeHistoryProvider history) : IIssueQuer
 
     public Task<IReadOnlyDictionary<Guid, IssueDisplay>> GetDisplayAsync(Guid projectId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
-        var shown = history.Snapshot.Issues.Where(i => ids.Contains(i.Id)).ToDictionary(
+        var shown = _history.Snapshot.Issues.Where(i => ids.Contains(i.Id)).ToDictionary(
             i => i.Id,
-            i => new IssueDisplay(i.Key, $"Title of {i.Key}", $"https://tracker.test/browse/{i.Key}", i.IssueType ?? string.Empty));
+            i => new IssueDisplay(i.Key, $"Title of {i.Key}", $"https://tracker.test/browse/{i.Key}", i.IssueType ?? string.Empty, new IssueActualState(true, true, false, i.TargetSource == TargetSource.Worklog ? i.TargetMinutes : null)));
 
         // The imported issues that linking found (they need not be usable, so they are not in the history).
         foreach (var (key, target) in Stored.Where(pair => ids.Contains(pair.Value.Id)))
         {
-            shown[target.Id] = new IssueDisplay(key, $"Title of {key}", $"https://tracker.test/browse/{key}", "Task");
+            shown[target.Id] = new IssueDisplay(
+                key,
+                $"Title of {key}",
+                $"https://tracker.test/browse/{key}",
+                "Task",
+                new IssueActualState(target.CompletedAt is not null, target.IsEligible, target.DeletedInTracker, target.TargetSource == TargetSource.Worklog ? target.TargetMinutes : null));
         }
 
         return Task.FromResult<IReadOnlyDictionary<Guid, IssueDisplay>>(shown);
@@ -124,7 +226,7 @@ internal sealed class FakeIssueQueries(FakeHistoryProvider history) : IIssueQuer
 
     public Task<IssueDetailsDto?> GetDetailsAsync(Guid projectId, Guid issueId, CancellationToken ct)
     {
-        var issue = history.Snapshot.Find(issueId);
+        var issue = _history.Snapshot.Find(issueId);
         if (issue is null || Unusable.Contains(issueId))
         {
             return Task.FromResult<IssueDetailsDto?>(null);
@@ -132,8 +234,8 @@ internal sealed class FakeIssueQueries(FakeHistoryProvider history) : IIssueQuer
 
         return Task.FromResult<IssueDetailsDto?>(new IssueDetailsDto(
             issue.Id, issue.Key, $"Title of {issue.Key}", string.Empty, false, issue.IssueType ?? string.Empty, null, [], [],
-            issue.Complexity, null, issue.OriginalEstimateMinutes, issue.ActiveMinutes, 1, false, issue.CompletedAt, issue.CompletedAt,
-            $"https://tracker.test/browse/{issue.Key}", null, []));
+            null, null, issue.OriginalEstimateMinutes, issue.TargetSource == TargetSource.Worklog ? issue.TargetMinutes : null, issue.TargetMinutes, issue.TargetSource, issue.CompletedAt, issue.CompletedAt,
+            $"https://tracker.test/browse/{issue.Key}", null));
     }
 }
 
@@ -167,7 +269,13 @@ internal sealed class ForecastWorld
         Project = World.AddProject(World.AddConnection());
         History = new FakeHistoryProvider();
         SetHistory(MakeHistory(historySize));
-        Engine = new CountingEngine(new SimpleForecastEngine(SimpleEngineSettings.Default));
+        Engine = new CountingEngine(new ClusterForecastEngine());
+        Models = new FakeModelProvider();
+        Extractor = new FakeConceptExtractor();
+        Calculator = new ForecastCalculator(Models, Engine, Extractor);
+
+        // One cluster for the whole history: the tests of the use cases are about the use cases, and the method has its own tests.
+        Project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 1000 }, World.Time.GetUtcNow());
         Issues = new FakeIssueQueries(History);
         Mapper = new ForecastDtoMapper(Issues);
         Queries = new FakePredictionQueries(Predictions);
@@ -180,6 +288,12 @@ internal sealed class ForecastWorld
     public FakeHistoryProvider History { get; }
 
     public CountingEngine Engine { get; }
+
+    public FakeModelProvider Models { get; }
+
+    public FakeConceptExtractor Extractor { get; }
+
+    public ForecastCalculator Calculator { get; }
 
     public FakeIssueQueries Issues { get; }
 
@@ -198,8 +312,8 @@ internal sealed class ForecastWorld
             "story",
             new HashSet<string>(["excel"], StringComparer.Ordinal),
             new HashSet<string>(["export"], StringComparer.Ordinal),
-            5,
-            new HashSet<string>(["export", "report", $"w{i}"], StringComparer.Ordinal),
+            ["export", "report", $"w{i}"],
+            null,
             HistoryEnd.AddDays(-(i + 2)),
             200 + (i * 10),
             180 + i))];
@@ -216,10 +330,10 @@ internal sealed class ForecastWorld
     }
 
     public CreateForecastHandler Create(Guid? userId = null)
-        => new(AccessOf(userId), World.ProjectQueries, History, Engine, Predictions, Mapper, World.Audit, World.Time);
+        => new(AccessOf(userId), World.ProjectQueries, History, Calculator, Predictions, Mapper, World.Audit, World.Time);
 
     public RecalculateForecastHandler Recalculate(Guid? userId = null, IUnitOfWork? unitOfWork = null)
-        => new(AccessOf(userId), Predictions, History, Engine, Mapper, World.Audit, unitOfWork ?? World.UnitOfWork, World.Time);
+        => new(AccessOf(userId), Predictions, History, Calculator, Mapper, World.Audit, unitOfWork ?? World.UnitOfWork, World.Time);
 
     public ProjectTrackerResolver Resolver => new(World.ProjectQueries, World.Connections, World.Adapters, World.Infos);
 
@@ -242,7 +356,7 @@ internal sealed class ForecastWorld
         => new(AccessOf(userId), Issues);
 
     public static CreateForecastCommand NewForecast(Guid projectId, string title = "Export reports to Excel for large projects")
-        => new(projectId, title, "Reports time out", " Story ", ["Export"], ["excel"], 5, 300);
+        => new(projectId, title, "Reports time out", " Story ", ["Export"], ["excel"], 300);
 
     private FakeProjectAccess AccessOf(Guid? userId)
         => new(new FakeCurrentUser(userId ?? TeamLead), InMemoryProjects);
@@ -255,7 +369,7 @@ internal sealed class FakeAccuracyQueries : IAccuracyQueries
 {
     public bool Linked { get; set; }
 
-    public EstimateSample Estimates { get; set; } = new(0, null, 0);
+    public EstimateSample Estimates { get; set; } = new(0, null, 0, 0);
 
     public ForecastSample Forecasts { get; set; } = new(0, 0, null);
 
@@ -299,6 +413,10 @@ internal sealed class FakeAccuracyQueries : IAccuracyQueries
         return Task.FromResult(TrustRows);
     }
 
+    public EstimationGroupRow TeamRow { get; set; } = new(string.Empty, 0, 0, null, 0, 0);
+
+    public Task<EstimationGroupRow> GetTeamEstimatesAsync(Guid projectId, decimal factor, CancellationToken ct) => Task.FromResult(TeamRow);
+
     public Task<IReadOnlyList<EstimationGroupRow>> GetEstimationGroupsAsync(Guid projectId, EstimationGrouping grouping, decimal factor, CancellationToken ct)
     {
         Grouping = grouping;
@@ -306,19 +424,28 @@ internal sealed class FakeAccuracyQueries : IAccuracyQueries
     }
 }
 
-internal sealed class FakeTrackerLinkQueries(InMemoryTrackerPersonRepository people, InMemoryProjectRepository projects) : ITrackerLinkQueries
+internal sealed class FakeTrackerLinkQueries : ITrackerLinkQueries
 {
+    private readonly InMemoryTrackerPersonRepository _people;
+    private readonly InMemoryProjectRepository _projects;
+
+    public FakeTrackerLinkQueries(InMemoryTrackerPersonRepository people, InMemoryProjectRepository projects)
+    {
+        _people = people;
+        _projects = projects;
+    }
+
     public Task<bool> HasLinkAsync(Guid connectionId, Guid userId, CancellationToken ct)
-        => Task.FromResult(people.Items.Any(person => person.ConnectionId == connectionId && person.LinkedUserId == userId));
+        => Task.FromResult(_people.Items.Any(person => person.ConnectionId == connectionId && person.LinkedUserId == userId));
 
     public Task<IReadOnlyList<Guid>> ListLinkedMemberIdsAsync(Guid projectId, CancellationToken ct)
     {
-        var project = projects.Items.Single(p => p.Id == projectId);
+        var project = _projects.Items.Single(p => p.Id == projectId);
         IReadOnlyList<Guid> ids =
         [
             .. project.Members
                 .Select(member => member.UserId)
-                .Where(userId => people.Items.Any(person => person.ConnectionId == project.ConnectionId && person.LinkedUserId == userId)),
+                .Where(userId => _people.Items.Any(person => person.ConnectionId == project.ConnectionId && person.LinkedUserId == userId)),
         ];
         return Task.FromResult(ids);
     }

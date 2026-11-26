@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Planner.Domain.Issues;
 using Planner.WebApi.IntegrationTests.Administration;
 using Planner.WebApi.IntegrationTests.Sync;
 using Planner.WebApi.IntegrationTests.TestSupport;
@@ -12,9 +13,14 @@ namespace Planner.WebApi.IntegrationTests.Feedback;
 /// that fills it.
 /// </summary>
 [Collection(FeedbackTestGroup.Name)]
-public class ForecastFeedbackApiTests(FeedbackFixture fixture)
+public class ForecastFeedbackApiTests
 {
-    private static readonly int[] WorkingWeek = [1, 2, 3, 4, 5];
+    private readonly FeedbackFixture _fixture;
+
+    public ForecastFeedbackApiTests(FeedbackFixture fixture)
+    {
+        _fixture = fixture;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -23,12 +29,12 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task OpenIssue_IsLinkedByKey_ThenCompleted_TheNextImportFillsThePlanActualComparison()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var key = FeedbackWorld.OpenKeys()[0];
         var id = await w.CreateForecastIdAsync(w.Lead);
 
         // (a) The tracker knows the issue, the history does not: only the key is kept, there is no fact.
-        var calls = fixture.Factory.Adapter.Calls;
+        var calls = _fixture.Factory.Adapter.Calls;
         using (var linked = await w.LinkOkAsync(w.Lead, id, key.ToLowerInvariant()))
         {
             linked.RootElement.GetProperty("linkedExternalKey").GetString().ShouldBe(key);
@@ -36,17 +42,20 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
             linked.RootElement.IsNullOrMissing("actual").ShouldBeTrue();
         }
 
-        fixture.Factory.Adapter.Calls.ShouldBe(calls + 1, "one call to the tracker, to see that the issue exists");
+        _fixture.Factory.Adapter.Calls.ShouldBe(calls + 1, "one call to the tracker, to see that the issue exists");
         (await w.StoredLinkAsync(id)).ShouldBe((null, key, null, null));
 
         // (b) The issue is completed in the tracker and imported.
-        fixture.Factory.Source.Complete("DEMO", key, FeedbackWorld.CompletedAt);
+        _fixture.Factory.Source.WithTimeSpent("DEMO", key, 240, FeedbackWorld.CompletedAt);
+        _fixture.Factory.Source.Complete("DEMO", key, FeedbackWorld.CompletedAt);
         await w.IncrementalAsync();
 
         var issue = await w.IssueAsync(key);
         issue.IsEligible.ShouldBeTrue("the scenario needs a usable issue");
         issue.CompletedAt.ShouldNotBeNull();
-        var actual = issue.ActiveMinutes!.Value;
+        issue.TargetSource.ShouldBe(TargetSource.Worklog);
+        var actual = issue.TargetMinutes!.Value;
+        actual.ShouldBe(240);
 
         using var read = await w.GetForecastAsync(w.Lead, id);
         var root = read.RootElement;
@@ -59,8 +68,10 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
         linkedIssue.GetProperty("key").GetString().ShouldBe(key);
         linkedIssue.GetProperty("url").GetString().ShouldEndWith($"/browse/{key}");
 
+        root.GetProperty("actualStatus").GetString().ShouldBe("available");
         var fact = root.GetProperty("actual");
-        fact.GetProperty("activeMinutes").GetInt32().ShouldBe(actual);
+        fact.GetProperty("effortMinutes").GetInt32().ShouldBe(actual);
+        fact.TryGetProperty("source", out _).ShouldBeFalse("the fact always comes from the worklog: there is nothing to choose");
         fact.GetProperty("filledAt").GetDateTimeOffset().ShouldBeGreaterThan(FeedbackWorld.CompletedAt.AddYears(-1));
         fact.GetProperty("withinRange").GetBoolean().ShouldBe(p15 <= actual && actual <= p85);
         fact.GetProperty("actualToP50").GetDouble().ShouldBe((double)actual / p50, 1e-9);
@@ -73,7 +84,8 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
         // The list shows the same.
         using var list = await w.GetJsonAsync(w.Lead, w.ForecastsUrl());
         var item = list.RootElement.GetProperty("items").EnumerateArray().Single(entry => entry.GetProperty("id").GetGuid() == id);
-        item.GetProperty("actualActiveMinutes").GetInt32().ShouldBe(actual);
+        item.GetProperty("actualEffortMinutes").GetInt32().ShouldBe(actual);
+        item.GetProperty("actualStatus").GetString().ShouldBe("available");
         item.GetProperty("withinRange").GetBoolean().ShouldBe(p15 <= actual && actual <= p85);
         item.GetProperty("linkedExternalKey").GetString().ShouldBe(key);
     }
@@ -81,7 +93,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task ASyncThatChangesNothing_LeavesTheFactAndItsTimestampAlone()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var key = FeedbackWorld.PlainCompletedKeys()[0];
         var id = await w.CreateForecastIdAsync(w.Lead);
         using (await w.LinkOkAsync(w.Lead, id, key))
@@ -102,20 +114,20 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task CompletedUsableIssue_GivesTheFactAtOnce_WithoutAskingTheTracker()
     {
-        var w = await fixture.NewWorldAsync();
-        var truth = Truth.Eligible("DEMO").First(t => !t.Reopened && !t.UsesHistoricalStatus);
+        var w = await _fixture.NewWorldAsync();
+        var truth = Truth.Eligible("DEMO").First(t => t.TargetSource == TargetSource.Worklog);
         var id = await w.CreateForecastIdAsync(w.Lead);
-        var calls = fixture.Factory.Adapter.Calls;
+        var calls = _fixture.Factory.Adapter.Calls;
 
         using var linked = await w.LinkOkAsync(w.Lead, id, truth.Key);
 
-        fixture.Factory.Adapter.Calls.ShouldBe(calls, "the issue is in the history: the tracker need not be asked");
+        _fixture.Factory.Adapter.Calls.ShouldBe(calls, "the issue is in the history: the tracker need not be asked");
         var root = linked.RootElement;
         var issue = await w.IssueAsync(truth.Key);
         root.GetProperty("linkedIssue").GetProperty("issueId").GetGuid().ShouldBe(issue.Id);
-        var actual = root.GetProperty("actual").GetProperty("activeMinutes").GetInt32();
-        actual.ShouldBe(issue.ActiveMinutes!.Value);
-        actual.ShouldBe(truth.ActiveMinutes, "the generator built the issue to have this active time");
+        var actual = root.GetProperty("actual").GetProperty("effortMinutes").GetInt32();
+        actual.ShouldBe(issue.TargetMinutes!.Value);
+        actual.ShouldBe(truth.TargetMinutes!.Value, "the generator built the issue to have this logged time");
         var p15 = root.GetProperty("p15Minutes").GetInt32();
         var p85 = root.GetProperty("p85Minutes").GetInt32();
         root.GetProperty("actual").GetProperty("withinRange").GetBoolean().ShouldBe(p15 <= actual && actual <= p85);
@@ -124,7 +136,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task IssueThatIsNotUsable_IsLinked_ButGivesNoFact()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var excluded = Truth.Completed("DEMO").First(t => t.Category != Planner.Infrastructure.Trackers.Fake.Data.FakeIssueCategory.Eligible);
         var id = await w.CreateForecastIdAsync(w.Lead);
 
@@ -134,6 +146,60 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
         issue.IsEligible.ShouldBeFalse();
         linked.RootElement.GetProperty("linkedIssue").GetProperty("issueId").GetGuid().ShouldBe(issue.Id);
         linked.RootElement.IsNullOrMissing("actual").ShouldBeTrue();
+        linked.RootElement.GetProperty("actualStatus").GetString().ShouldBe("unavailable");
+        linked.RootElement.GetProperty("actualUnavailableReason").GetString().ShouldBeOneOf("notUsable", "noWorklog");
+    }
+
+    [DockerFact]
+    public async Task CompletedUsableIssueWithoutAWorklog_IsLinked_ButItsEstimateIsNeverTheFact()
+    {
+        var w = await _fixture.NewWorldAsync();
+        var key = FeedbackWorld.EstimateOnlyCompletedKeys()[0];
+        var id = await w.CreateForecastIdAsync(w.Lead);
+
+        using var linked = await w.LinkOkAsync(w.Lead, id, key);
+
+        var issue = await w.IssueAsync(key);
+        issue.IsEligible.ShouldBeTrue("an estimate-only issue is usable for the history");
+        issue.TargetSource.ShouldBe(TargetSource.Estimate);
+        linked.RootElement.GetProperty("linkedIssue").GetProperty("issueId").GetGuid().ShouldBe(issue.Id);
+        linked.RootElement.IsNullOrMissing("actual").ShouldBeTrue();
+        linked.RootElement.GetProperty("actualStatus").GetString().ShouldBe("unavailable");
+        linked.RootElement.GetProperty("actualUnavailableReason").GetString().ShouldBe("noWorklog");
+        (await w.StoredLinkAsync(id)).Actual.ShouldBeNull();
+
+        // A later sync does not invent one either.
+        await w.IncrementalAsync();
+        await w.FullAsync();
+        (await w.StoredLinkAsync(id)).Actual.ShouldBeNull();
+    }
+
+    [DockerFact]
+    public async Task AWorklogThatAppearsLater_FillsTheFact_AndOneThatDisappears_TakesItBack()
+    {
+        var w = await _fixture.NewWorldAsync();
+        var key = FeedbackWorld.EstimateOnlyCompletedKeys()[1];
+        var id = await w.CreateForecastIdAsync(w.Lead);
+        using (await w.LinkOkAsync(w.Lead, id, key))
+        {
+        }
+
+        (await w.StoredLinkAsync(id)).Actual.ShouldBeNull();
+
+        _fixture.Factory.Source.WithTimeSpent("DEMO", key, 555, FeedbackWorld.CompletedAt);
+        await w.IncrementalAsync();
+        (await w.StoredLinkAsync(id)).Actual.ShouldBe(555);
+        using (var read = await w.GetForecastAsync(w.Lead, id))
+        {
+            read.RootElement.GetProperty("actualStatus").GetString().ShouldBe("available");
+        }
+
+        _fixture.Factory.Source.WithTimeSpent("DEMO", key, null, FeedbackWorld.CompletedAt.AddDays(1));
+        await w.IncrementalAsync();
+        (await w.StoredLinkAsync(id)).Actual.ShouldBeNull();
+        using var after = await w.GetForecastAsync(w.Lead, id);
+        after.RootElement.GetProperty("actualStatus").GetString().ShouldBe("unavailable");
+        after.RootElement.GetProperty("actualUnavailableReason").GetString().ShouldBe("noWorklog");
     }
 
     // ---- d: an issue only the tracker knows ----------------------------------------------------------------------------
@@ -141,8 +207,8 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task NewIssueOfTheTracker_IsLinkedByKey_AndFoundByTheNextImport()
     {
-        var w = await fixture.NewWorldAsync();
-        fixture.Factory.Source.Add("DEMO", MutableFakeDataSource.Completed("DEMO", 9001, FeedbackWorld.CompletedAt));
+        var w = await _fixture.NewWorldAsync();
+        _fixture.Factory.Source.Add("DEMO", MutableFakeDataSource.Completed("DEMO", 9001, FeedbackWorld.CompletedAt, timeSpentMinutes: 200));
         var id = await w.CreateForecastIdAsync(w.Lead);
 
         using (var linked = await w.LinkOkAsync(w.Lead, id, "DEMO-9001"))
@@ -160,47 +226,11 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
         issue.IsEligible.ShouldBeTrue("the scenario needs a usable issue");
         var stored = await w.StoredLinkAsync(id);
         stored.LinkedIssueId.ShouldBe(issue.Id);
-        stored.Actual.ShouldBe(issue.ActiveMinutes);
+        stored.Actual.ShouldBe(issue.TargetMinutes);
+        stored.Actual.ShouldBe(200);
         using var read = await w.GetForecastAsync(w.Lead, id);
         read.RootElement.GetProperty("linkedIssue").GetProperty("key").GetString().ShouldBe("DEMO-9001");
-        read.RootElement.GetProperty("actual").GetProperty("activeMinutes").GetInt32().ShouldBe(issue.ActiveMinutes!.Value);
-    }
-
-    // ---- e: the active time changes ------------------------------------------------------------------------------------
-
-    [DockerFact]
-    public async Task ChangedCalendar_RecomputesTheIssue_AndTheFactFollows()
-    {
-        var w = await fixture.NewWorldAsync();
-        var issue = (await w.EligibleIssuesAsync()).First(i => i.ActiveMinutes is >= 1500 and <= 3000);
-        var id = await w.CreateForecastIdAsync(w.Lead);
-        using (var linked = await w.LinkOkAsync(w.Lead, id, issue.Key))
-        {
-            linked.RootElement.GetProperty("actual").GetProperty("activeMinutes").GetInt32().ShouldBe(issue.ActiveMinutes!.Value);
-        }
-
-        var filledBefore = (await w.StoredLinkAsync(id)).FilledAt!.Value;
-
-        // Half a working day instead of a whole one: every issue has less active time. The recomputation runs by itself.
-        var changed = await w.World.SendAsync(
-            HttpMethod.Put,
-            "/calendar",
-            new
-            {
-                timeZone = "Europe/Kyiv",
-                workDays = WorkingWeek,
-                workHours = new[] { new { from = "09:00", to = "13:00" } },
-                holidays = Array.Empty<string>(),
-            });
-        (await changed.ExpectAsync(HttpStatusCode.OK)).Dispose();
-
-        var after = await w.IssueAsync(issue.Key);
-        after.IsEligible.ShouldBeTrue("the scenario needs the issue to stay usable");
-        after.ActiveMinutes.ShouldNotBe(issue.ActiveMinutes, "the shorter day must change the active time");
-
-        using var read = await w.GetForecastAsync(w.Lead, id);
-        read.RootElement.GetProperty("actual").GetProperty("activeMinutes").GetInt32().ShouldBe(after.ActiveMinutes!.Value);
-        (await w.StoredLinkAsync(id)).FilledAt!.Value.ShouldBeGreaterThan(filledBefore);
+        read.RootElement.GetProperty("actual").GetProperty("effortMinutes").GetInt32().ShouldBe(issue.TargetMinutes!.Value);
     }
 
     // ---- f: reopened ---------------------------------------------------------------------------------------------------
@@ -208,7 +238,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task ReopenedIssue_TakesTheFactBack_ButTheLinkStays()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var key = FeedbackWorld.PlainCompletedKeys()[1];
         var id = await w.CreateForecastIdAsync(w.Lead);
         using (var linked = await w.LinkOkAsync(w.Lead, id, key))
@@ -216,7 +246,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
             linked.RootElement.IsNullOrMissing("actual").ShouldBeFalse();
         }
 
-        fixture.Factory.Source.Reopen("DEMO", key, FeedbackWorld.CompletedAt);
+        _fixture.Factory.Source.Reopen("DEMO", key, FeedbackWorld.CompletedAt);
         await w.FullAsync();
 
         var issue = await w.IssueAsync(key);
@@ -234,14 +264,14 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task IssueDeletedInTheTracker_TakesTheFactBack()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var key = FeedbackWorld.PlainCompletedKeys()[2];
         var id = await w.CreateForecastIdAsync(w.Lead);
         using (await w.LinkOkAsync(w.Lead, id, key))
         {
         }
 
-        fixture.Factory.Source.Remove("DEMO", key);
+        _fixture.Factory.Source.Remove("DEMO", key);
         await w.FullAsync();
 
         (await w.IssueAsync(key)).DeletedInTracker.ShouldBeTrue();
@@ -253,7 +283,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Link_KeyTheTrackerDoesNotKnow_IsRejected_AndNothingIsStored()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var id = await w.CreateForecastIdAsync(w.Lead);
 
         await (await w.LinkAsync(w.Lead, id, "DEMO-99999999")).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "issueKey", "not_found");
@@ -264,13 +294,13 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Link_KeyOfAnotherProject_IsWrongProject_AndTheTrackerIsNotAsked()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var id = await w.CreateForecastIdAsync(w.Lead);
-        var calls = fixture.Factory.Adapter.Calls;
+        var calls = _fixture.Factory.Adapter.Calls;
 
         await (await w.LinkAsync(w.Lead, id, "SMALL-1")).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "issueKey", "wrong_project");
 
-        fixture.Factory.Adapter.Calls.ShouldBe(calls);
+        _fixture.Factory.Adapter.Calls.ShouldBe(calls);
     }
 
     [DockerTheory]
@@ -280,7 +310,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [InlineData("1DEMO-5")]
     public async Task Link_BadlyFormedKey_IsRejected(string key)
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var id = await w.CreateForecastIdAsync(w.Lead);
 
         await (await w.LinkAsync(w.Lead, id, key)).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "issueKey", "invalid_format");
@@ -289,7 +319,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Link_MissingKey_IsRequired()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var id = await w.CreateForecastIdAsync(w.Lead);
 
         await (await w.LinkAsync(w.Lead, id, null)).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "issueKey", "required");
@@ -300,7 +330,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Link_OfSomebodyElsesForecast_IsNotFound_ATeamLeadIncluded_AndAStrangerSeesNoProject()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var developer = w.Developers[0];
         var id = await w.CreateForecastIdAsync(developer);
         var key = FeedbackWorld.PlainCompletedKeys()[3];
@@ -316,7 +346,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Link_Unauthenticated_IsUnauthorized()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var id = await w.CreateForecastIdAsync(w.Lead);
 
         var response = await w.LinkAsync(null, id, "DEMO-1");
@@ -327,7 +357,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task ForecastWithAFact_CannotBeLinkedAgainOrUnlinked()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var keys = FeedbackWorld.PlainCompletedKeys();
         var id = await w.CreateForecastIdAsync(w.Lead);
         using (await w.LinkOkAsync(w.Lead, id, keys[4]))
@@ -345,7 +375,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task LinkAgain_ToAnotherIssue_ReplacesTheLink_UntilThereIsAFact()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var open = FeedbackWorld.OpenKeys();
         var id = await w.CreateForecastIdAsync(w.Lead);
 
@@ -362,7 +392,7 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Unlink_RemovesTheLink_AndANotLinkedForecastIsReturnedAsItIs()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var id = await w.CreateForecastIdAsync(w.Lead);
         using (await w.LinkOkAsync(w.Lead, id, FeedbackWorld.OpenKeys()[3]))
         {
@@ -379,12 +409,12 @@ public class ForecastFeedbackApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task TrackerThatIsDown_ReportsTheErrorAndSavesNothing()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var id = await w.CreateForecastIdAsync(w.Lead);
-        fixture.Factory.Source.Add("DEMO", MutableFakeDataSource.Completed("DEMO", 9002, FeedbackWorld.CompletedAt));
+        _fixture.Factory.Source.Add("DEMO", MutableFakeDataSource.Completed("DEMO", 9002, FeedbackWorld.CompletedAt));
 
         // The connection of the project now points at a host that is down.
-        await fixture.Factory.QueryAsync(async db =>
+        await _fixture.Factory.QueryAsync(async db =>
         {
             await db.Database.ExecuteSqlAsync($"UPDATE planner.tracker_connection SET base_url = 'https://down.fake.local' WHERE id = {w.World.ConnectionId}", Ct);
             return 0;

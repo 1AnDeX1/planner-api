@@ -152,19 +152,6 @@ internal sealed class InMemoryTrackerPersonRepository : ITrackerPersonRepository
         => Task.FromResult<IReadOnlySet<Guid>>(Items.Where(person => person.ConnectionId == connectionId && person.IsBot).Select(person => person.Id).ToHashSet());
 }
 
-internal sealed class InMemoryRawHistoryStore : IIssueRawHistoryStore
-{
-    public Dictionary<Guid, RawHistory> Items { get; } = [];
-
-    public Task UpsertAsync(Guid issueId, string payloadJson, string sourceVersion, DateTimeOffset fetchedAt, CancellationToken ct)
-    {
-        Items[issueId] = new RawHistory(payloadJson, sourceVersion, fetchedAt);
-        return Task.CompletedTask;
-    }
-
-    public Task<RawHistory?> GetAsync(Guid issueId, CancellationToken ct)
-        => Task.FromResult(Items.TryGetValue(issueId, out var history) ? history : null);
-}
 
 internal static class SyncIds
 {

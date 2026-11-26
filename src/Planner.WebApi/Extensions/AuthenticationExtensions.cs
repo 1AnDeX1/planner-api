@@ -48,8 +48,15 @@ public static class AuthenticationExtensions
     }
 
     /// <summary>Reads <see cref="JwtOptions"/> lazily, so a missing configuration fails the start (validation) and not the build tools.</summary>
-    private sealed class ConfigureJwtBearer(IOptions<JwtOptions> jwtOptions) : IConfigureNamedOptions<JwtBearerOptions>
+    private sealed class ConfigureJwtBearer : IConfigureNamedOptions<JwtBearerOptions>
     {
+        private readonly IOptions<JwtOptions> _jwtOptions;
+
+        public ConfigureJwtBearer(IOptions<JwtOptions> jwtOptions)
+        {
+            _jwtOptions = jwtOptions;
+        }
+
         public void Configure(string? name, JwtBearerOptions options)
         {
             if (name != JwtBearerDefaults.AuthenticationScheme)
@@ -57,7 +64,7 @@ public static class AuthenticationExtensions
                 return;
             }
 
-            var jwt = jwtOptions.Value;
+            var jwt = _jwtOptions.Value;
 
             options.MapInboundClaims = false;
             options.TokenValidationParameters = new TokenValidationParameters

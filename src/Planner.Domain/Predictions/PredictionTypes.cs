@@ -25,7 +25,6 @@ public sealed record PredictionInput(
     string? IssueType,
     IReadOnlyList<string> Components,
     IReadOnlyList<string> Labels,
-    int? Complexity,
     int? UserEstimateMinutes);
 
 /// <summary>Why and, if the user wrote it, a note about an exclusion. The note is private to the author and never reaches the audit log.</summary>

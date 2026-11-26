@@ -5,8 +5,15 @@ namespace Planner.Infrastructure.IntegrationTests;
 
 /// <summary>Migration <c>P06_Sync</c> against docs/DATABASE.md 4.15: indexes, the one-active-run rule, the CHECK constraints.</summary>
 [Collection(PostgresCollectionDefinition.Name)]
-public class SyncRunSchemaTests(PostgresFixture postgres) : IDisposable
+public class SyncRunSchemaTests : IDisposable
 {
+    private readonly PostgresFixture _postgres;
+
+    public SyncRunSchemaTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     // Every test has a database of its own and so a connection pool of its own; idle connections would count against the server limit.
     public void Dispose()
     {
@@ -33,7 +40,7 @@ public class SyncRunSchemaTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task ActiveRunIndex_IsUniquePerProject_AndPartial()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var definition = await Sql.ScalarAsync<string>(connectionString, "SELECT indexdef FROM pg_indexes WHERE schemaname = 'planner' AND indexname = 'ux_sync_run_active_project'");
 
@@ -47,7 +54,7 @@ public class SyncRunSchemaTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task ProjectStartedIndex_IsSortedByStartDescending()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var definition = await Sql.ScalarAsync<string>(connectionString, "SELECT indexdef FROM pg_indexes WHERE schemaname = 'planner' AND indexname = 'ix_sync_run_project_started'");
 
@@ -58,7 +65,7 @@ public class SyncRunSchemaTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task TwoActiveRunsOfOneProject_AreRefused_ButFinishedOnesAreNot()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var projectId = await InsertProjectAsync(connectionString);
 
         await InsertRunAsync(connectionString, projectId, "full", "succeeded");
@@ -79,7 +86,7 @@ public class SyncRunSchemaTests(PostgresFixture postgres) : IDisposable
     [InlineData("full", "paused")]
     public async Task KindAndStatus_AreChecked(string kind, string status)
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var projectId = await InsertProjectAsync(connectionString);
 
         var thrown = await Should.ThrowAsync<PostgresException>(() => InsertRunAsync(connectionString, projectId, kind, status));
@@ -90,7 +97,7 @@ public class SyncRunSchemaTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task CreatedAt_IsRequired()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var projectId = await InsertProjectAsync(connectionString);
 
         var state = await Sql.SqlStateOfAsync(
@@ -105,7 +112,7 @@ public class SyncRunSchemaTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task DeletingTheProject_DeletesItsRuns()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var projectId = await InsertProjectAsync(connectionString);
         await InsertRunAsync(connectionString, projectId, "full", "succeeded");
 

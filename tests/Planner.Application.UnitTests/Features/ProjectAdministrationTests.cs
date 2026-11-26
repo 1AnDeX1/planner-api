@@ -45,7 +45,7 @@ public class ProjectAdministrationTests
     public static TheoryData<string> Functions() => new()
     {
         "listMembers", "addMember", "changeMemberRole", "removeMember",
-        "updateComplexityMapping", "getForecastParameters", "updateForecastParameters", "listAuditEntries", "deleteProject",
+        "getForecastParameters", "updateForecastParameters", "listAuditEntries", "deleteProject",
     };
 
     private static async Task<Result> Invoke(string function, TrackerWorld world, Project project, CancellationToken ct)
@@ -57,8 +57,6 @@ public class ProjectAdministrationTests
             "addMember" => await world.AddMember().HandleAsync(new AddMemberCommand(id, "x@example.com", "developer"), ct),
             "changeMemberRole" => await world.ChangeMemberRole().HandleAsync(new ChangeMemberRoleCommand(id, Guid.NewGuid(), "developer"), ct),
             "removeMember" => await world.RemoveMember().HandleAsync(new RemoveMemberCommand(id, Guid.NewGuid()), ct),
-            "updateComplexityMapping" => await world.UpdateComplexityMapping().HandleAsync(
-                new UpdateComplexityMappingCommand(id, [new ComplexityRuleInput(0, 1, 2)]), ct),
             "getForecastParameters" => await world.GetForecastParameters().HandleAsync(new GetForecastParametersQuery(id), ct),
             "updateForecastParameters" => await world.UpdateForecastParameters().HandleAsync(
                 new UpdateForecastParametersCommand(id, Patch("""{"k":5}""")), ct),
@@ -76,7 +74,7 @@ public class ProjectAdministrationTests
         var lead = Guid.NewGuid();
         var project = world.AddProject(world.AddConnection(), author: lead);
         project.AddMember(world.UserId, ProjectRole.Developer, lead, world.Time.GetUtcNow());
-        var versions = (project.MappingVersion, project.ComplexityMappingVersion, project.IndexVersion);
+        var versions = project.IndexVersion;
 
         var result = await Invoke(function, world, project, Ct);
 
@@ -85,7 +83,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
         world.Projects.DeletedWithData.ShouldBeEmpty();
         world.Identity.EmailLookups.ShouldBeEmpty();
-        (project.MappingVersion, project.ComplexityMappingVersion, project.IndexVersion).ShouldBe(versions);
+        project.IndexVersion.ShouldBe(versions);
     }
 
     [Theory]
@@ -371,147 +369,6 @@ public class ProjectAdministrationTests
         world.Audit.Records.Single().Details!["role"].ShouldBe("teamLead");
     }
 
-    // ---- 4. complexity mapping
-
-    [Fact]
-    public void UpdateComplexityMapping_Validation_EmptyOrMissingList_IsRequired()
-    {
-        var validator = new UpdateComplexityMappingValidator();
-
-        ValidationCodes(validator, new UpdateComplexityMappingCommand(Guid.NewGuid(), null), "rules").ShouldBe(["required"]);
-        ValidationCodes(validator, new UpdateComplexityMappingCommand(Guid.NewGuid(), []), "rules").ShouldBe(["required"]);
-    }
-
-    [Fact]
-    public void UpdateComplexityMapping_Validation_FiftyRulesPass_FiftyOneAreTooMany()
-    {
-        var validator = new UpdateComplexityMappingValidator();
-        ComplexityRuleInput[] Rules(int count) => [.. Enumerable.Range(0, count).Select(i => new ComplexityRuleInput(i * 2, i * 2 + 1, 1 + i % 10))];
-
-        validator.Validate(new UpdateComplexityMappingCommand(Guid.NewGuid(), Rules(50))).IsValid.ShouldBeTrue();
-        ValidationCodes(validator, new UpdateComplexityMappingCommand(Guid.NewGuid(), Rules(51)), "rules").ShouldBe(["too_many"]);
-    }
-
-    [Fact]
-    public void UpdateComplexityMapping_Validation_MissingPartsOfARule_AreInvalid()
-    {
-        var validator = new UpdateComplexityMappingValidator();
-
-        ValidationCodes(validator, new UpdateComplexityMappingCommand(Guid.NewGuid(), [new ComplexityRuleInput(null, 1, 2)]), "rules").ShouldBe(["invalid"]);
-        ValidationCodes(validator, new UpdateComplexityMappingCommand(Guid.NewGuid(), [new ComplexityRuleInput(0, 1, null)]), "rules").ShouldBe(["invalid"]);
-    }
-
-    [Theory]
-    [InlineData(0, 2, 1, 2, 3, 2, "overlap")]
-    [InlineData(0, 2, 1, 1, 3, 2, "overlap")]
-    [InlineData(1, 2, 11, 5, 6, 3, "out_of_range")]
-    [InlineData(1, 2, 0, 5, 6, 3, "out_of_range")]
-    [InlineData(3, 2, 1, 5, 6, 3, "invalid")]
-    [InlineData(-1, 2, 1, 5, 6, 3, "out_of_range")]
-    public async Task UpdateComplexityMapping_DomainRules_AreReportedOnTheRulesField(
-        int from1, int to1, int level1, int from2, int to2, int level2, string code)
-    {
-        var (world, project) = LedProject();
-
-        var result = await world.UpdateComplexityMapping().HandleAsync(
-            new UpdateComplexityMappingCommand(
-                project.Id,
-                [new ComplexityRuleInput(from1, to1, level1), new ComplexityRuleInput(from2, to2, level2)]),
-            Ct);
-
-        result.Error!.Type.ShouldBe(ErrorType.Validation);
-        Fields(result.Error)["rules"].ShouldContain(code);
-        project.ComplexityMappingVersion.ShouldBe(0);
-        world.Audit.Records.ShouldBeEmpty();
-        world.UnitOfWork.PendingCount.ShouldBe(0);
-    }
-
-    [Fact]
-    public async Task UpdateComplexityMapping_GapsAreAllowed_AndTheMappingIsManual()
-    {
-        var (world, project) = LedProject();
-
-        var result = await world.UpdateComplexityMapping().HandleAsync(
-            new UpdateComplexityMappingCommand(
-                project.Id,
-                [new ComplexityRuleInput(5, 8, 7), new ComplexityRuleInput(0, 1, 2), new ComplexityRuleInput(2, 2, 4)]),
-            Ct);
-
-        result.IsSuccess.ShouldBeTrue();
-        result.Value.Source.ShouldBe(ComplexitySource.Manual);
-        result.Value.BuiltAt.ShouldBe(world.Time.GetUtcNow());
-        result.Value.Version.ShouldBe(1);
-        result.Value.Rules.Select(rule => (rule.From, rule.To, rule.Level)).ShouldBe([(0m, 1m, 2), (2m, 2m, 4), (5m, 8m, 7)]);
-        project.ComplexityMapping.Map(3).ShouldBeNull("3 is in the gap");
-        project.ComplexityMapping.Map(6).ShouldBe(7);
-    }
-
-    [Fact]
-    public async Task UpdateComplexityMapping_Change_RaisesVersionsAuditsCountsOnly_AndRecomputesOnceAfterTheCommit()
-    {
-        var (world, project) = LedProject();
-        var indexBefore = project.IndexVersion;
-        var mappingBefore = project.MappingVersion;
-        var command = new UpdateComplexityMappingCommand(project.Id, [new ComplexityRuleInput(0, 1, 2), new ComplexityRuleInput(2, 5, 6)]);
-
-        var result = await world.UpdateComplexityMapping().HandleAsync(command, Ct);
-
-        result.IsSuccess.ShouldBeTrue();
-        project.ComplexityMappingVersion.ShouldBe(1);
-        project.IndexVersion.ShouldBe(indexBefore + 1);
-        project.MappingVersion.ShouldBe(mappingBefore, "active time does not depend on the complexity mapping");
-
-        var record = world.Audit.Records.Single();
-        record.Action.ShouldBe(AuditActions.ComplexityMappingChanged);
-        record.ProjectId.ShouldBe(project.Id);
-        var details = Serialize(record.Details);
-        details.ShouldBe("""{"before":{"ruleCount":0,"source":"auto"},"after":{"ruleCount":2,"source":"manual"}}""");
-        details.ShouldNotContain("level");
-
-        world.Recompute.Requests.ShouldBeEmpty("a recompute is requested only once the change is committed");
-        await world.UnitOfWork.CommitAsync(Ct);
-        world.Recompute.Requests.ShouldBe([project.Id]);
-    }
-
-    [Fact]
-    public async Task UpdateComplexityMapping_RolledBack_NeverRequestsARecompute()
-    {
-        var (world, project) = LedProject();
-        var handler = world.UpdateComplexityMapping();
-
-        await world.UnitOfWork.ExecuteAsync<Unit>(
-            async token =>
-            {
-                await handler.HandleAsync(new UpdateComplexityMappingCommand(project.Id, [new ComplexityRuleInput(0, 1, 2)]), token);
-                return Error.Conflict("common.concurrency_conflict");
-            },
-            Ct);
-
-        world.Recompute.Requests.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task UpdateComplexityMapping_SameRulesAgain_ChangesNothing()
-    {
-        var (world, project) = LedProject();
-        var command = new UpdateComplexityMappingCommand(project.Id, [new ComplexityRuleInput(0, 1, 2), new ComplexityRuleInput(2, 5, 6)]);
-        await world.UpdateComplexityMapping().HandleAsync(command, Ct);
-        await world.UnitOfWork.CommitAsync(Ct);
-        var (complexityVersion, indexVersion, updatedAt) = (project.ComplexityMappingVersion, project.IndexVersion, project.UpdatedAt);
-        world.Time.Advance(TimeSpan.FromHours(1));
-
-        // The same rules in another order are still the same rules.
-        var again = new UpdateComplexityMappingCommand(project.Id, [new ComplexityRuleInput(2, 5, 6), new ComplexityRuleInput(0, 1, 2)]);
-        var result = await world.UpdateComplexityMapping().HandleAsync(again, Ct);
-        await world.UnitOfWork.CommitAsync(Ct);
-
-        result.IsSuccess.ShouldBeTrue();
-        result.Value.Version.ShouldBe(complexityVersion);
-        (project.ComplexityMappingVersion, project.IndexVersion, project.UpdatedAt).ShouldBe((complexityVersion, indexVersion, updatedAt));
-        world.Audit.Records.Count.ShouldBe(1);
-        world.Recompute.Requests.Count.ShouldBe(1);
-    }
-
     // ---- 5. forecast parameters
 
     [Fact]
@@ -522,16 +379,14 @@ public class ProjectAdministrationTests
         var indexBefore = project.IndexVersion;
 
         var result = await world.UpdateForecastParameters().HandleAsync(
-            new UpdateForecastParametersCommand(project.Id, Patch("""{"k":5,"nMin":30}""")), Ct);
+            new UpdateForecastParametersCommand(project.Id, Patch("""{"nCl":12,"nMin":30}""")), Ct);
 
         result.IsSuccess.ShouldBeTrue();
-        project.ForecastParameters.ShouldBe(before with { K = 5, NMin = 30 });
+        project.ForecastParameters.ShouldBe(before with { NCl = 12, NMin = 30 });
         project.IndexVersion.ShouldBe(indexBefore + 1);
-        project.MappingVersion.ShouldBe(1);
-        result.Value.K.ShouldBe(5);
+        result.Value.NCl.ShouldBe(12);
         result.Value.NMin.ShouldBe(30);
         result.Value.WMax.ShouldBe(before.WMax);
-        result.Value.ActiveInCurrentEngine.ShouldBe(["k", "nMin", "wMax", "omega", "riskMediumFrom", "riskHighFrom"]);
     }
 
     [Fact]
@@ -540,45 +395,37 @@ public class ProjectAdministrationTests
         var (world, project) = LedProject();
 
         // nMin is sent with the value it already has: not a change.
-        await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"k":5,"nMin":20}""")), Ct);
+        await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"nCl":12,"nMin":5}""")), Ct);
 
         var record = world.Audit.Records.Single();
         record.Action.ShouldBe(AuditActions.ParametersChanged);
         record.ProjectId.ShouldBe(project.Id);
-        Serialize(record.Details).ShouldBe("""{"changes":[{"key":"k","from":10,"to":5}]}""");
+        Serialize(record.Details).ShouldBe("""{"changes":[{"key":"nCl","from":10,"to":12}]}""");
     }
 
     [Fact]
-    public async Task UpdateForecastParameters_NestedOmega_MergesByKey()
+    public async Task UpdateForecastParameters_TheTextMode_IsAuditedAsItsName()
+    {
+        var (world, project) = LedProject();
+        world.Concepts.IsConfigured = true;
+
+        await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"textMode":"claude"}""")), Ct);
+
+        Serialize(world.Audit.Records.Single().Details).ShouldBe("""{"changes":[{"key":"textMode","from":"words","to":"claude"}]}""");
+    }
+
+    [Fact]
+    public async Task UpdateForecastParameters_TheWeights_AreChangedTogether()
     {
         var (world, project) = LedProject();
 
         var result = await world.UpdateForecastParameters().HandleAsync(
-            new UpdateForecastParametersCommand(project.Id, Patch("""{"omega":{"text":0}}""")), Ct);
+            new UpdateForecastParametersCommand(project.Id, Patch("""{"alphaText":1,"alphaLabels":0,"alphaArea":0}""")), Ct);
 
         result.IsSuccess.ShouldBeTrue();
-        project.ForecastParameters.Omega.ShouldBe(new Omega(Type: 1, Labels: 1, Components: 1, Complexity: 1, Text: 0));
-        Serialize(world.Audit.Records.Single().Details).ShouldBe("""{"changes":[{"key":"omega.text","from":2,"to":0}]}""");
-    }
-
-    [Fact]
-    public async Task UpdateForecastParameters_TauDaysNull_MeansNoDecay_WhileAnAbsentKeyKeepsTheValue()
-    {
-        var (world, project) = LedProject();
-
-        await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"k":6}""")), Ct);
-        project.ForecastParameters.TauDays.ShouldBe(365, "tauDays was not in the body");
-
-        var result = await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"tauDays":null}""")), Ct);
-
-        result.IsSuccess.ShouldBeTrue();
-        project.ForecastParameters.TauDays.ShouldBeNull();
-        result.Value.TauDays.ShouldBeNull();
-        Serialize(world.Audit.Records.Last().Details).ShouldBe("""{"changes":[{"key":"tauDays","from":365,"to":null}]}""");
-
-        // And back to a finite value.
-        await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"tauDays":7}""")), Ct);
-        project.ForecastParameters.TauDays.ShouldBe(7);
+        project.ForecastParameters.ShouldBe(ForecastParameters.Default with { AlphaText = 1, AlphaLabels = 0, AlphaArea = 0 });
+        Serialize(world.Audit.Records.Single().Details).ShouldBe(
+            """{"changes":[{"key":"alphaText","from":0.6,"to":1},{"key":"alphaLabels","from":0.2,"to":0},{"key":"alphaArea","from":0.2,"to":0}]}""");
     }
 
     [Fact]
@@ -588,7 +435,7 @@ public class ProjectAdministrationTests
         var before = project.ForecastParameters;
 
         var result = await world.UpdateForecastParameters().HandleAsync(
-            new UpdateForecastParametersCommand(project.Id, Patch("""{"foo":1,"k":5}""")), Ct);
+            new UpdateForecastParametersCommand(project.Id, Patch("""{"foo":1,"nCl":12}""")), Ct);
 
         result.Error!.Type.ShouldBe(ErrorType.Validation);
         Flatten(result.Error).ShouldBe(["foo=unknown"]);
@@ -597,19 +444,18 @@ public class ProjectAdministrationTests
     }
 
     [Theory]
-    [InlineData("""{"k":"5"}""", "k", "invalid")]
-    [InlineData("""{"k":5.5}""", "k", "invalid")]
-    [InlineData("""{"k":null}""", "k", "invalid")]
-    [InlineData("""{"k":true}""", "k", "invalid")]
-    [InlineData("""{"k":99999999999}""", "k", "invalid")]
-    [InlineData("""{"kappa":"x"}""", "kappa", "invalid")]
-    [InlineData("""{"tauDays":"x"}""", "tauDays", "invalid")]
-    [InlineData("""{"tauDays":1.5}""", "tauDays", "invalid")]
-    [InlineData("""{"omega":null}""", "omega", "invalid")]
-    [InlineData("""{"omega":5}""", "omega", "invalid")]
-    [InlineData("""{"omega":{"text":"x"}}""", "omega.text", "invalid")]
-    [InlineData("""{"omega":{"foo":1}}""", "omega.foo", "unknown")]
+    [InlineData("""{"nCl":"5"}""", "nCl", "invalid")]
+    [InlineData("""{"nCl":5.5}""", "nCl", "invalid")]
+    [InlineData("""{"nCl":null}""", "nCl", "invalid")]
+    [InlineData("""{"nCl":true}""", "nCl", "invalid")]
+    [InlineData("""{"nCl":99999999999}""", "nCl", "invalid")]
+    [InlineData("""{"sMin":"x"}""", "sMin", "invalid")]
+    [InlineData("""{"seed":1.5}""", "seed", "invalid")]
+    [InlineData("""{"seed":"x"}""", "seed", "invalid")]
+    [InlineData("""{"textMode":"Claude"}""", "textMode", "invalid")]
     [InlineData("""{"K":5}""", "K", "unknown")]
+    [InlineData("""{"omega":{"text":2}}""", "omega", "unknown")]
+    [InlineData("""{"tauDays":365}""", "tauDays", "unknown")]
     public async Task UpdateForecastParameters_WrongTypeOrKey_IsReportedOnItsField(string body, string field, string code)
     {
         var (world, project) = LedProject();
@@ -622,14 +468,13 @@ public class ProjectAdministrationTests
 
     [Theory]
     [InlineData("""{"nMin":501}""", "nMin", "out_of_range")]
-    [InlineData("""{"k":2}""", "k", "out_of_range")]
-    [InlineData("""{"omega":{"type":0}}""", "omega.type", "out_of_range")]
+    [InlineData("""{"nCl":3}""", "nCl", "out_of_range")]
+    [InlineData("""{"sMin":1.5}""", "sMin", "out_of_range")]
     [InlineData("""{"riskMediumFrom":0.7,"riskHighFrom":0.6}""", "riskMediumFrom", "must_be_less_than_high")]
     [InlineData("""{"riskMediumFrom":0.7}""", "riskMediumFrom", "must_be_less_than_high")]
-    [InlineData("""{"trustHighFrom":0.2}""", "trustMediumFrom", "must_be_less_than_high")]
-    [InlineData("""{"calibrationMin":61}""", "calibrationMin", "must_not_exceed_window")]
-    [InlineData("""{"calibrationWindow":15}""", "calibrationMin", "must_not_exceed_window")]
-    [InlineData("""{"mcRuns":999}""", "mcRuns", "out_of_range")]
+    [InlineData("""{"alphaText":0.7}""", "alphaText", "must_sum_to_one")]
+    [InlineData("""{"alphaText":1.2,"alphaLabels":0,"alphaArea":0}""", "alphaText", "out_of_range")]
+    [InlineData("""{"trustHighN":0}""", "trustHighN", "out_of_range")]
     public async Task UpdateForecastParameters_Bounds_IncludingCrossFieldRulesAgainstTheStoredValues(string body, string field, string code)
     {
         var (world, project) = LedProject();
@@ -649,24 +494,23 @@ public class ProjectAdministrationTests
         var result = await world.UpdateForecastParameters().HandleAsync(
             new UpdateForecastParametersCommand(
                 project.Id,
-                Patch("""{"foo":1,"k":"x","nMin":501,"riskMediumFrom":0.7,"riskHighFrom":0.6,"omega":{"text":-1,"bar":2}}""")),
+                Patch("""{"foo":1,"nCl":"x","nMin":501,"riskMediumFrom":0.7,"riskHighFrom":0.6,"sMin":-1}""")),
             Ct);
 
         Flatten(result.Error!).ShouldBe(
         [
             "foo=unknown",
-            "k=invalid",
+            "nCl=invalid",
             "nMin=out_of_range",
-            "omega.bar=unknown",
-            "omega.text=out_of_range",
             "riskMediumFrom=must_be_less_than_high",
+            "sMin=out_of_range",
         ]);
     }
 
     [Theory]
     [InlineData("{}")]
-    [InlineData("""{"k":10}""")]
-    [InlineData("""{"omega":{"text":2},"tauDays":365,"ridge":1e-9}""")]
+    [InlineData("""{"nCl":10}""")]
+    [InlineData("""{"sMin":0.2,"seed":42,"textMode":"words"}""")]
     public async Task UpdateForecastParameters_NothingChanged_NoVersionNoAudit(string body)
     {
         var (world, project) = LedProject();
@@ -676,7 +520,7 @@ public class ProjectAdministrationTests
         var result = await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch(body)), Ct);
 
         result.IsSuccess.ShouldBeTrue();
-        result.Value.K.ShouldBe(10);
+        result.Value.NCl.ShouldBe(10);
         (project.IndexVersion, project.UpdatedAt).ShouldBe((indexVersion, updatedAt));
         world.Audit.Records.ShouldBeEmpty();
     }
@@ -693,19 +537,17 @@ public class ProjectAdministrationTests
     }
 
     [Fact]
-    public async Task UpdateForecastParameters_ReservedKeysAreStoredToo()
+    public async Task UpdateForecastParameters_ThePrivacyThreshold_IsStoredToo()
     {
         var (world, project) = LedProject();
 
         await world.UpdateForecastParameters().HandleAsync(
-            new UpdateForecastParametersCommand(project.Id, Patch("""{"nominalCoverage":0.8,"lambda":0.5,"mcRuns":2000,"ridge":1e-6,"kMinGroup":5}""")), Ct);
+            new UpdateForecastParametersCommand(project.Id, Patch("""{"kMinGroup":5,"epsBorder":0.1,"analogsShown":20}""")), Ct);
 
         project.ForecastParameters.ShouldSatisfyAllConditions(
-            p => p.NominalCoverage.ShouldBe(0.8),
-            p => p.Lambda.ShouldBe(0.5),
-            p => p.McRuns.ShouldBe(2000),
-            p => p.Ridge.ShouldBe(1e-6),
-            p => p.KMinGroup.ShouldBe(5));
+            p => p.KMinGroup.ShouldBe(5),
+            p => p.EpsBorder.ShouldBe(0.1),
+            p => p.AnalogsShown.ShouldBe(20));
     }
 
     // ---- 6. the journal
@@ -739,7 +581,7 @@ public class ProjectAdministrationTests
     {
         AuditVisibility.ProjectActions.ShouldBe(
             [
-                "project.created", "project.deleted", "status_mapping.changed", "complexity_mapping.changed", "calendar.changed",
+                "project.created", "project.deleted", "complexity_mapping.changed",
                 "parameters.changed", "member.added", "member.role_changed", "member.removed", "sync.requested",
             ],
             ignoreOrder: true);

@@ -24,21 +24,34 @@ public sealed class ChangeMemberRoleValidator : AbstractValidator<ChangeMemberRo
 /// Changes the role of a member. The last team lead cannot be lowered (<c>member.last_team_lead</c>); the same role again is a
 /// successful no-op without an audit entry.
 /// </summary>
-public sealed class ChangeMemberRoleHandler(
-    IProjectAccess access,
-    IProjectRepository projects,
-    IIdentityService identity,
-    IAuditLog audit) : ICommandHandler<ChangeMemberRoleCommand, MemberDto>
+public sealed class ChangeMemberRoleHandler : ICommandHandler<ChangeMemberRoleCommand, MemberDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectRepository _projects;
+    private readonly IIdentityService _identity;
+    private readonly IAuditLog _audit;
+
+    public ChangeMemberRoleHandler(
+        IProjectAccess access,
+        IProjectRepository projects,
+        IIdentityService identity,
+        IAuditLog audit)
+    {
+        _access = access;
+        _projects = projects;
+        _identity = identity;
+        _audit = audit;
+    }
+
     public async Task<Result<MemberDto>> HandleAsync(ChangeMemberRoleCommand command, CancellationToken ct)
     {
-        var teamLead = await access.RequireTeamLeadAsync(command.ProjectId, ct);
+        var teamLead = await _access.RequireTeamLeadAsync(command.ProjectId, ct);
         if (teamLead.IsFailure)
         {
             return teamLead.Error!;
         }
 
-        var project = await projects.GetAsync(command.ProjectId, ct);
+        var project = await _projects.GetAsync(command.ProjectId, ct);
         var member = project?.Members.FirstOrDefault(candidate => candidate.UserId == command.UserId);
         if (project is null || member is null)
         {
@@ -61,7 +74,7 @@ public sealed class ChangeMemberRoleHandler(
         var from = member.Role;
         if (project.ChangeMemberRole(command.UserId, role))
         {
-            audit.Record(new AuditRecord(
+            _audit.Record(new AuditRecord(
                 AuditActions.MemberRoleChanged,
                 project.Id,
                 "user",
@@ -69,7 +82,7 @@ public sealed class ChangeMemberRoleHandler(
                 new Dictionary<string, object?> { ["from"] = MemberRoles.Name(from), ["to"] = MemberRoles.Name(role) }));
         }
 
-        var users = await identity.ListByIdsAsync([command.UserId], ct);
+        var users = await _identity.ListByIdsAsync([command.UserId], ct);
         return users.Count == 0 ? Error.NotFound(MemberErrors.NotFoundCode) : MemberDto.From(member, users[0]);
     }
 }

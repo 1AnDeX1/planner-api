@@ -3,12 +3,11 @@ using Planner.Application.Abstractions.Trackers.Models;
 
 namespace Planner.Infrastructure.Trackers.Fake.Data;
 
-/// <summary>A project of the demo tracker with its statuses and issues (history included).</summary>
+/// <summary>A project of the demo tracker with its issues (the history of the fields Planner follows included).</summary>
 public sealed record FakeProjectData(
     string ExternalId,
     string Key,
     string Name,
-    IReadOnlyList<TrackerStatus> Statuses,
     IReadOnlyList<TrackerIssue> Issues);
 
 /// <summary>Where <see cref="FakeTrackerAdapter"/> gets its data. Tests give it small data sets of their own.</summary>

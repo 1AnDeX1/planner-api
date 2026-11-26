@@ -3,16 +3,19 @@ using Planner.Domain.Common;
 namespace Planner.Domain.Projects;
 
 /// <summary>
-/// A project of a tracker with its working calendar, forecast parameters and complexity mapping.
-/// Members and statuses live inside the aggregate. The three versions drive recomputation and caching:
-/// <see cref="MappingVersion"/> (status roles, calendar), <see cref="ComplexityMappingVersion"/>,
-/// <see cref="IndexVersion"/> (anything that changes the history used for forecasts).
-/// Methods that change nothing do not touch versions or <see cref="UpdatedAt"/> and return <c>false</c>.
+/// A project of a tracker with its forecast parameters and complexity mapping. Members live inside the aggregate. Two versions drive
+/// recomputation and caching: <see cref="ComplexityMappingVersion"/> and <see cref="IndexVersion"/> (anything that changes the history
+/// used for forecasts). Methods that change nothing do not touch versions or <see cref="UpdatedAt"/> and return <c>false</c>.
+/// There are no statuses, status roles or working calendar (plan 13, ADR 0014): the target time of an issue is its logged time or estimate.
 /// </summary>
 public sealed class Project : AggregateRoot
 {
+    /// <summary>The length of a working day shown by default, in minutes (8 hours).</summary>
+    public const int DefaultWorkDayMinutes = 480;
+
+    public const int MaxWorkDayMinutes = 1440;
+
     private readonly List<ProjectMember> _members = [];
-    private readonly List<ProjectStatus> _statuses = [];
 
     private Project()
     {
@@ -30,11 +33,10 @@ public sealed class Project : AggregateRoot
         ExternalId = externalId;
         ExternalKey = externalKey;
         Name = name;
-        WorkCalendar = WorkCalendar.Default;
+        WorkDayMinutes = DefaultWorkDayMinutes;
         ForecastParameters = ForecastParameters.Default;
         EligibilitySettings = EligibilitySettings.Default;
         ComplexityMapping = ComplexityMapping.Empty;
-        MappingVersion = 1;
         ComplexityMappingVersion = 0;
         IndexVersion = 1;
         CreatedAt = now;
@@ -49,7 +51,8 @@ public sealed class Project : AggregateRoot
 
     public string Name { get; private set; } = string.Empty;
 
-    public WorkCalendar WorkCalendar { get; private set; } = WorkCalendar.Default;
+    /// <summary>The length of a working day in minutes. Only for showing minutes as days; nothing is computed from it.</summary>
+    public int WorkDayMinutes { get; private set; } = DefaultWorkDayMinutes;
 
     public ForecastParameters ForecastParameters { get; private set; } = ForecastParameters.Default;
 
@@ -61,8 +64,6 @@ public sealed class Project : AggregateRoot
 
     /// <summary>Tracker-specific settings; reserved, no adapter uses them yet.</summary>
     public IReadOnlyDictionary<string, string> TrackerSettings { get; private set; } = new Dictionary<string, string>();
-
-    public int MappingVersion { get; private set; }
 
     public int IndexVersion { get; private set; }
 
@@ -77,8 +78,6 @@ public sealed class Project : AggregateRoot
     public DateTimeOffset? ArchivedAt { get; private set; }
 
     public IReadOnlyCollection<ProjectMember> Members => _members;
-
-    public IReadOnlyCollection<ProjectStatus> Statuses => _statuses;
 
     /// <summary>Creates a project with default settings; the author becomes its team lead.</summary>
     public static Project Create(
@@ -98,49 +97,6 @@ public sealed class Project : AggregateRoot
         var project = new Project(Ids.New(), connectionId, externalId.Trim(), externalKey.Trim(), name.Trim(), now);
         project._members.Add(new ProjectMember(project.Id, authorUserId, ProjectRole.TeamLead, authorUserId, now));
         return project;
-    }
-
-    public bool ChangeWorkCalendar(WorkCalendar calendar, DateTimeOffset now)
-    {
-        Guard.NotNull(calendar);
-        if (WorkCalendar.Equals(calendar))
-        {
-            return false;
-        }
-
-        WorkCalendar = calendar;
-        MappingVersion++;
-        IndexVersion++;
-        UpdatedAt = now;
-        return true;
-    }
-
-    /// <summary>
-    /// Confirms the roles of the given statuses. Unknown ids are rejected before anything changes.
-    /// Versions go up only when at least one role actually changed.
-    /// </summary>
-    public bool ApplyStatusRoles(IReadOnlyDictionary<Guid, StatusRole> roles, DateTimeOffset now)
-    {
-        Guard.NotNull(roles);
-
-        var unknown = roles.Keys.Where(id => _statuses.All(status => status.Id != id)).ToArray();
-        Guard.Against(unknown.Length > 0, $"Unknown status ids: {string.Join(", ", unknown)}.");
-
-        var changed = false;
-        foreach (var (statusId, role) in roles)
-        {
-            changed |= _statuses.Single(status => status.Id == statusId).Confirm(role);
-        }
-
-        if (!changed)
-        {
-            return false;
-        }
-
-        MappingVersion++;
-        IndexVersion++;
-        UpdatedAt = now;
-        return true;
     }
 
     public bool ChangeComplexityMapping(ComplexityMapping mapping, DateTimeOffset now)
@@ -175,69 +131,6 @@ public sealed class Project : AggregateRoot
         IndexVersion++;
         UpdatedAt = now;
         return true;
-    }
-
-    /// <summary>
-    /// Adds a status reported by the tracker (role = <paramref name="suggestedRole"/>, source auto) or refreshes an existing one
-    /// (name, category, position, workflow flag; its role is never touched). Does not change any version.
-    /// </summary>
-    public ProjectStatus UpsertStatus(
-        string externalStatusId,
-        string name,
-        TrackerCategory category,
-        int? position,
-        bool inWorkflow,
-        StatusRole suggestedRole,
-        DateTimeOffset now)
-    {
-        Guard.NotEmpty(externalStatusId);
-        Guard.NotEmpty(name);
-
-        var existing = _statuses.SingleOrDefault(status => status.ExternalStatusId == externalStatusId);
-        if (existing is not null)
-        {
-            existing.UpdateFromTracker(name, category, position, inWorkflow);
-            return existing;
-        }
-
-        var created = new ProjectStatus(Id, externalStatusId, name, category, suggestedRole, inWorkflow, position, now);
-        _statuses.Add(created);
-        return created;
-    }
-
-    /// <summary>
-    /// Registers a status met in the history of an issue. A status the project does not know is added outside its workflow with the
-    /// suggested role (source auto, to be confirmed by a team lead). A known one whose category is unknown learns the category the
-    /// tracker has now reported; its role is never touched. Versions do not change. Returns whether anything changed.
-    /// </summary>
-    public bool RegisterStatusFromHistory(
-        string externalStatusId,
-        string name,
-        TrackerCategory? knownCategory,
-        StatusRole suggestedRole,
-        DateTimeOffset now)
-    {
-        Guard.NotEmpty(externalStatusId);
-        Guard.NotEmpty(name);
-
-        var existing = _statuses.SingleOrDefault(status => status.ExternalStatusId == externalStatusId);
-        if (existing is null)
-        {
-            _statuses.Add(new ProjectStatus(
-                Id,
-                externalStatusId,
-                name,
-                knownCategory ?? TrackerCategory.Unknown,
-                suggestedRole,
-                inWorkflow: false,
-                position: null,
-                now));
-            return true;
-        }
-
-        return knownCategory is { } category
-               && category != TrackerCategory.Unknown
-               && existing.LearnCategory(category);
     }
 
     /// <summary>A full import has finished: remembers when and up to which tracker update time everything is known.</summary>

@@ -23,7 +23,7 @@ public class FakeTrackerAdapterContractTests : TrackerAdapterContractTests
 
     protected override string KnownOpenIssueId
         => StandardFakeDataSource.Dataset.Projects.Single(project => project.Key == "DEMO")
-            .Issues.First(issue => issue.CurrentStatusCategory != TrackerCategory.Done).ExternalId;
+            .Issues.First(issue => !issue.IsDone).ExternalId;
 
     protected override string KnownIssueKey => StandardFakeDataSource.Dataset.Projects.Single(project => project.Key == "DEMO").Issues[0].Key;
 
@@ -63,24 +63,6 @@ public class FakeTrackerAdapterContractTests : TrackerAdapterContractTests
         ]);
     }
 
-    [Theory]
-    [InlineData("DEMO")]
-    [InlineData("SMALL")]
-    public async Task ListStatuses_ReturnsTheSixStatusesOfTheDemoWorkflow(string projectKey)
-    {
-        var result = await new FakeTrackerAdapter().ListStatusesAsync(ValidConnection, projectKey, Ct);
-
-        result.Value.Select(status => (status.ExternalId, status.Name, status.Category, status.Position, status.InWorkflow)).ShouldBe(
-        [
-            ("1", "To Do", TrackerCategory.ToDo, (int?)1, true),
-            ("2", "In Progress", TrackerCategory.InProgress, 2, true),
-            ("3", "Code Review", TrackerCategory.InProgress, 3, true),
-            ("4", "QA", TrackerCategory.InProgress, 4, true),
-            ("5", "Blocked", TrackerCategory.InProgress, 5, true),
-            ("6", "Done", TrackerCategory.Done, 6, true),
-        ]);
-    }
-
     [Fact]
     public void Capabilities_AreTheDocumentedOnes()
         => new FakeTrackerAdapter().Capabilities.ShouldBe(new TrackerCapabilities(true, true, false, false, 100));
@@ -99,7 +81,6 @@ public class FakeTrackerAdapterContractTests : TrackerAdapterContractTests
         {
             await adapter.TestConnectionAsync(connection, Ct),
             await adapter.ListProjectsAsync(connection, Ct),
-            await adapter.ListStatusesAsync(connection, "DEMO", Ct),
             await adapter.ListCompletedIssueIdsAsync(connection, "DEMO", null, null, Ct),
             await adapter.GetIssuesWithHistoryAsync(connection, "DEMO", ["10001"], Ct),
         };

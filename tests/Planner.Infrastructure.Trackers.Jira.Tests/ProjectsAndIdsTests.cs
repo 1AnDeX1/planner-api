@@ -54,47 +54,6 @@ public class ProjectsAndIdsTests
         result.Error!.Code.ShouldBe("tracker.bad_response");
     }
 
-    [Fact]
-    public async Task ListStatuses_UnitesTheStatusesOfAllIssueTypes_WithoutDuplicates_InTheOrderOfFirstAppearance()
-    {
-        using var stub = new StubJira().OnJson("GET", "/rest/api/3/project/DEMO/statuses", 200, Fixtures.Items("project-statuses.unverified.json"));
-        using var harness = Harness.Create();
-
-        var result = await harness.Adapter.ListStatusesAsync(Harness.Connection(stub.Url), "DEMO", Ct);
-
-        result.Value.Select(status => (status.ExternalId, status.Name, status.Category, status.Position, status.InWorkflow)).ShouldBe(
-        [
-            ("1", "To Do", TrackerCategory.ToDo, (int?)1, true),
-            ("2", "In Progress", TrackerCategory.InProgress, 2, true),
-            ("6", "Done", TrackerCategory.Done, 3, true),
-            ("3", "Code Review", TrackerCategory.InProgress, 4, true),
-            ("7", "Triage", TrackerCategory.Unknown, 5, true),
-        ]);
-    }
-
-    [Fact]
-    public async Task ListStatuses_UnknownProject_IsNotFound()
-    {
-        using var stub = new StubJira().OnJson("GET", "/rest/api/3/project/NOPE/statuses", 404, new JsonObject { ["errorMessages"] = new JsonArray("No project could be found with key 'NOPE'.") });
-        using var harness = Harness.Create();
-
-        var result = await harness.Adapter.ListStatusesAsync(Harness.Connection(stub.Url), "NOPE", Ct);
-
-        result.Error!.Code.ShouldBe("tracker.not_found");
-    }
-
-    [Fact]
-    public async Task ListStatuses_TheKeyIsEscapedInThePath()
-    {
-        using var stub = new StubJira().OnJson("GET", "/rest/api/3/project/A/B/statuses", 200, new JsonArray());
-        using var harness = Harness.Create();
-
-        var result = await harness.Adapter.ListStatusesAsync(Harness.Connection(stub.Url), "A/B", Ct);
-
-        // WireMock shows the path decoded; that it arrives here at all (and not as a path of its own) is the point of the escaping.
-        result.IsSuccess.ShouldBeTrue(result.Error?.Code);
-    }
-
     // ---- Completed issues
 
     private static StubJira SearchStub(StubJira stub)

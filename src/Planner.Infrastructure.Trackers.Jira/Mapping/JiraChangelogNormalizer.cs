@@ -114,9 +114,6 @@ internal static class JiraChangelogNormalizer
     private static TrackerChange Convert(ParsedHistory history, ParsedItem item, NormalizationContext context)
         => item.Kind switch
         {
-            // Status ids and names; the chain they form is checked by the issue mapper.
-            JiraFieldKind.Status => Change(history, item, context, fromId: Blank(item.From), from: Blank(item.FromText), toId: Blank(item.To), to: Blank(item.ToText)),
-
             // An account id or null ("unassigned"); the display names that Jira sends along are dropped.
             JiraFieldKind.Assignee => Change(history, item, context, fromId: Blank(item.From), toId: Blank(item.To)),
 

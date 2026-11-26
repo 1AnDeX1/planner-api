@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text.Json;
 using Planner.Application.Abstractions.Trackers.Models;
 using Planner.Domain.Issues;
-using Planner.Domain.Projects;
 using Planner.Infrastructure.Trackers.Jira.Api;
 using Planner.Infrastructure.Trackers.Jira.Fields;
 using Planner.Infrastructure.Trackers.Jira.Text;
@@ -32,15 +31,14 @@ internal static class JiraIssueMapper
             || Text(Property(fields, "issuetype"), "name") is not { } issueType
             || JiraTime.Parse(Property(fields, "created")) is not { } createdAt
             || JiraTime.Parse(Property(fields, "updated")) is not { } updatedAt
-            || Property(fields, "status") is not { ValueKind: JsonValueKind.Object } status
-            || Text(status, "id") is not { } statusId)
+            || Property(fields, "status") is not { ValueKind: JsonValueKind.Object } status)
         {
             return null;
         }
 
-        var statusName = Text(status, "name") ?? statusId;
-        var current = new TrackerStatusRef(statusId, statusName);
-        var category = CategoryOf(Text(Property(status, "statusCategory"), "key"));
+        // Done is the built-in category of the status of the tracker ("done"); no role of a status is configured or followed.
+        var isDone = IsDoneCategory(Text(Property(status, "statusCategory"), "key"));
+        var (completedAt, completionBeforeCreated) = isDone ? CompletionOf(fields, createdAt) : (null, false);
 
         var summary = Property(fields, "summary") is { ValueKind: JsonValueKind.String } summaryValue ? summaryValue.GetString()!.Trim() : string.Empty;
         var description = DescriptionOf(Property(fields, "description"));
@@ -51,16 +49,10 @@ internal static class JiraIssueMapper
         var currentState = new SnapshotSource(issueType, summary, labels, components, description);
         var reconstructed = SnapshotReconstructor.Reconstruct(currentState, changelog.Histories);
 
-        var statusChanges = changelog.Changes.Where(change => change.Field == TrackerFields.Status).ToList();
-        var chainIsConsistent = StatusChainIsConsistent(statusChanges, current);
-        var initialStatus = statusChanges.Count > 0 && statusChanges[0].FromId is { } firstFrom
-            ? new TrackerStatusRef(firstFrom, statusChanges[0].From ?? firstFrom)
-            : current;
-
-        var quality = (changelog.Readable, chainIsConsistent, reconstructed.Changed) switch
+        var quality = (changelog.Readable, reconstructed.Changed) switch
         {
-            (false, _, _) or (_, false, _) => SnapshotQuality.Unknown,
-            (_, _, false) => SnapshotQuality.Reliable,
+            (false, _) => SnapshotQuality.Unknown,
+            (_, false) => SnapshotQuality.Reliable,
             _ => SnapshotVerifier.Verify(reconstructed.Snapshot, changelog.Histories, currentState)
                 ? SnapshotQuality.Reconstructed
                 : SnapshotQuality.Inconsistent,
@@ -79,7 +71,10 @@ internal static class JiraIssueMapper
         var initialAssigneeIsApp = initialAssignee is not null
             && string.Equals(Text(assigneeField, "accountType"), "app", StringComparison.OrdinalIgnoreCase);
         var firstStoryPoints = changelog.Changes.FirstOrDefault(change => change.Field == TrackerFields.StoryPoints);
-        var initialStoryPoints = firstStoryPoints is null ? currentStoryPoints : DecimalOf(firstStoryPoints.From);
+
+        // The story points at creation: what the first change replaced, or the current value when nothing ever changed them. When the
+        // history could not be read the creation value is unknown, and the current one is not put in its place (it would leak the future).
+        var initialStoryPoints = !changelog.Readable ? null : firstStoryPoints is null ? currentStoryPoints : DecimalOf(firstStoryPoints.From);
 
         return new TrackerIssue(
             ExternalId: id,
@@ -93,15 +88,15 @@ internal static class JiraIssueMapper
             Labels: labels,
             CreatedAt: createdAt,
             UpdatedAt: updatedAt,
+            IsDone: isDone,
+            CompletedAt: completedAt,
+            CompletionBeforeCreated: completionBeforeCreated,
             Resolution: Text(Property(fields, "resolution"), "name"),
             OriginalEstimateMinutes: MinutesOf(Property(fields, "timeoriginalestimate")),
             TimeSpentMinutes: MinutesOf(Property(fields, "timespent")),
             StoryPoints: currentStoryPoints,
-            CurrentStatus: current,
-            CurrentStatusCategory: category,
             Snapshot: reconstructed.Snapshot,
             SnapshotQuality: quality,
-            InitialStatus: initialStatus,
             InitialAssigneeId: initialAssignee,
             InitialStoryPoints: initialStoryPoints,
             BotAccountIds: BotDetector.Detect(changelog, knownApps, initialAssignee, initialAssigneeIsApp),
@@ -112,35 +107,34 @@ internal static class JiraIssueMapper
     internal static IReadOnlyList<string> ComponentsOf(JsonElement fields)
         => [.. NameSets.Of(NamesOf(Property(fields, "components")))];
 
-    /// <summary><c>new</c> is to do, <c>indeterminate</c> is in progress, <c>done</c> is done; anything else (<c>undefined</c>) is unknown.</summary>
-    internal static TrackerCategory CategoryOf(string? key) => key?.Trim().ToLowerInvariant() switch
-    {
-        "new" => TrackerCategory.ToDo,
-        "indeterminate" => TrackerCategory.InProgress,
-        "done" => TrackerCategory.Done,
-        _ => TrackerCategory.Unknown,
-    };
+    /// <summary>The built-in category <c>done</c> of the status of the tracker (<c>new</c> and <c>indeterminate</c> are not done). Not a setting.</summary>
+    internal static bool IsDoneCategory(string? key) => string.Equals(key?.Trim(), "done", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The chain starts where the first change starts (that is the initial status) and each change starts where the previous one ended, the last at the current status.</summary>
-    private static bool StatusChainIsConsistent(List<TrackerChange> statusChanges, TrackerStatusRef current)
+    /// <summary>
+    /// The completion date of a done issue (ADR 0014): the resolution date, else the date the status category became done; never the last
+    /// update (it moves with every edit). A date earlier than the creation is not believed and the next one is tried; when only such dates
+    /// are given, there is no date and the second result says that a date was given but was before the creation.
+    /// </summary>
+    internal static (DateTimeOffset? CompletedAt, bool BeforeCreated) CompletionOf(JsonElement fields, DateTimeOffset createdAt)
     {
-        if (statusChanges.Count == 0)
+        var beforeCreated = false;
+        foreach (var name in new[] { "resolutiondate", "statuscategorychangedate" })
         {
-            return true;
-        }
-
-        var expected = statusChanges[0].FromId;
-        foreach (var change in statusChanges)
-        {
-            if (expected is null || change.FromId != expected || change.ToId is null)
+            if (JiraTime.Parse(Property(fields, name)) is not { } date)
             {
-                return false;
+                continue;
             }
 
-            expected = change.ToId;
+            if (date < createdAt)
+            {
+                beforeCreated = true;
+                continue;
+            }
+
+            return (date, false);
         }
 
-        return expected == current.ExternalId;
+        return (null, beforeCreated);
     }
 
     private static string DescriptionOf(JsonElement? value) => value switch

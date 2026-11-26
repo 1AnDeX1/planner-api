@@ -9,21 +9,30 @@ namespace Planner.Infrastructure.Persistence;
 /// A nested call joins the running transaction. Actions registered with <see cref="OnCommitted"/> run after the commit;
 /// a failing action is logged and does not undo the commit.
 /// </summary>
-public sealed partial class UnitOfWork(AppDbContext db, ILogger<UnitOfWork> logger) : IUnitOfWork
+public sealed partial class UnitOfWork : IUnitOfWork
 {
     public const string ConcurrencyConflictCode = CommonErrors.ConcurrencyConflictCode;
+
+    private readonly AppDbContext _db;
+    private readonly ILogger<UnitOfWork> _logger;
+
+    public UnitOfWork(AppDbContext db, ILogger<UnitOfWork> logger)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     private readonly List<Func<CancellationToken, Task>> _afterCommit = [];
 
     public async Task<Result<T>> ExecuteAsync<T>(Func<CancellationToken, Task<Result<T>>> work, CancellationToken ct)
     {
-        if (db.Database.CurrentTransaction is not null)
+        if (_db.Database.CurrentTransaction is not null)
         {
             return await work(ct);
         }
 
         Result<T> result;
-        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        await using (var transaction = await _db.Database.BeginTransactionAsync(ct))
         {
             try
             {
@@ -35,7 +44,7 @@ public sealed partial class UnitOfWork(AppDbContext db, ILogger<UnitOfWork> logg
                     return result;
                 }
 
-                await db.SaveChangesAsync(ct);
+                await _db.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);
             }
             catch (DbUpdateConcurrencyException)
@@ -63,9 +72,9 @@ public sealed partial class UnitOfWork(AppDbContext db, ILogger<UnitOfWork> logg
 
     public async Task FlushAsync(CancellationToken ct)
     {
-        if (db.Database.CurrentTransaction is not null)
+        if (_db.Database.CurrentTransaction is not null)
         {
-            await db.SaveChangesAsync(ct);
+            await _db.SaveChangesAsync(ct);
         }
     }
 
@@ -79,7 +88,7 @@ public sealed partial class UnitOfWork(AppDbContext db, ILogger<UnitOfWork> logg
     private void Discard()
     {
         _afterCommit.Clear();
-        db.ChangeTracker.Clear();
+        _db.ChangeTracker.Clear();
     }
 
     private async Task RunAfterCommitAsync(CancellationToken ct)
@@ -95,7 +104,7 @@ public sealed partial class UnitOfWork(AppDbContext db, ILogger<UnitOfWork> logg
             }
             catch (Exception ex)
             {
-                LogOnCommittedFailed(logger, ex);
+                LogOnCommittedFailed(_logger, ex);
             }
         }
     }

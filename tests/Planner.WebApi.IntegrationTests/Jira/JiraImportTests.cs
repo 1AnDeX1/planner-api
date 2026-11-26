@@ -12,7 +12,6 @@ using Planner.Domain.Integrations;
 using Planner.Domain.Issues;
 using Planner.Domain.Sync;
 using Planner.Infrastructure.Persistence;
-using Planner.Infrastructure.Persistence.Rows;
 using Planner.Infrastructure.Trackers.Jira.TestSupport;
 using Planner.WebApi.IntegrationTests.Sync;
 using Planner.WebApi.IntegrationTests.TestSupport;
@@ -57,9 +56,16 @@ public sealed class JiraApiFactory : DatabaseApiFactory
 /// Plan 08, test 15: the whole import of SMALL through the Jira adapter, over HTTP to a WireMock server that speaks Jira's format. The rest of
 /// the system must not notice that the tracker is another one: the numbers are those of the generator's truth, as for the demo tracker.
 /// </summary>
-public class JiraImportTests(JiraApiFactory factory) : IClassFixture<JiraApiFactory>, IDisposable
+public class JiraImportTests : IClassFixture<JiraApiFactory>, IDisposable
 {
     private const string Token = "tok-import-9f8e7d6c5b4a";
+
+    private readonly JiraApiFactory _factory;
+
+    public JiraImportTests(JiraApiFactory factory)
+    {
+        _factory = factory;
+    }
 
     private readonly JiraDatasetServer _jira = JiraDatasetServer.Start();
 
@@ -77,11 +83,11 @@ public class JiraImportTests(JiraApiFactory factory) : IClassFixture<JiraApiFact
     /// </summary>
     private async Task<SyncWorld> SetUpAsync(string projectKey)
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var user = await client.RegisterAsync();
 
         Guid connectionId;
-        await using (var scope = factory.Services.CreateAsyncScope())
+        await using (var scope = _factory.Services.CreateAsyncScope())
         {
             var protector = scope.ServiceProvider.GetRequiredService<ISecretProtector>();
             var credentials = ConnectionCredentialsCodec.Serialize(new ApiTokenCredentials(JiraDatasetServer.ValidEmail, Token));
@@ -102,7 +108,7 @@ public class JiraImportTests(JiraApiFactory factory) : IClassFixture<JiraApiFact
     private static string StandardProject(string key) => Truth.Project(key).ExternalId;
 
     private Task<List<Issue>> StoredIssuesAsync(Guid projectId)
-        => factory.QueryAsync(db => db.Issues.AsNoTracking().Where(issue => issue.ProjectId == projectId).ToListAsync(Ct));
+        => _factory.QueryAsync(db => db.Issues.AsNoTracking().Where(issue => issue.ProjectId == projectId).ToListAsync(Ct));
 
     [DockerFact]
     public async Task FullImport_OfSmall_ThroughJira_GivesTheNumbersOfTheGeneratorsTruth()
@@ -111,7 +117,7 @@ public class JiraImportTests(JiraApiFactory factory) : IClassFixture<JiraApiFact
 
         var runId = await world.StartSyncAcceptedAsync("full");
 
-        var run = await factory.QueryAsync(db => db.SyncRuns.AsNoTracking().SingleAsync(item => item.Id == runId, Ct));
+        var run = await _factory.QueryAsync(db => db.SyncRuns.AsNoTracking().SingleAsync(item => item.Id == runId, Ct));
         run.Status.ShouldBe(SyncStatus.Succeeded, run.ErrorCode);
 
         var completed = Truth.Completed("SMALL");
@@ -127,8 +133,8 @@ public class JiraImportTests(JiraApiFactory factory) : IClassFixture<JiraApiFact
             .ShouldBe(Truth.IneligibleCounts("SMALL").Select(pair => (Reason: pair.Key, Count: pair.Value)).OrderBy(pair => pair.Reason));
 
         var mismatches = issues
-            .Where(issue => issue.ActiveMinutes != Truth.Of("SMALL").ByKey(issue.ExternalKey).ActiveMinutes)
-            .Select(issue => $"{issue.ExternalKey}: stored {issue.ActiveMinutes}, truth {Truth.Of("SMALL").ByKey(issue.ExternalKey).ActiveMinutes}")
+            .Where(issue => issue.TargetMinutes != Truth.Of("SMALL").ByKey(issue.ExternalKey).TargetMinutes || issue.TargetSource != Truth.Of("SMALL").ByKey(issue.ExternalKey).TargetSource)
+            .Select(issue => $"{issue.ExternalKey}: stored {issue.TargetMinutes} ({issue.TargetSource}), truth {Truth.Of("SMALL").ByKey(issue.ExternalKey).TargetMinutes}")
             .ToArray();
         mismatches.ShouldBeEmpty();
         issues.ShouldAllBe(issue => issue.CompletedAt != null);
@@ -140,24 +146,19 @@ public class JiraImportTests(JiraApiFactory factory) : IClassFixture<JiraApiFact
         var world = await SetUpAsync("SMALL");
         await world.StartSyncAcceptedAsync("full");
 
-        var rawHistory = await factory.QueryAsync(async db => await db.Set<IssueRawHistoryRow>()
-            .Join(db.Issues.Where(issue => issue.ProjectId == world.ProjectId), row => row.IssueId, issue => issue.Id, (row, _) => row.Payload)
-            .ToListAsync(Ct));
-        var people = await factory.QueryAsync(db => db.TrackerPeople.AsNoTracking().Where(person => person.ConnectionId == world.ConnectionId).Select(person => person.ExternalAccountId).ToListAsync(Ct));
-        var stored = await factory.QueryAsync(db => db.Issues.AsNoTracking().Where(issue => issue.ProjectId == world.ProjectId).Select(issue => issue.Url + "|" + issue.ExternalKey).ToListAsync(Ct));
+        var people = await _factory.QueryAsync(db => db.TrackerPeople.AsNoTracking().Where(person => person.ConnectionId == world.ConnectionId).Select(person => person.ExternalAccountId).ToListAsync(Ct));
+        var stored = await _factory.QueryAsync(db => db.Issues.AsNoTracking().Where(issue => issue.ProjectId == world.ProjectId).Select(issue => issue.Url + "|" + issue.ExternalKey).ToListAsync(Ct));
 
-        rawHistory.Count.ShouldBe(15);
         string[] personal = ["Olena", "Kovalenko", "Taras", "Bondar", "Iryna", "Melnyk", "Andrii", "Shevchenko", "Maryna", "Tkachenko", "Dmytro", "Lysenko", "@example.com"];
         foreach (var text in personal)
         {
-            string.Join('\n', rawHistory).ShouldNotContain(text, Case.Insensitive);
             string.Join('\n', people).ShouldNotContain(text, Case.Insensitive);
         }
 
         people.ShouldAllBe(account => account.StartsWith("acc-", StringComparison.Ordinal) || account == "bot-automation");
         stored.ShouldAllBe(text => !text.Contains(Token, StringComparison.Ordinal));
 
-        var bots = await factory.QueryAsync(db => db.TrackerPeople.AsNoTracking().Where(person => person.ConnectionId == world.ConnectionId && person.IsBot).Select(person => person.ExternalAccountId).ToListAsync(Ct));
+        var bots = await _factory.QueryAsync(db => db.TrackerPeople.AsNoTracking().Where(person => person.ConnectionId == world.ConnectionId && person.IsBot).Select(person => person.ExternalAccountId).ToListAsync(Ct));
         bots.ShouldBe(["bot-automation"], "the automation account is a bot because Jira says its type is app");
     }
 
@@ -166,23 +167,23 @@ public class JiraImportTests(JiraApiFactory factory) : IClassFixture<JiraApiFact
     {
         var world = await SetUpAsync("SMALL");
         await world.StartSyncAcceptedAsync("full");
-        var before = (await StoredIssuesAsync(world.ProjectId)).ToDictionary(issue => issue.ExternalKey, issue => (issue.ActiveMinutes, issue.IsEligible));
+        var before = (await StoredIssuesAsync(world.ProjectId)).ToDictionary(issue => issue.ExternalKey, issue => (issue.TargetMinutes, issue.TargetSource, issue.IsEligible));
 
         var runId = await world.StartSyncAcceptedAsync("incremental");
 
-        var run = await factory.QueryAsync(db => db.SyncRuns.AsNoTracking().SingleAsync(item => item.Id == runId, Ct));
+        var run = await _factory.QueryAsync(db => db.SyncRuns.AsNoTracking().SingleAsync(item => item.Id == runId, Ct));
         run.Status.ShouldBe(SyncStatus.Succeeded, run.ErrorCode);
-        var after = (await StoredIssuesAsync(world.ProjectId)).ToDictionary(issue => issue.ExternalKey, issue => (issue.ActiveMinutes, issue.IsEligible));
+        var after = (await StoredIssuesAsync(world.ProjectId)).ToDictionary(issue => issue.ExternalKey, issue => (issue.TargetMinutes, issue.TargetSource, issue.IsEligible));
         after.ShouldBe(before);
     }
 
     [DockerFact]
     public async Task WhenJiraRejectsTheCredentials_TheRunFails_WithTheCodeOfTheTracker_NotAnInternalError()
     {
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         var user = await client.RegisterAsync();
         Guid connectionId;
-        await using (var scope = factory.Services.CreateAsyncScope())
+        await using (var scope = _factory.Services.CreateAsyncScope())
         {
             var protector = scope.ServiceProvider.GetRequiredService<ISecretProtector>();
             var credentials = ConnectionCredentialsCodec.Serialize(new ApiTokenCredentials(JiraDatasetServer.RejectedEmail, Token));

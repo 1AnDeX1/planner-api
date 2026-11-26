@@ -218,10 +218,14 @@ public class MappingDetailsTests
     }
 
     [Fact]
-    public void ChangelogFieldIds_AreTenWithStoryPoints_NineWithout()
+    public void ChangelogFieldIds_AreSevenWithStoryPoints_SixWithout_AndNeverStatusPriorityOrResolution()
     {
-        JiraFieldMap.ChangelogFieldIds(new StoryPointsField("customfield_10016", null)).Count.ShouldBe(JiraFieldMap.MaxChangelogFieldIds);
-        JiraFieldMap.ChangelogFieldIds(null).Count.ShouldBe(9);
+        JiraFieldMap.ChangelogFieldIds(new StoryPointsField("customfield_10016", null)).Count.ShouldBe(7);
+        JiraFieldMap.ChangelogFieldIds(new StoryPointsField("customfield_10016", null)).Count.ShouldBeLessThanOrEqualTo(JiraFieldMap.MaxChangelogFieldIds);
+        JiraFieldMap.ChangelogFieldIds(null).ShouldNotContain("status");
+        JiraFieldMap.ChangelogFieldIds(null).ShouldNotContain("priority");
+        JiraFieldMap.ChangelogFieldIds(null).ShouldNotContain("resolution");
+        JiraFieldMap.ChangelogFieldIds(null).Count.ShouldBe(6);
         JiraFieldMap.IssueFields(null).Intersect(["creator", "reporter"]).ShouldBeEmpty("only the assignee is asked for of the people fields");
         JiraFieldMap.IssueFields(null).ShouldContain("assignee");
     }

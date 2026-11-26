@@ -4,7 +4,7 @@ using Planner.Architecture.Tests.Support;
 
 namespace Planner.Architecture.Tests;
 
-/// <summary>Plan 07: the forecast engine is a pure function of its input, and the only provider of history lives in Infrastructure.Forecasting.</summary>
+/// <summary>Plan 07 and 14: the forecast engine is a pure function of its input (the only randomness is the own deterministic generator), and the only providers of history and of the model live in Infrastructure.Forecasting.</summary>
 public class ForecastArchitectureTests
 {
     private static readonly string[] ForbiddenDependencies =
@@ -19,7 +19,7 @@ public class ForecastArchitectureTests
         "Planner.WebApi",
     ];
 
-    // Statistical and machine-learning libraries are forbidden until the real engine of a later plan (CLAUDE.md, rule 10).
+    // Statistical and machine-learning libraries are forbidden (CLAUDE.md, rule 10): the cluster method is written by hand.
     private static readonly string[] ForbiddenPackagePrefixes =
     [
         "MathNet", "Accord", "Microsoft.ML", "ML.", "TorchSharp", "TensorFlow", "NumSharp", "SciSharp", "Meta.Numerics", "AlgLib",
@@ -45,11 +45,27 @@ public class ForecastArchitectureTests
             .ToArray();
         calls.ShouldBeEmpty();
 
-        // The engine uses no randomness at all, seeded or not.
+        // System.Random is forbidden everywhere in the forecast: its sequence is not specified and changes between runtimes.
         Types.InAssembly(Assemblies.Domain)
             .That().ResideInNamespaceStartingWith("Planner.Domain.Forecasting")
             .ShouldNot().HaveDependencyOn("System.Random")
             .GetResult().ShouldPass("Domain.Forecasting uses System.Random");
+    }
+
+    [Fact]
+    public void TheOnlySourceOfRandomness_IsTheOwnDeterministicGenerator_TakingASeed()
+    {
+        var generators = Assemblies.Domain.GetTypes()
+            .Where(type => type.Namespace?.StartsWith("Planner.Domain.Forecasting", StringComparison.Ordinal) == true)
+            .Where(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance).Any(method => method.Name is "NextDouble" or "NextInt" or "NextUInt64"))
+            .Select(type => type.Name)
+            .ToArray();
+
+        generators.ShouldBe(["DeterministicRandom"]);
+
+        // The seed is a constructor argument: there is no way to create it from the clock or from the environment.
+        var constructors = Assemblies.Domain.GetType("Planner.Domain.Forecasting.Clustering.DeterministicRandom")!.GetConstructors();
+        constructors.Select(constructor => constructor.GetParameters().Select(p => p.ParameterType.Name).ToArray()).ShouldBe([["UInt64"]]);
     }
 
     [Fact]
@@ -66,11 +82,10 @@ public class ForecastArchitectureTests
             .ToArray();
         mutable.ShouldBeEmpty();
 
-        var engine = Assemblies.Domain.GetType("Planner.Domain.Forecasting.Engines.SimpleForecastEngine");
+        var engine = Assemblies.Domain.GetType("Planner.Domain.Forecasting.Engines.ClusterForecastEngine");
         engine.ShouldNotBeNull();
         engine.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-            .Select(field => field.FieldType.Name)
-            .ShouldAllBe(name => name == "SimpleEngineSettings", "the engine keeps its immutable settings and nothing else");
+            .ShouldBeEmpty("the engine has no state at all: one instance serves every request");
     }
 
     [Fact]
@@ -83,6 +98,36 @@ public class ForecastArchitectureTests
 
         included.ShouldNotBeEmpty();
         included.Where(name => ForbiddenPackagePrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ModelProviders_LiveOnlyInInfrastructureForecasting()
+    {
+        var providerInterface = Assemblies.Application.GetType("Planner.Application.Abstractions.Forecasting.IForecastModelProvider");
+        providerInterface.ShouldNotBeNull();
+
+        var implementations = Assemblies.All
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => type is { IsClass: true, IsAbstract: false } && providerInterface.IsAssignableFrom(type))
+            .ToArray();
+
+        implementations.ShouldNotBeEmpty();
+        implementations.ShouldAllBe(type => type.Namespace == "Planner.Infrastructure.Forecasting" && type.Assembly == Assemblies.Infrastructure);
+    }
+
+    [Fact]
+    public void TheConceptExtractor_IsAPort_ImplementedOnlyInInfrastructure_AndTheDomainKnowsNothingOfIt()
+    {
+        var port = Assemblies.Application.GetType("Planner.Application.Abstractions.Forecasting.ITextConceptExtractor");
+        port.ShouldNotBeNull();
+
+        Assemblies.All
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => type is { IsClass: true, IsAbstract: false } && port.IsAssignableFrom(type))
+            .ShouldAllBe(type => type.Assembly == Assemblies.Infrastructure, "the service is reached only from Infrastructure");
+
+        Types.InAssembly(Assemblies.Domain).ShouldNot().HaveDependencyOnAny("System.Net.Http", "Anthropic").GetResult().ShouldPass("Domain reaches the network");
+        Types.InAssembly(Assemblies.Application).ShouldNot().HaveDependencyOn("System.Net.Http").GetResult().ShouldPass("Application reaches the network");
     }
 
     [Fact]
@@ -116,11 +161,11 @@ public class ForecastArchitectureTests
     }
 
     [Fact]
-    public void TheStableContract_IsInTheDomainAndHasTheDocumentedShape()
+    public void TheContract_IsInTheDomainAndHasTheDocumentedShape()
     {
         var run = Assemblies.Domain.GetType("Planner.Domain.Forecasting.Engines.IForecastEngine")!.GetMethod("Run")!;
 
-        run.GetParameters().Select(p => p.ParameterType.Name).ShouldBe(["ForecastRequest", "HistorySnapshot", "ForecastParameters"]);
+        run.GetParameters().Select(p => p.ParameterType.Name).ShouldBe(["ForecastRequest", "ClusterModel", "ForecastParameters"]);
         run.ReturnType.Name.ShouldBe("ForecastResult");
     }
 }

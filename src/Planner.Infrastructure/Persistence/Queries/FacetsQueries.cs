@@ -1,10 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Features.Issues;
+using Planner.Domain.Issues;
 
 namespace Planner.Infrastructure.Persistence.Queries;
 
-/// <summary>One value of an eligible issue's snapshot and the number of such issues. The column names are the property names.</summary>
+/// <summary>One value of an eligible issue's snapshot and the number of such issues.</summary>
 internal sealed class ValueCountRow
 {
     public string Value { get; set; } = string.Empty;
@@ -14,40 +15,24 @@ internal sealed class ValueCountRow
 
 /// <summary>
 /// Types, components and labels of the eligible issues, from the snapshot (<c>issue_features</c>, not the current fields of the issue,
-/// which are what the forecast must not look at). Arrays are unnested in SQL: a list mapped through a converter cannot be queried by EF.
+/// which are what the forecast must not look at). Types are grouped by the database. Components and labels are lists mapped through a
+/// converter, which EF cannot unnest, so the lists of the eligible issues are read and counted here. Values with the same count are ordered
+/// by the value, ordinally.
 /// </summary>
-public sealed class FacetsQueries(AppDbContext db) : IFacetsQueries
+public sealed class FacetsQueries : IFacetsQueries
 {
-    // The two array columns have a statement each: a column name can not be a parameter and is never spliced into the text.
-    private const string ComponentsSql =
-        """
-        SELECT v AS "Value", count(*)::int AS "Count"
-        FROM planner.issue i
-        JOIN planner.issue_features f ON f.issue_id = i.id
-        CROSS JOIN LATERAL unnest(f.components) AS v
-        WHERE i.project_id = {0} AND i.is_eligible AND NOT i.deleted_in_tracker
-        GROUP BY v
-        ORDER BY count(*) DESC, v
-        LIMIT {1}
-        """;
+    private readonly AppDbContext _db;
 
-    private const string LabelsSql =
-        """
-        SELECT v AS "Value", count(*)::int AS "Count"
-        FROM planner.issue i
-        JOIN planner.issue_features f ON f.issue_id = i.id
-        CROSS JOIN LATERAL unnest(f.labels) AS v
-        WHERE i.project_id = {0} AND i.is_eligible AND NOT i.deleted_in_tracker
-        GROUP BY v
-        ORDER BY count(*) DESC, v
-        LIMIT {1}
-        """;
+    public FacetsQueries(AppDbContext db)
+    {
+        _db = db;
+    }
 
     public async Task<FacetsDto> GetAsync(Guid projectId, int maxLabels, CancellationToken ct)
     {
-        var types = await EligibleTypesAsync(db, projectId, ct);
-        var components = await EligibleComponentsAsync(db, projectId, ct);
-        var labels = await db.Database.SqlQueryRaw<ValueCountRow>(LabelsSql, projectId, maxLabels).ToListAsync(ct);
+        var types = await EligibleTypesAsync(_db, projectId, ct);
+        var components = await EligibleComponentsAsync(_db, projectId, ct);
+        var labels = await EligibleLabelsAsync(_db, projectId, maxLabels, ct);
 
         return new FacetsDto(
             [.. types.Select(row => new FacetValueDto(row.Value, row.Count))],
@@ -55,18 +40,41 @@ public sealed class FacetsQueries(AppDbContext db) : IFacetsQueries
             [.. labels.Select(row => new FacetValueDto(row.Value, row.Count))]);
     }
 
-    internal static Task<List<ValueCountRow>> EligibleTypesAsync(AppDbContext db, Guid projectId, CancellationToken ct)
-        => db.Database.SqlQuery<ValueCountRow>(
-                $"""
-                SELECT f.issue_type AS "Value", count(*)::int AS "Count"
-                FROM planner.issue i
-                JOIN planner.issue_features f ON f.issue_id = i.id
-                WHERE i.project_id = {projectId} AND i.is_eligible AND NOT i.deleted_in_tracker
-                GROUP BY f.issue_type
-                ORDER BY count(*) DESC, f.issue_type
-                """)
+    internal static async Task<List<ValueCountRow>> EligibleTypesAsync(AppDbContext db, Guid projectId, CancellationToken ct)
+    {
+        var groups = await EligibleFeatures(db, projectId)
+            .GroupBy(i => i.Features!.IssueType)
+            .Select(group => new { Value = group.Key, Count = group.Count() })
             .ToListAsync(ct);
 
-    internal static Task<List<ValueCountRow>> EligibleComponentsAsync(AppDbContext db, Guid projectId, CancellationToken ct)
-        => db.Database.SqlQueryRaw<ValueCountRow>(ComponentsSql, projectId, int.MaxValue).ToListAsync(ct);
+        return Ranked(groups.Select(group => new ValueCountRow { Value = group.Value, Count = group.Count }), int.MaxValue);
+    }
+
+    internal static async Task<List<ValueCountRow>> EligibleComponentsAsync(AppDbContext db, Guid projectId, CancellationToken ct)
+    {
+        var lists = await EligibleFeatures(db, projectId).Select(i => i.Features!.Components).ToListAsync(ct);
+        return Ranked(Count(lists), int.MaxValue);
+    }
+
+    private static async Task<List<ValueCountRow>> EligibleLabelsAsync(AppDbContext db, Guid projectId, int limit, CancellationToken ct)
+    {
+        var lists = await EligibleFeatures(db, projectId).Select(i => i.Features!.Labels).ToListAsync(ct);
+        return Ranked(Count(lists), limit);
+    }
+
+    // The issues that are usable and have a snapshot.
+    private static IQueryable<Issue> EligibleFeatures(AppDbContext db, Guid projectId)
+        => db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == projectId && i.IsEligible && !i.DeletedInTracker && i.Features != null);
+
+    // A value counts once for every time it appears in a list, as the rows of an unnested array would.
+    private static IEnumerable<ValueCountRow> Count(IEnumerable<IReadOnlyList<string>> lists)
+        => lists
+            .SelectMany(list => list)
+            .GroupBy(value => value, StringComparer.Ordinal)
+            .Select(group => new ValueCountRow { Value = group.Key, Count = group.Count() });
+
+    // Most frequent first, then by the value.
+    private static List<ValueCountRow> Ranked(IEnumerable<ValueCountRow> rows, int limit)
+        => [.. rows.OrderByDescending(row => row.Count).ThenBy(row => row.Value, StringComparer.Ordinal).Take(limit)];
 }

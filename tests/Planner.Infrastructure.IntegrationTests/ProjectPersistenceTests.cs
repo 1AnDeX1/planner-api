@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Planner.Domain.Common;
+using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Projects;
 using Planner.Infrastructure.IntegrationTests.Support;
 using Planner.Infrastructure.Persistence.Repositories;
@@ -8,15 +9,16 @@ using Planner.Infrastructure.Persistence.Repositories;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
-public class ProjectPersistenceTests(PostgresFixture postgres)
+public class ProjectPersistenceTests
 {
     private static readonly DateTimeOffset Built = new(2026, 10, 16, 9, 0, 0, TimeSpan.Zero);
 
-    private static WorkCalendar CustomCalendar() => WorkCalendar.Create(
-        "Europe/Kyiv",
-        [1, 2, 3, 4, 5],
-        [new WorkInterval(new TimeOnly(9, 0), new TimeOnly(18, 0))],
-        [new DateOnly(2026, 1, 1), new DateOnly(2026, 5, 1)]);
+    private readonly PostgresFixture _postgres;
+
+    public ProjectPersistenceTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
 
     private static ComplexityMapping CustomMapping() => ComplexityMapping.Create(
         ComplexitySource.Auto,
@@ -25,13 +27,12 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
 
     private async Task<(string ConnectionString, Guid ProjectId)> SaveCustomProjectAsync()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (_, _, project) = await TestData.AddProjectAsync(db);
 
-        project.ChangeWorkCalendar(CustomCalendar(), TestData.Now);
         project.ChangeComplexityMapping(CustomMapping(), TestData.Now);
-        project.ChangeForecastParameters(ForecastParameters.Default with { TauDays = null, K = 12, Omega = ForecastParameters.Default.Omega with { Text = 2.5 } }, TestData.Now);
+        project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 12, AlphaText = 0.5, AlphaLabels = 0.3, TextMode = TextMode.Claude, Seed = -7 }, TestData.Now);
         project.SetTrackerSettings(new Dictionary<string, string> { ["sprintFieldId"] = "customfield_10020" });
         await db.SaveChangesAsync();
         return (connectionString, project.Id);
@@ -46,28 +47,17 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
         var loaded = await new ProjectRepository(db).GetAsync(projectId, TestContext.Current.CancellationToken);
 
         loaded.ShouldNotBeNull();
-        loaded.WorkCalendar.ShouldBe(CustomCalendar());
+        loaded.WorkDayMinutes.ShouldBe(480);
         loaded.ComplexityMapping.ShouldBe(CustomMapping());
-        loaded.ForecastParameters.TauDays.ShouldBeNull();
-        loaded.ForecastParameters.K.ShouldBe(12);
-        loaded.ForecastParameters.Omega.Text.ShouldBe(2.5);
+        loaded.ForecastParameters.NCl.ShouldBe(12);
+        loaded.ForecastParameters.AlphaText.ShouldBe(0.5);
+        loaded.ForecastParameters.TextMode.ShouldBe(TextMode.Claude);
+        loaded.ForecastParameters.Seed.ShouldBe(-7);
         loaded.ForecastParameters.Hash().ShouldNotBe(ForecastParameters.Default.Hash());
         loaded.EligibilitySettings.ShouldBe(EligibilitySettings.Default);
         loaded.TrackerSettings["sprintFieldId"].ShouldBe("customfield_10020");
-        // Calendar, complexity mapping and parameters each bumped the index version once on top of its initial 1.
-        (loaded.MappingVersion, loaded.ComplexityMappingVersion, loaded.IndexVersion).ShouldBe((2, 1, 4));
-    }
-
-    [DockerFact]
-    public async Task WorkCalendar_IsStoredInTheDocumentedShape()
-    {
-        var (connectionString, projectId) = await SaveCustomProjectAsync();
-
-        var json = await Sql.ScalarAsync<string>(connectionString, "SELECT work_calendar::text FROM planner.project WHERE id = @id", ("id", projectId));
-
-        JsonAssert.Equivalent(
-            """{ "timeZone": "Europe/Kyiv", "workDays": [1,2,3,4,5], "workHours": [{"from":"09:00","to":"18:00"}], "holidays": ["2026-01-01","2026-05-01"] }""",
-            json!);
+        // The complexity mapping and the parameters each bumped the index version once on top of its initial 1.
+        (loaded.ComplexityMappingVersion, loaded.IndexVersion).ShouldBe((1, 3));
     }
 
     [DockerFact]
@@ -90,14 +80,14 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
         var json = await Sql.ScalarAsync<string>(connectionString, "SELECT eligibility_settings::text FROM planner.project WHERE id = @id", ("id", projectId));
 
         JsonAssert.Equivalent(
-            """{ "minActiveMinutes": 10, "excludedResolutions": ["Won't Fix","Duplicate","Cannot Reproduce"] }""",
+            """{ "minTargetMinutes": 10, "excludedResolutions": ["Won't Fix","Duplicate","Cannot Reproduce"] }""",
             json!);
     }
 
     [DockerFact]
     public async Task ForecastParameters_AreStoredWithEveryDocumentedKey()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (_, _, project) = await TestData.AddProjectAsync(db);
 
@@ -106,32 +96,34 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
         // docs/DATABASE.md, 4.3.1
         JsonAssert.Equivalent(
             """
-            { "tauDays": 365, "kappa": 5, "k": 10,
-              "omega": { "type": 1, "labels": 1, "components": 1, "complexity": 1, "text": 2 },
-              "kernelMinBandwidth": 0.05, "nEffMin": 3, "nMin": 20, "wMax": 20, "nominalCoverage": 0.70,
-              "calibrationWindow": 60, "calibrationMin": 20,
-              "trustHighFrom": 0.6, "trustMediumFrom": 0.3, "riskMediumFrom": 0.3, "riskHighFrom": 0.6,
-              "rhoDefault": 0.2, "rhoMinGroups": 5, "rhoWindow": 150, "mcRuns": 10000, "lambda": 0.3,
-              "kMinGroup": 3, "minTypeCount": 3, "ridge": 1e-9 }
+            { "alphaText": 0.6, "alphaLabels": 0.2, "alphaArea": 0.2, "nMin": 5, "sMin": 0.2, "wMax": 10, "epsBorder": 0.05, "nCl": 10, "analogsShown": 10,
+              "riskMediumFrom": 0.3, "riskHighFrom": 0.6, "trustHighN": 15, "trustHighRatio": 3, "trustMediumN": 8, "trustMediumRatio": 5,
+              "textMode": "words", "seed": 42, "kMinGroup": 5 }
             """,
             json!);
     }
 
     [DockerFact]
-    public async Task ForecastParameters_NullTauDays_IsStoredAsJsonNull()
+    public async Task ForecastParameters_OfAnEarlierEngine_AreReadWithTheNewKeysFilledFromTheDefaults()
     {
         var (connectionString, projectId) = await SaveCustomProjectAsync();
 
-        var json = await Sql.ScalarAsync<string>(connectionString, "SELECT forecast_parameters::text FROM planner.project WHERE id = @id", ("id", projectId));
+        // What a project (or a forecast saved before plan 14) holds: the keys of the earlier engine, none of the new ones except the threshold of privacy.
+        await Sql.ExecuteAsync(
+            connectionString,
+            "UPDATE planner.project SET forecast_parameters = '{\"tauDays\": 365, \"k\": 10, \"omega\": {\"type\": 1}, \"nMin\": 20, \"kMinGroup\": 4}'::jsonb WHERE id = @id",
+            ("id", projectId));
 
-        using var document = JsonDocument.Parse(json!);
-        document.RootElement.GetProperty("tauDays").ValueKind.ShouldBe(JsonValueKind.Null);
+        await using var db = PostgresFixture.CreateContext(connectionString);
+        var loaded = await new ProjectRepository(db).GetAsync(projectId, TestContext.Current.CancellationToken);
+
+        loaded!.ForecastParameters.ShouldBe(ForecastParameters.Default with { NMin = 20, KMinGroup = 4 });
     }
 
     [DockerFact]
     public async Task TrackerSettings_DefaultToAnEmptyObject()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (_, _, project) = await TestData.AddProjectAsync(db);
 
@@ -143,7 +135,7 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
     [DockerFact]
     public async Task ChangingAValueObject_IsDetectedAndPersisted()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         Guid projectId;
         await using (var db = PostgresFixture.CreateContext(connectionString))
         {
@@ -153,7 +145,7 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
         await using (var db = PostgresFixture.CreateContext(connectionString))
         {
             var project = await new ProjectRepository(db).GetAsync(projectId, TestContext.Current.CancellationToken);
-            project!.ChangeWorkCalendar(CustomCalendar(), TestData.Now.AddHours(1)).ShouldBeTrue();
+            project!.ChangeComplexityMapping(CustomMapping(), TestData.Now.AddHours(1)).ShouldBeTrue();
             project.SetTrackerSettings(new Dictionary<string, string> { ["a"] = "b" });
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
@@ -161,9 +153,9 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
         await using (var db = PostgresFixture.CreateContext(connectionString))
         {
             var project = await new ProjectRepository(db).GetAsync(projectId, TestContext.Current.CancellationToken);
-            project!.WorkCalendar.Holidays.Count.ShouldBe(2);
+            project!.ComplexityMapping.Rules.Count.ShouldBe(3);
             project.TrackerSettings["a"].ShouldBe("b");
-            project.MappingVersion.ShouldBe(2);
+            project.ComplexityMappingVersion.ShouldBe(1);
             project.UpdatedAt.ShouldBe(TestData.Now.AddHours(1));
         }
     }
@@ -171,21 +163,21 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
     [DockerFact]
     public async Task NotChangingAValueObject_IssuesNoUpdate()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (_, _, project) = await TestData.AddProjectAsync(db);
         await using var second = PostgresFixture.CreateContext(connectionString);
         var loaded = await new ProjectRepository(second).GetAsync(project.Id, TestContext.Current.CancellationToken);
 
-        loaded!.ChangeWorkCalendar(WorkCalendar.Default, TestData.Now).ShouldBeFalse();
+        loaded!.ChangeComplexityMapping(ComplexityMapping.Empty, TestData.Now).ShouldBeFalse();
 
         second.ChangeTracker.HasChanges().ShouldBeFalse();
     }
 
     [DockerFact]
-    public async Task Repository_LoadsMembersAndStatuses_AndPersistsChildChanges()
+    public async Task Repository_LoadsMembers_AndPersistsChildChanges()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         Guid projectId;
         Guid developerId;
         await using (var db = PostgresFixture.CreateContext(connectionString))
@@ -193,8 +185,6 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
             var (userId, _, project) = await TestData.AddProjectAsync(db);
             projectId = project.Id;
             developerId = await TestData.AddUserAsync(db);
-            project.UpsertStatus("1", "To Do", TrackerCategory.ToDo, 0, true, StatusRole.NotCounted, TestData.Now);
-            project.UpsertStatus("2", "In Progress", TrackerCategory.InProgress, 1, true, StatusRole.InWork, TestData.Now);
             project.AddMember(developerId, ProjectRole.Developer, userId, TestData.Now);
             await db.SaveChangesAsync();
         }
@@ -204,12 +194,7 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
         {
             var project = (await new ProjectRepository(db).GetAsync(projectId, TestContext.Current.CancellationToken))!;
             project.Members.Count.ShouldBe(2);
-            project.Statuses.Count.ShouldBe(2);
 
-            var todo = project.Statuses.Single(s => s.ExternalStatusId == "1");
-            project.ApplyStatusRoles(new Dictionary<Guid, StatusRole> { [todo.Id] = StatusRole.Waiting }, TestData.Now.AddMinutes(1)).ShouldBeTrue();
-            project.UpsertStatus("3", "Review", TrackerCategory.InProgress, 2, true, StatusRole.Waiting, TestData.Now.AddMinutes(1));
-            project.UpsertStatus("2", "Doing", TrackerCategory.InProgress, 5, false, StatusRole.InWork, TestData.Now.AddMinutes(1));
             project.ChangeMemberRole(developerId, ProjectRole.TeamLead);
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
@@ -217,11 +202,6 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
         await using (var db = PostgresFixture.CreateContext(connectionString))
         {
             var project = (await new ProjectRepository(db).GetAsync(projectId, TestContext.Current.CancellationToken))!;
-            project.Statuses.Count.ShouldBe(3);
-            var todo = project.Statuses.Single(s => s.ExternalStatusId == "1");
-            (todo.Role, todo.RoleSource).ShouldBe((StatusRole.Waiting, RoleSource.Confirmed));
-            var doing = project.Statuses.Single(s => s.ExternalStatusId == "2");
-            (doing.Name, doing.Position, doing.InWorkflow, doing.Role, doing.RoleSource).ShouldBe(("Doing", 5, false, StatusRole.InWork, RoleSource.Auto));
             project.Members.Single(m => m.UserId == developerId).Role.ShouldBe(ProjectRole.TeamLead);
         }
     }
@@ -229,7 +209,7 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
     [DockerFact]
     public async Task Repository_RemoveMember_DeletesTheRow()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         Guid projectId;
         Guid developerId;
         await using (var db = PostgresFixture.CreateContext(connectionString))
@@ -254,7 +234,7 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
     [DockerFact]
     public async Task Repository_GetUnknownId_ReturnsNull()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
 
         (await new ProjectRepository(db).GetAsync(Ids.New(), TestContext.Current.CancellationToken)).ShouldBeNull();
@@ -263,10 +243,9 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
     [DockerFact]
     public async Task Repository_Remove_DeletesTheProjectWithItsChildren()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (_, _, project) = await TestData.AddProjectAsync(db);
-        project.UpsertStatus("1", "To Do", TrackerCategory.ToDo, 0, true, StatusRole.NotCounted, TestData.Now);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var repository = new ProjectRepository(db);
@@ -274,13 +253,12 @@ public class ProjectPersistenceTests(PostgresFixture postgres)
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         (await Sql.ScalarAsync<long>(connectionString, "SELECT count(*) FROM planner.project")).ShouldBe(0);
-        (await Sql.ScalarAsync<long>(connectionString, "SELECT count(*) FROM planner.project_status")).ShouldBe(0);
     }
 
     [DockerFact]
     public async Task TrackerConnectionRepository_RoundTripsAndRemoves()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var owner = await TestData.AddUserAsync(db);
         var repository = new TrackerConnectionRepository(db);

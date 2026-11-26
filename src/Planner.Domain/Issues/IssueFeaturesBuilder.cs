@@ -9,7 +9,7 @@ public static class IssueFeaturesBuilder
 {
     public static IssueFeatures Build(
         CreationSnapshot snapshot,
-        decimal? storyPointsAtWork,
+        StoryPointsAtCreation storyPoints,
         ComplexityMapping mapping,
         int mappingVersion,
         DateTimeOffset now)
@@ -25,8 +25,9 @@ public static class IssueFeaturesBuilder
             snapshot.Summary,
             snapshot.Description,
             Tokenizer.Tokenize(snapshot.Summary, snapshot.Description),
-            storyPointsAtWork,
-            mapping.Map(storyPointsAtWork),
+            storyPoints.Value,
+            storyPoints.Origin,
+            mapping.Map(storyPoints.Value),
             mappingVersion,
             now);
     }

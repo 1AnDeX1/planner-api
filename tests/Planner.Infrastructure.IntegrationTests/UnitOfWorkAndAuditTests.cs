@@ -13,8 +13,15 @@ using Planner.Infrastructure.Persistence.Repositories;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
-public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
+public class UnitOfWorkAndAuditTests
 {
+    private readonly PostgresFixture _postgres;
+
+    public UnitOfWorkAndAuditTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private static UnitOfWork NewUnitOfWork(AppDbContext db) => new(db, NullLogger<UnitOfWork>.Instance);
 
     private static AuditLog NewAuditLog(AppDbContext db, Guid? userId = null)
@@ -25,7 +32,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task Execute_Success_SavesChanges()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var owner = await TestData.AddUserAsync(db);
 
@@ -45,7 +52,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task Execute_FailedResult_RollsBackAndDiscardsPendingChanges()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var owner = await TestData.AddUserAsync(db);
 
@@ -66,7 +73,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task Execute_Exception_RollsBackAndRethrows()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var owner = await TestData.AddUserAsync(db);
 
@@ -86,7 +93,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task OnCommitted_RunsAfterTheCommit_AndNotAfterARollback()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var unitOfWork = NewUnitOfWork(db);
         var calls = new List<string>();
@@ -123,7 +130,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task OnCommitted_FailingAction_DoesNotUndoTheCommitOrFailTheResult()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var owner = await TestData.AddUserAsync(db);
         var unitOfWork = NewUnitOfWork(db);
@@ -152,7 +159,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task Execute_Nested_JoinsTheRunningTransaction()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var owner = await TestData.AddUserAsync(db);
         var unitOfWork = NewUnitOfWork(db);
@@ -184,7 +191,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task Execute_ConcurrentChangeOfTheSameAggregate_ReturnsAConflict()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         Guid projectId;
         await using (var setup = PostgresFixture.CreateContext(connectionString))
         {
@@ -196,22 +203,22 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
         var projectInFirst = (await new ProjectRepository(first).GetAsync(projectId, TestContext.Current.CancellationToken))!;
         var projectInSecond = (await new ProjectRepository(second).GetAsync(projectId, TestContext.Current.CancellationToken))!;
 
-        projectInFirst.ChangeForecastParameters(ForecastParameters.Default with { K = 11 }, TestData.Now.AddMinutes(1));
+        projectInFirst.ChangeForecastParameters(ForecastParameters.Default with { NCl = 11 }, TestData.Now.AddMinutes(1));
         (await NewUnitOfWork(first).ExecuteAsync<Unit>(_ => Task.FromResult<Result<Unit>>(Unit.Value), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
 
-        projectInSecond.ChangeForecastParameters(ForecastParameters.Default with { K = 12 }, TestData.Now.AddMinutes(2));
+        projectInSecond.ChangeForecastParameters(ForecastParameters.Default with { NCl = 12 }, TestData.Now.AddMinutes(2));
         var result = await NewUnitOfWork(second).ExecuteAsync<Unit>(_ => Task.FromResult<Result<Unit>>(Unit.Value), TestContext.Current.CancellationToken);
 
         result.Error!.Code.ShouldBe("common.concurrency_conflict");
         result.Error.Type.ShouldBe(ErrorType.Conflict);
         await using var check = PostgresFixture.CreateContext(connectionString);
-        (await new ProjectRepository(check).GetAsync(projectId, TestContext.Current.CancellationToken))!.ForecastParameters.K.ShouldBe(11);
+        (await new ProjectRepository(check).GetAsync(projectId, TestContext.Current.CancellationToken))!.ForecastParameters.NCl.ShouldBe(11);
     }
 
     [DockerFact]
     public async Task Concurrency_ConnectionToken_Also_Detects_ConflictingUpdates()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         Guid connectionId;
         await using (var setup = PostgresFixture.CreateContext(connectionString))
         {
@@ -236,7 +243,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AuditLog_Insert_StoresEntryWithUserTimeAndCorrelation()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var userId = Guid.NewGuid();
         var projectId = Guid.NewGuid();
@@ -264,7 +271,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AuditLog_RejectsUpdate()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await InsertOneAuditRowAsync(connectionString);
 
         var ex = await Should.ThrowAsync<PostgresException>(() => Sql.ExecuteAsync(connectionString, "UPDATE planner.audit_log SET action = 'project.deleted'"));
@@ -275,7 +282,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AuditLog_RejectsDelete()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await InsertOneAuditRowAsync(connectionString);
 
         var ex = await Should.ThrowAsync<PostgresException>(() => Sql.ExecuteAsync(connectionString, "DELETE FROM planner.audit_log"));
@@ -287,7 +294,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AuditLog_RejectsTruncate()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await InsertOneAuditRowAsync(connectionString);
 
         await Should.ThrowAsync<PostgresException>(() => Sql.ExecuteAsync(connectionString, "TRUNCATE planner.audit_log"));
@@ -296,7 +303,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AuditLog_IdIsGeneratedAlways_SoItCannotBeSupplied()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         await Should.ThrowAsync<PostgresException>(() => Sql.ExecuteAsync(
             connectionString,
@@ -306,7 +313,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AuditLog_IsAtomicWithTheUnitOfWork()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var unitOfWork = NewUnitOfWork(db);
         var audit = NewAuditLog(db);
@@ -333,7 +340,7 @@ public class UnitOfWorkAndAuditTests(PostgresFixture postgres)
     [DockerFact]
     public async Task AuditLog_ForbiddenDetailKey_IsRejectedBeforeAnythingIsSaved()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
 
         Should.Throw<Planner.Domain.Common.DomainException>(() => NewAuditLog(db).Record(

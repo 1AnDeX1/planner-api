@@ -46,26 +46,14 @@ internal static class AdminSupport
     /// <summary>The names of the people-related properties no response of this plan may have.</summary>
     private static readonly string[] PeopleFields = ["personId", "primaryPersonId", "assignee", "assigneeId", "accountId", "externalAccountId", "trackerPersonId"];
 
-    /// <summary>A project of the demo tracker whose history is imported, with the roles of its workflow confirmed (as the demo seed does).</summary>
+    /// <summary>A project of the demo tracker whose history is imported.</summary>
     public static async Task<SyncWorld> ImportedAsync(SyncApiFactory factory, string projectKey)
     {
         var world = await SyncWorld.SetUpAsync(factory, projectKey);
-        await ConfirmWorkflowRolesAsync(world);
         await world.StartSyncAcceptedAsync("full");
         return world;
     }
 
-    public static async Task ConfirmWorkflowRolesAsync(SyncWorld world)
-    {
-        using var statuses = await world.GetJsonAsync("/statuses");
-        var confirmations = statuses.RootElement.EnumerateArray()
-            .Where(status => status.GetProperty("inWorkflow").GetBoolean())
-            .Select(status => new { statusId = status.GetProperty("id").GetGuid(), role = status.GetProperty("suggestedRole").GetString() })
-            .ToArray();
-
-        var response = await world.SendAsync(HttpMethod.Put, "/status-mapping", new { statuses = confirmations });
-        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
-    }
 
     /// <summary>Registers a user and makes them a member of the project through the API. Returns the user.</summary>
     public static async Task<Registered> AddMemberAsync(SyncWorld world, string role, string displayName = "Dan")
@@ -87,7 +75,6 @@ internal static class AdminSupport
                 issueType = "story",
                 components = ForecastComponents,
                 labels = ForecastLabels,
-                complexity = 5,
                 userEstimateMinutes = 300,
             },
             token);
@@ -161,25 +148,22 @@ internal static class AdminSupport
             {
                 ["issue"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.issue WHERE project_id = {projectId}"),
                 ["issue_features"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.issue_features f JOIN planner.issue i ON i.id = f.issue_id WHERE i.project_id = {projectId}"),
-                ["status_interval"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.status_interval s JOIN planner.issue i ON i.id = s.issue_id WHERE i.project_id = {projectId}"),
-                ["issue_raw_history"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.issue_raw_history h JOIN planner.issue i ON i.id = h.issue_id WHERE i.project_id = {projectId}"),
                 ["sync_run"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.sync_run WHERE project_id = {projectId}"),
                 ["prediction"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.prediction WHERE project_id = {projectId}"),
                 ["prediction_analog"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.prediction_analog a JOIN planner.prediction p ON p.id = a.prediction_id WHERE p.project_id = {projectId}"),
                 ["project_member"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.project_member WHERE project_id = {projectId}"),
-                ["project_status"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.project_status WHERE project_id = {projectId}"),
                 ["project"] = await Count($"SELECT count(*)::int AS \"Value\" FROM planner.project WHERE id = {projectId}"),
             };
         });
 
-    public static Task<(int Complexity, int Index, int Mapping)> VersionsAsync(SyncApiFactory factory, Guid projectId)
+    public static Task<(int Complexity, int Index)> VersionsAsync(SyncApiFactory factory, Guid projectId)
         => factory.QueryAsync(async db =>
         {
             var row = await db.Projects.AsNoTracking()
                 .Where(project => project.Id == projectId)
-                .Select(project => new { project.ComplexityMappingVersion, project.IndexVersion, project.MappingVersion })
+                .Select(project => new { project.ComplexityMappingVersion, project.IndexVersion })
                 .SingleAsync(Ct);
-            return (row.ComplexityMappingVersion, row.IndexVersion, row.MappingVersion);
+            return (row.ComplexityMappingVersion, row.IndexVersion);
         });
 
     public static string Camel(ProjectRole role) => ImportedDemoFixture.CamelCase(role);

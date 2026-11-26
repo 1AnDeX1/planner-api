@@ -15,8 +15,15 @@ using Planner.Infrastructure.Trackers.Fake;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
-public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
+public class TrackerAndProjectTests : IDisposable
 {
+    private readonly PostgresFixture _postgres;
+
+    public TrackerAndProjectTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     // Every test has its own database and so its own connection pool; releasing them keeps the server under max_connections.
     public void Dispose()
     {
@@ -31,28 +38,13 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     private static Project NewProject(Guid connectionId, Guid authorId, string key, string name, string externalId)
         => Project.Create(connectionId, externalId, key, name, authorId, TestData.Now);
 
-    private static void AddStandardStatuses(Project project)
-    {
-        (string Id, string Name, TrackerCategory Category, int? Position)[] statuses =
-        [
-            ("6", "Done", TrackerCategory.Done, 6),
-            ("9", "Legacy", TrackerCategory.InProgress, null),
-            ("1", "To Do", TrackerCategory.ToDo, 1),
-            ("3", "Code Review", TrackerCategory.InProgress, 3),
-            ("2", "In Progress", TrackerCategory.InProgress, 2),
-        ];
-        foreach (var (id, name, category, position) in statuses)
-        {
-            project.UpsertStatus(id, name, category, position, position is not null, StatusRoleSuggester.Suggest(category, name), TestData.Now);
-        }
-    }
 
     // ---- ConnectionQueries
 
     [DockerFact]
     public async Task ConnectionQueries_ListByOwner_ReturnsOnlyOwnConnectionsByName_WithoutCredentials()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var alice = await TestData.AddUserAsync(db);
         var bob = await TestData.AddUserAsync(db);
@@ -73,7 +65,7 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task ConnectionQueries_ListLinkedProjects_ReturnsTheProjectsOfThatConnectionOnly()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (userId, connection, project) = await TestData.AddProjectAsync(db, key: "ONE");
         var other = await TestData.AddConnectionAsync(db, userId, "https://other.atlassian.net");
@@ -90,7 +82,7 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task ProjectQueries_ListForUser_ReturnsMemberProjectsByNameWithPaging()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var userId = await TestData.AddUserAsync(db);
         var strangerId = await TestData.AddUserAsync(db);
@@ -118,7 +110,7 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task ProjectQueries_GetDetails_ReturnsTheValueObjectsAndTheTrackerType()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (_, _, project) = await TestData.AddProjectAsync(db);
         var queries = new ProjectQueries(db);
@@ -130,45 +122,23 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
         row.Name.ShouldBe(project.Name);
         row.ExternalKey.ShouldBe("SCRUM");
         row.TrackerType.ShouldBe(TrackerType.Jira);
-        row.WorkCalendar.ShouldBe(WorkCalendar.Default);
+        row.WorkDayMinutes.ShouldBe(480);
         row.ForecastParameters.ShouldBe(ForecastParameters.Default);
-        row.MappingVersion.ShouldBe(1);
         missing.ShouldBeNull();
-    }
-
-    [DockerFact]
-    public async Task ProjectQueries_ListStatuses_InWorkflowOrderWithUnpositionedLastAndSuggestions()
-    {
-        var connectionString = await postgres.CreateDatabaseAsync();
-        await using var db = PostgresFixture.CreateContext(connectionString);
-        var userId = await TestData.AddUserAsync(db);
-        var connection = await TestData.AddConnectionAsync(db, userId);
-        var project = NewProject(connection.Id, userId, "SCRUM", "Scrum", "1");
-        AddStandardStatuses(project);
-        db.Projects.Add(project);
-        await db.SaveChangesAsync(Ct);
-
-        var statuses = await new ProjectQueries(db).ListStatusesAsync(project.Id, Ct);
-
-        statuses.Select(status => status.Name).ShouldBe(["To Do", "In Progress", "Code Review", "Done", "Legacy"]);
-        statuses.Single(status => status.Name == "Code Review").Role.ShouldBe(StatusRole.Waiting);
-        statuses.Single(status => status.Name == "Legacy").InWorkflow.ShouldBeFalse();
-        statuses.ShouldAllBe(status => status.RoleSource == RoleSource.Auto && status.Role == status.SuggestedRole);
     }
 
     // ---- Repositories
 
     [DockerFact]
-    public async Task Project_WithStatusesAndMember_RoundTrips()
+    public async Task Project_WithMember_RoundTrips()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         Guid projectId, userId;
         await using (var db = PostgresFixture.CreateContext(connectionString))
         {
             userId = await TestData.AddUserAsync(db);
             var connection = await TestData.AddConnectionAsync(db, userId);
             var project = NewProject(connection.Id, userId, "SCRUM", "Scrum", "1");
-            AddStandardStatuses(project);
             projectId = project.Id;
 
             var repository = new ProjectRepository(db);
@@ -183,16 +153,12 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
         loaded.Members.Single().ShouldSatisfyAllConditions(
             member => member.UserId.ShouldBe(userId),
             member => member.Role.ShouldBe(ProjectRole.TeamLead));
-        loaded.Statuses.Count.ShouldBe(5);
-        var review = loaded.Statuses.Single(status => status.Name == "Code Review");
-        (review.ExternalStatusId, review.TrackerCategory, review.Role, review.RoleSource, review.InWorkflow, review.Position)
-            .ShouldBe(("3", TrackerCategory.InProgress, StatusRole.Waiting, RoleSource.Auto, true, 3));
     }
 
     [DockerFact]
     public async Task ConnectionRepository_ExistsAndHasProjects_AnswerPerOwnerAndConnection()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (userId, withProject, _) = await TestData.AddProjectAsync(db, key: "ONE");
         var empty = await TestData.AddConnectionAsync(db, userId, "https://empty.atlassian.net");
@@ -208,7 +174,7 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task ProjectRepository_Exists_ChecksTheKeyWithinTheConnection()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (userId, connection, _) = await TestData.AddProjectAsync(db, key: "ONE");
         var other = await TestData.AddConnectionAsync(db, userId, "https://other.atlassian.net");
@@ -224,7 +190,7 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task DeletingAConnectionThatHasProjects_IsConnectionInUse()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (_, connection, _) = await TestData.AddProjectAsync(db);
         db.ChangeTracker.Clear();
@@ -246,7 +212,7 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task DeletingAConnectionWithoutProjects_Succeeds()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var userId = await TestData.AddUserAsync(db);
         var connection = await TestData.AddConnectionAsync(db, userId);
@@ -266,7 +232,7 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task AddingADuplicateConnection_IsConnectionDuplicate()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var userId = await TestData.AddUserAsync(db);
         await TestData.AddConnectionAsync(db, userId, "https://acme.atlassian.net");
@@ -288,7 +254,7 @@ public class TrackerAndProjectTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task AddingADuplicateProject_IsProjectAlreadyExists()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (userId, connection, _) = await TestData.AddProjectAsync(db, key: "ONE");
 

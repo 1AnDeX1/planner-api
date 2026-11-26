@@ -35,15 +35,23 @@ public sealed class DemoClock : TimeProvider
         return new Restore(this, previous);
     }
 
-    private sealed class Restore(DemoClock clock, DateTimeOffset? previous) : IDisposable
+    private sealed class Restore : IDisposable
     {
-        private DemoClock? _clock = clock;
+        private readonly DateTimeOffset? _previous;
+
+        public Restore(DemoClock clock, DateTimeOffset? previous)
+        {
+            _previous = previous;
+            _clock = clock;
+        }
+
+        private DemoClock? _clock;
 
         public void Dispose()
         {
             if (_clock is { } owner)
             {
-                owner._at.Value = previous;
+                owner._at.Value = _previous;
                 _clock = null;
             }
         }

@@ -20,6 +20,20 @@ public static class AnalyticsRules
 
     /// <summary>The group size below which nothing is shown: the project's <c>kMinGroup</c>, never below the floor.</summary>
     public static int GroupSize(int kMinGroup) => Math.Max(MinGroupFloor, kMinGroup);
+
+    /// <summary>A systematic underestimation (plan 14, 6.4): at least this many issues, ...</summary>
+    public const int UnderestimationMinIssues = 10;
+
+    /// <summary>... a median of actual / estimate at least this, ...</summary>
+    public const double UnderestimationMedianRatio = 1.2;
+
+    /// <summary>... and at least this share of the issues over their estimate.</summary>
+    public const double UnderestimationOverrunShare = 0.6;
+
+    public static bool IsSystematicUnderestimation(int issueCount, double? medianRatio, int overrunCount)
+        => issueCount >= UnderestimationMinIssues
+           && medianRatio >= UnderestimationMedianRatio
+           && (double)overrunCount / issueCount >= UnderestimationOverrunShare;
 }
 
 public enum AccuracyStatus
@@ -38,15 +52,17 @@ public sealed record AccuracyEstimatesDto(
     AccuracyStatus Status,
     int? IssueCount,
     double? MedianActualToEstimate,
-    double? WithinFactorShare);
+    double? WithinFactorShare,
+    double? OverrunShare);
 
-/// <summary>The user's own forecasts that have a known actual time.</summary>
+/// <summary>The user's own forecasts that have a known actual time (the logged time of the linked issue), and how many linked ones will not get one (<c>UnavailableCount</c>).</summary>
 public sealed record AccuracyForecastsDto(
     AccuracyStatus Status,
     int? Count,
     double? WithinRangeShare,
     double NominalCoverage,
-    double? MedianActualToP50);
+    double? MedianActualToP50,
+    int UnavailableCount);
 
 /// <summary>The personal profile of accuracy. Seen by its owner only.</summary>
 public sealed record AccuracyProfileDto(
@@ -70,22 +86,30 @@ public sealed class GetMyAccuracyValidator : AbstractValidator<GetMyAccuracyQuer
     }
 }
 
-public sealed class GetMyAccuracyHandler(
-    IProjectAccess access,
-    ICurrentUser currentUser,
-    IAccuracyQueries queries) : IQueryHandler<GetMyAccuracyQuery, AccuracyProfileDto>
+public sealed class GetMyAccuracyHandler : IQueryHandler<GetMyAccuracyQuery, AccuracyProfileDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly ICurrentUser _currentUser;
+    private readonly IAccuracyQueries _queries;
+
+    public GetMyAccuracyHandler(IProjectAccess access, ICurrentUser currentUser, IAccuracyQueries queries)
+    {
+        _access = access;
+        _currentUser = currentUser;
+        _queries = queries;
+    }
+
     public async Task<Result<AccuracyProfileDto>> HandleAsync(GetMyAccuracyQuery query, CancellationToken ct)
     {
         var projectId = query.ProjectId!.Value;
-        var member = await access.RequireMemberAsync(projectId, ct);
+        var member = await _access.RequireMemberAsync(projectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
         // The caller, from the token. A team lead is a caller like any other: they get their own numbers.
-        var userId = currentUser.RequireUserId();
+        var userId = _currentUser.RequireUserId();
 
         return new AccuracyProfileDto(
             projectId,
@@ -97,31 +121,33 @@ public sealed class GetMyAccuracyHandler(
 
     private async Task<AccuracyEstimatesDto> EstimatesAsync(Guid projectId, Guid userId, CancellationToken ct)
     {
-        if (!await queries.HasTrackerLinkAsync(projectId, userId, ct))
+        if (!await _queries.HasTrackerLinkAsync(projectId, userId, ct))
         {
-            return new AccuracyEstimatesDto(AccuracyStatus.NotLinked, null, null, null);
+            return new AccuracyEstimatesDto(AccuracyStatus.NotLinked, null, null, null, null);
         }
 
-        var sample = await queries.GetOwnEstimatesAsync(projectId, userId, AnalyticsRules.Factor, ct);
+        var sample = await _queries.GetOwnEstimatesAsync(projectId, userId, AnalyticsRules.Factor, ct);
         return sample.IssueCount < AnalyticsRules.MinSamples
-            ? new AccuracyEstimatesDto(AccuracyStatus.InsufficientData, null, null, null)
+            ? new AccuracyEstimatesDto(AccuracyStatus.InsufficientData, null, null, null, null)
             : new AccuracyEstimatesDto(
                 AccuracyStatus.Ok,
                 sample.IssueCount,
                 sample.MedianActualToEstimate,
-                (double)sample.WithinFactorCount / sample.IssueCount);
+                (double)sample.WithinFactorCount / sample.IssueCount,
+                (double)sample.OverrunCount / sample.IssueCount);
     }
 
     private async Task<AccuracyForecastsDto> ForecastsAsync(Guid projectId, Guid userId, CancellationToken ct)
     {
-        var sample = await queries.GetOwnForecastsAsync(projectId, userId, ct);
+        var sample = await _queries.GetOwnForecastsAsync(projectId, userId, ct);
         return sample.Count < AnalyticsRules.MinSamples
-            ? new AccuracyForecastsDto(AccuracyStatus.InsufficientData, null, null, SimpleForecastEngine.NominalCoverage, null)
+            ? new AccuracyForecastsDto(AccuracyStatus.InsufficientData, null, null, ClusterForecastEngine.NominalCoverage, null, sample.UnavailableCount)
             : new AccuracyForecastsDto(
                 AccuracyStatus.Ok,
                 sample.Count,
                 (double)sample.WithinRangeCount / sample.Count,
-                SimpleForecastEngine.NominalCoverage,
-                sample.MedianActualToP50);
+                ClusterForecastEngine.NominalCoverage,
+                sample.MedianActualToP50,
+                sample.UnavailableCount);
     }
 }

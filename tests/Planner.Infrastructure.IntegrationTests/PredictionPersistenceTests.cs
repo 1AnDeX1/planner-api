@@ -9,8 +9,15 @@ namespace Planner.Infrastructure.IntegrationTests;
 
 /// <summary>The forecast aggregate through EF: what is stored is what is read back, a recalculation swaps the analogs, a race is detected.</summary>
 [Collection(PostgresCollectionDefinition.Name)]
-public class PredictionPersistenceTests(PostgresFixture postgres) : IDisposable
+public class PredictionPersistenceTests : IDisposable
 {
+    private readonly PostgresFixture _postgres;
+
+    public PredictionPersistenceTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose()
@@ -25,19 +32,19 @@ public class PredictionPersistenceTests(PostgresFixture postgres) : IDisposable
         return await db.Predictions.AsNoTracking().Include(p => p.Analogs).SingleAsync(p => p.Id == id, Ct);
     }
 
+    [Trait("Req", "FR-18")]
     [DockerFact]
     public async Task RoundTrip_OfAForecastWithAnExclusion_KeepsEverything()
     {
-        var world = await PredictionWorld.CreateAsync(postgres, issueCount: 14);
+        var world = await PredictionWorld.CreateAsync(_postgres, issueCount: 14);
         var excludedId = world.Run().Analogs[0].IssueId;
-        var hintedId = world.Run().Analogs[1].IssueId;
-        var result = world.Run(excluded: [excludedId], hints: new Dictionary<Guid, WeightHint> { [hintedId] = WeightHint.More });
+        var result = world.Run(excluded: [excludedId]);
         var exclusions = new Dictionary<Guid, ExclusionInfo> { [excludedId] = new(ExclusionReason.OtherTechnology, "a note") };
         var saved = await world.SaveNewPredictionAsync(result, exclusions);
 
         var read = await ReadAsync(world, saved.Id);
 
-        result.Analogs.Count.ShouldBe(13, "the top 12 of the pool, and the next one that takes the place of the excluded");
+        result.Analogs.Count.ShouldBe(13, "the top 12 of the cluster, and the next one that takes the place of the excluded");
         read.ProjectId.ShouldBe(world.World.ProjectId);
         read.CreatedByUserId.ShouldBe(world.AuthorId);
         read.CreatedAt.ShouldBe(saved.CreatedAt);
@@ -48,25 +55,26 @@ public class PredictionPersistenceTests(PostgresFixture postgres) : IDisposable
         read.IssueType.ShouldBe("bug");
         read.Components.ShouldBe(["backend"]);
         read.Labels.ShouldBe(["csv"]);
-        read.Complexity.ShouldBe(6);
         read.UserEstimateMinutes.ShouldBe(300);
         read.Status.ShouldBe(ForecastStatus.Ok);
         read.AbstainReason.ShouldBeNull();
         read.P15Minutes.ShouldBe(result.P15Minutes);
         read.P50Minutes.ShouldBe(result.P50Minutes);
         read.P85Minutes.ShouldBe(result.P85Minutes);
-        read.Source.ShouldBe(ForecastSource.Simple);
+        read.Source.ShouldBe(ForecastSource.Cluster);
         read.Confidence.ShouldBe(result.Confidence);
-        read.Z.ShouldBeNull();
         read.RiskLevel.ShouldBe(result.Risk!.Level);
         read.RiskExceedProbability.ShouldBe(result.Risk.ExceedProbability);
-        read.EffectiveAnalogCount.ShouldBe(result.EffectiveAnalogCount);
-        read.UsableIssueCount.ShouldBe(result.UsableIssueCount);
-        read.Calibrated.ShouldBeFalse();
-        read.Breakdown.ShouldBeNull();
+        read.AnalogCount.ShouldBe(result.AnalogCount);
+        read.ClusterSize.ShouldBe(result.Cluster!.Size);
+        read.ClusterSimilarity.ShouldBe(result.Cluster.Similarity);
+        read.ClusterMerged.ShouldBe(result.Cluster.Merged);
+        read.TextModeUsed.ShouldBe(TextMode.Words);
+        read.TextFallback.ShouldBeNull();
+        read.Concepts.ShouldBeNull();
         read.PreviousResult.ShouldBeNull();
-        read.Engine.ShouldBe("simple");
-        read.ModelVersion.ShouldBe("simple-1.0");
+        read.Engine.ShouldBe("cluster");
+        read.ModelVersion.ShouldBe("cluster-1.0");
         read.Parameters.ShouldBe(PredictionWorld.Parameters);
         read.ParamsHash.ShouldBe(PredictionWorld.Parameters.Hash());
         read.IndexVersion.ShouldBe(1);
@@ -77,37 +85,30 @@ public class PredictionPersistenceTests(PostgresFixture postgres) : IDisposable
             var row = read.Analogs.Single(a => a.AnalogIssueId == expected.IssueId);
             row.Kind.ShouldBe(AnalogKind.Analog);
             row.Rank.ShouldBe(expected.Rank);
-            row.Distance.ShouldBe(expected.Distance);
             row.Similarity.ShouldBe(expected.Similarity);
-            row.Weight.ShouldBe(expected.Weight);
-            row.ActiveMinutes.ShouldBe(expected.ActiveMinutes);
+            row.TargetMinutes.ShouldBe(expected.TargetMinutes);
             row.OriginalEstimateMinutes.ShouldBe(expected.OriginalEstimateMinutes);
             row.CompletedAt.ShouldBe(expected.CompletedAt);
-            row.WeightHint.ShouldBe(expected.Hint);
             row.ExcludedByUser.ShouldBe(expected.Excluded);
             row.AddedManually.ShouldBe(expected.AddedManually);
             row.WhySimilar.ShouldBe(expected.WhySimilar);
-            row.Contribution.ShouldBe(expected.Contribution);
         }
 
         var excluded = read.Analogs.Single(a => a.AnalogIssueId == excludedId);
         excluded.ExclusionReason.ShouldBe(ExclusionReason.OtherTechnology);
         excluded.ExclusionNote.ShouldBe("a note");
-        excluded.Weight.ShouldBe(0.0);
-        read.Analogs.Single(a => a.AnalogIssueId == hintedId).WeightHint.ShouldBe(WeightHint.More);
         read.Analogs.Where(a => a.AnalogIssueId != excludedId).ShouldAllBe(a => a.ExclusionReason == null && a.ExclusionNote == null);
     }
 
     [DockerFact]
     public async Task RoundTrip_OfARefusal_KeepsTheNearestRows()
     {
-        var world = await PredictionWorld.CreateAsync(postgres, issueCount: 8);
-        var refusal = new Planner.Domain.Forecasting.Engines.SimpleForecastEngine(Planner.Domain.Forecasting.Engines.SimpleEngineSettings.Default)
-            .Run(
-                new ForecastRequest("bug", new HashSet<string>(), new HashSet<string>(), 6, new HashSet<string>(["export"]), null, PredictionWorld.AsOf,
-                    new HashSet<Guid>(), new Dictionary<Guid, WeightHint>(), new HashSet<Guid>()),
-                world.Snapshot(),
-                PredictionWorld.Parameters with { NMin = 500 });
+        var world = await PredictionWorld.CreateAsync(_postgres, issueCount: 8);
+        var tooMany = PredictionWorld.Parameters with { NMin = 500 };
+        var refusal = new Planner.Domain.Forecasting.Engines.ClusterForecastEngine().Run(
+            new ForecastRequest("bug", new HashSet<string>(), new HashSet<string>(), ["export"], null, null, PredictionWorld.AsOf, new HashSet<Guid>(), new HashSet<Guid>()),
+            Planner.Domain.Forecasting.Engines.ClusterModelBuilder.Build(world.Snapshot(), tooMany, PredictionWorld.AsOf, TextMode.Words),
+            tooMany);
         var saved = await world.SaveNewPredictionAsync(refusal);
 
         var read = await ReadAsync(world, saved.Id);
@@ -118,15 +119,16 @@ public class PredictionPersistenceTests(PostgresFixture postgres) : IDisposable
         read.Source.ShouldBeNull();
         read.RiskLevel.ShouldBeNull();
         read.UserEstimateMinutes.ShouldBe(300);
-        read.UsableIssueCount.ShouldBe(8);
+        read.AnalogCount.ShouldBe(8);
+        read.ClusterSize.ShouldBeNull();
         read.Analogs.Count.ShouldBe(5);
-        read.Analogs.ShouldAllBe(a => a.Kind == AnalogKind.Nearest && a.Weight == 0 && a.Contribution == null && a.WhySimilar.Count == 0);
+        read.Analogs.ShouldAllBe(a => a.Kind == AnalogKind.Nearest && a.WhySimilar == null);
     }
 
     [DockerFact]
     public async Task Recalculation_SwapsTheAnalogs_AndKeepsThePreviousResult()
     {
-        var world = await PredictionWorld.CreateAsync(postgres, issueCount: 14);
+        var world = await PredictionWorld.CreateAsync(_postgres, issueCount: 14);
         var first = world.Run();
         var saved = await world.SaveNewPredictionAsync(first);
         var excludedId = first.Analogs[0].IssueId;
@@ -157,7 +159,7 @@ public class PredictionPersistenceTests(PostgresFixture postgres) : IDisposable
         read.PreviousResult.P50Minutes.ShouldBe(first.P50Minutes);
         read.PreviousResult.RiskLevel.ShouldBe(first.Risk!.Level);
         read.PreviousResult.ExceedProbability.ShouldBe(first.Risk.ExceedProbability);
-        read.PreviousResult.Source.ShouldBe(ForecastSource.Simple);
+        read.PreviousResult.Source.ShouldBe(ForecastSource.Cluster);
         read.AsOf.ShouldBe(saved.AsOf);
         read.Analogs.Count.ShouldBe(13);
         read.Analogs.Single(a => a.AnalogIssueId == excludedId).ExcludedByUser.ShouldBeTrue();
@@ -167,7 +169,7 @@ public class PredictionPersistenceTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task ConcurrentRecalculations_TheSecondOneConflicts_AndLeavesTheFirstOnesAnalogsAlone()
     {
-        var world = await PredictionWorld.CreateAsync(postgres, issueCount: 14);
+        var world = await PredictionWorld.CreateAsync(_postgres, issueCount: 14);
         var saved = await world.SaveNewPredictionAsync();
         var first = world.Run();
 
@@ -210,7 +212,7 @@ public class PredictionPersistenceTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task GetOwned_OfSomebodyElsesForecast_FindsNothing()
     {
-        var world = await PredictionWorld.CreateAsync(postgres, issueCount: 14);
+        var world = await PredictionWorld.CreateAsync(_postgres, issueCount: 14);
         var saved = await world.SaveNewPredictionAsync();
 
         await using var db = world.OpenContext();

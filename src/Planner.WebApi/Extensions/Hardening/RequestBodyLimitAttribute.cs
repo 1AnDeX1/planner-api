@@ -6,7 +6,12 @@ namespace Planner.WebApi.Extensions.Hardening;
 /// <c>[RequestSizeLimit]</c> cannot be used: its value is private, and it relies on a server feature the test server does not have.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
-public sealed class RequestBodyLimitAttribute(int kilobytes) : Attribute
+public sealed class RequestBodyLimitAttribute : Attribute
 {
-    public int Kilobytes { get; } = kilobytes;
+    public RequestBodyLimitAttribute(int kilobytes)
+    {
+        Kilobytes = kilobytes;
+    }
+
+    public int Kilobytes { get; }
 }

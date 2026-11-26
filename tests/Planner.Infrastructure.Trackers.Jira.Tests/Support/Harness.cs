@@ -48,8 +48,17 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
     {
     }
 
-    private sealed class Capturing(string category, ConcurrentQueue<string> records) : ILogger
+    private sealed class Capturing : ILogger
     {
+        private readonly string _category;
+        private readonly ConcurrentQueue<string> _records;
+
+        public Capturing(string category, ConcurrentQueue<string> records)
+        {
+            _category = category;
+            _records = records;
+        }
+
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
@@ -58,7 +67,7 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             var structured = state is IEnumerable<KeyValuePair<string, object?>> pairs ? string.Join(' ', pairs.Select(pair => $"{pair.Key}={pair.Value}")) : string.Empty;
-            records.Enqueue($"{logLevel} {category} {formatter(state, exception)} {structured} {exception}");
+            _records.Enqueue($"{logLevel} {_category} {formatter(state, exception)} {structured} {exception}");
         }
     }
 }

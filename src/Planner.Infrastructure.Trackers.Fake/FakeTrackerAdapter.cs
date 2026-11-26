@@ -4,7 +4,6 @@ using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Abstractions.Trackers.Models;
 using Planner.Application.Common;
 using Planner.Domain.Integrations;
-using Planner.Domain.Projects;
 using Planner.Infrastructure.Trackers.Fake.Data;
 
 namespace Planner.Infrastructure.Trackers.Fake;
@@ -63,13 +62,6 @@ public sealed class FakeTrackerAdapter : ITrackerAdapter
             () => Result.Success<IReadOnlyList<TrackerProject>>([.. _source.Projects.Select(project => new TrackerProject(project.ExternalId, project.Key, project.Name))]),
             ct);
 
-    public Task<Result<IReadOnlyList<TrackerStatus>>> ListStatusesAsync(ConnectionInfo connection, string projectKey, CancellationToken ct)
-        => Answer(
-            connection,
-            () => FindProject(projectKey) is { } project
-                ? Result.Success(project.Statuses)
-                : Result.Failure<IReadOnlyList<TrackerStatus>>(TrackerErrors.NotFound()),
-            ct);
 
     public Task<Result<TrackerIdPage>> ListCompletedIssueIdsAsync(
         ConnectionInfo connection, string projectKey, DateTimeOffset? updatedSince, string? pageToken, CancellationToken ct)
@@ -89,7 +81,7 @@ public sealed class FakeTrackerAdapter : ITrackerAdapter
                 }
 
                 var completed = project.Issues
-                    .Where(issue => issue.CurrentStatusCategory == TrackerCategory.Done && (updatedSince is null || issue.UpdatedAt >= updatedSince))
+                    .Where(issue => issue.IsDone && (updatedSince is null || issue.UpdatedAt >= updatedSince))
                     .OrderBy(issue => issue.UpdatedAt)
                     .ThenBy(issue => issue.ExternalId, StringComparer.Ordinal)
                     .Select(issue => issue.ExternalId)

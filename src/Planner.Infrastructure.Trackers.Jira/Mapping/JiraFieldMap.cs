@@ -7,7 +7,6 @@ namespace Planner.Infrastructure.Trackers.Jira.Mapping;
 /// <summary>The fields of a Jira issue that the adapter follows through the change history.</summary>
 internal enum JiraFieldKind
 {
-    Status,
     Assignee,
     StoryPoints,
     Summary,
@@ -15,33 +14,27 @@ internal enum JiraFieldKind
     Labels,
     Components,
     IssueType,
-    Priority,
-    Resolution,
 }
 
 /// <summary>What Jira calls the tracked fields (ids and names) and how they are named in the normalized model.</summary>
 internal static class JiraFieldMap
 {
-    /// <summary>The ids of the history fields Jira allows per request is limited (10), the nine system fields leave room for Story Points.</summary>
+    /// <summary>The ids of the history fields Jira allows per request is limited (10); the six system fields followed leave room for Story Points.</summary>
     public const int MaxChangelogFieldIds = 10;
 
     private static readonly Dictionary<string, JiraFieldKind> ById = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["status"] = JiraFieldKind.Status,
         ["assignee"] = JiraFieldKind.Assignee,
         ["summary"] = JiraFieldKind.Summary,
         ["description"] = JiraFieldKind.Description,
         ["labels"] = JiraFieldKind.Labels,
         ["components"] = JiraFieldKind.Components,
         ["issuetype"] = JiraFieldKind.IssueType,
-        ["priority"] = JiraFieldKind.Priority,
-        ["resolution"] = JiraFieldKind.Resolution,
     };
 
     // Jira names the history field of components "Component", the others after their ids; a part of the items has no field id at all.
     private static readonly Dictionary<string, JiraFieldKind> ByName = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["status"] = JiraFieldKind.Status,
         ["assignee"] = JiraFieldKind.Assignee,
         ["summary"] = JiraFieldKind.Summary,
         ["description"] = JiraFieldKind.Description,
@@ -50,21 +43,16 @@ internal static class JiraFieldMap
         ["components"] = JiraFieldKind.Components,
         ["issuetype"] = JiraFieldKind.IssueType,
         ["issue type"] = JiraFieldKind.IssueType,
-        ["priority"] = JiraFieldKind.Priority,
-        ["resolution"] = JiraFieldKind.Resolution,
     };
 
     private static readonly (JiraFieldKind Kind, string Normalized, string CanonicalId)[] SystemFields =
     [
-        (JiraFieldKind.Status, TrackerFields.Status, "status"),
         (JiraFieldKind.Assignee, TrackerFields.Assignee, "assignee"),
         (JiraFieldKind.Summary, TrackerFields.Summary, "summary"),
         (JiraFieldKind.Description, TrackerFields.Description, "description"),
         (JiraFieldKind.Labels, TrackerFields.Labels, "labels"),
         (JiraFieldKind.Components, TrackerFields.Components, "components"),
         (JiraFieldKind.IssueType, TrackerFields.IssueType, "issuetype"),
-        (JiraFieldKind.Priority, TrackerFields.Priority, "priority"),
-        (JiraFieldKind.Resolution, TrackerFields.Resolution, "resolution"),
     ];
 
     /// <summary>The kind of an item of the history, or <c>null</c> when the adapter does not follow that field.</summary>
@@ -107,7 +95,7 @@ internal static class JiraFieldMap
             ? storyPoints?.Id ?? TrackerFields.StoryPoints
             : SystemFields.First(field => field.Kind == kind).CanonicalId;
 
-    /// <summary>The <c>fieldIds</c> of <c>changelog/bulkfetch</c>: the nine system fields and, when the site has one, Story Points (10 at most).</summary>
+    /// <summary>The <c>fieldIds</c> of <c>changelog/bulkfetch</c>: the six system fields (no status, priority or resolution: Planner does not follow them) and, when the site has one, Story Points (10 at most).</summary>
     public static IReadOnlyList<string> ChangelogFieldIds(StoryPointsField? storyPoints)
     {
         List<string> ids = [.. SystemFields.Select(field => field.CanonicalId)];
@@ -120,14 +108,14 @@ internal static class JiraFieldMap
     }
 
     /// <summary>
-    /// The <c>fields</c> of <c>issue/bulkfetch</c>. Of the people fields only <c>assignee</c> is asked for, and only its <c>accountId</c> is read
+    /// The <c>fields</c> of <c>issue/bulkfetch</c>. The times are the logged time and the estimate (<c>timespent</c>, <c>timeoriginalestimate</c>: totals of the issue, never the worklog records or their authors: <c>worklog</c> and the <c>aggregate*</c> fields are not asked for) and the completion dates (<c>resolutiondate</c>, <c>statuscategorychangedate</c>). Of the people fields only <c>assignee</c> is asked for, and only its <c>accountId</c> is read
     /// (the assignee since creation of an issue that was never reassigned, which Jira does not log); <c>creator</c> and <c>reporter</c> are left out.
     /// </summary>
     public static IReadOnlyList<string> IssueFields(StoryPointsField? storyPoints)
     {
         List<string> fields =
         [
-            "summary", "description", "issuetype", "priority", "components", "labels", "parent", "status", "resolution",
+            "summary", "description", "issuetype", "priority", "components", "labels", "parent", "status", "resolution", "resolutiondate", "statuscategorychangedate",
             "created", "updated", "timeoriginalestimate", "timespent", "assignee",
         ];
         if (storyPoints is not null)

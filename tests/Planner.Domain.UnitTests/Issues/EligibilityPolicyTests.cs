@@ -5,97 +5,72 @@ namespace Planner.Domain.UnitTests.Issues;
 
 public class EligibilityPolicyTests
 {
-    private static readonly DateTimeOffset Completed = new(2026, 3, 2, 15, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset At = new(2026, 3, 4, 15, 0, 0, TimeSpan.Zero);
 
-    private static readonly EligibilitySettings Settings = EligibilitySettings.Create(10, ["Won't Fix", "Duplicate"]);
-
-    private static IssueFacts Valid() => new(Completed, true, 120, "Done", SnapshotQuality.Reliable);
+    private static IssueFacts Facts(
+        bool isDone = true,
+        DateTimeOffset? completedAt = null,
+        int? target = 120,
+        string? resolution = "Done",
+        SnapshotQuality quality = SnapshotQuality.Reliable)
+        => new(isDone, isDone ? completedAt ?? At : completedAt, target, resolution, quality);
 
     private static (bool IsEligible, IneligibleReason? Reason) Evaluate(IssueFacts facts, EligibilitySettings? settings = null)
-        => EligibilityPolicy.Evaluate(facts, settings ?? Settings);
+        => EligibilityPolicy.Evaluate(facts, settings ?? EligibilitySettings.Default);
 
     [Fact]
-    public void Evaluate_ValidIssue_IsEligible()
-    {
-        var (isEligible, reason) = Evaluate(Valid());
-
-        isEligible.ShouldBeTrue();
-        reason.ShouldBeNull();
-    }
+    public void Evaluate_ACompletedIssueWithATarget_IsEligible()
+        => Evaluate(Facts()).ShouldBe((true, null));
 
     [Fact]
-    public void Evaluate_NotCompleted_IsNotCompleted()
-        => Evaluate(Valid() with { CompletedAt = null }).ShouldBe((false, IneligibleReason.NotCompleted));
+    public void Evaluate_NotDone_IsNotCompleted()
+        => Evaluate(Facts(isDone: false)).ShouldBe((false, IneligibleReason.NotCompleted));
 
     [Fact]
-    public void Evaluate_NoTimeline_IsNoHistory()
-        => Evaluate(Valid() with { HasTimeline = false }).ShouldBe((false, IneligibleReason.NoHistory));
+    public void Evaluate_DoneWithoutADate_IsNoCompletedAt_NotNotCompleted()
+        => Evaluate(Facts() with { CompletedAt = null }).ShouldBe((false, IneligibleReason.NoCompletedAt));
 
     [Fact]
-    public void Evaluate_ZeroActiveMinutes_IsNoInWorkTime()
-        => Evaluate(Valid() with { ActiveMinutes = 0 }).ShouldBe((false, IneligibleReason.NoInWorkTime));
-
-    [Fact]
-    public void Evaluate_BelowThreshold_IsBelowMinThreshold()
-        => Evaluate(Valid() with { ActiveMinutes = 9 }).ShouldBe((false, IneligibleReason.BelowMinThreshold));
-
-    [Fact]
-    public void Evaluate_ExactlyTheThreshold_IsEligible()
-        => Evaluate(Valid() with { ActiveMinutes = 10 }).IsEligible.ShouldBeTrue();
-
-    [Fact]
-    public void Evaluate_ExcludedResolution_IsExcludedResolution()
-        => Evaluate(Valid() with { Resolution = "Duplicate" }).ShouldBe((false, IneligibleReason.ExcludedResolution));
+    public void Evaluate_NoTarget_IsNoTarget()
+        => Evaluate(Facts(target: null)).ShouldBe((false, IneligibleReason.NoTarget));
 
     [Theory]
-    [InlineData("duplicate")]
+    [InlineData(9, false)]
+    [InlineData(10, true)]
+    public void Evaluate_TheThresholdIsOnTheTarget_WhateverItsSource(int target, bool eligible)
+        => Evaluate(Facts(target: target)).IsEligible.ShouldBe(eligible);
+
+    [Fact]
+    public void Evaluate_BelowTheThreshold_GivesTheReason()
+        => Evaluate(Facts(target: 5)).ShouldBe((false, IneligibleReason.BelowMinThreshold));
+
+    [Fact]
+    public void Evaluate_ZeroThreshold_AllowsAnyTargetAboveZero()
+        => Evaluate(Facts(target: 1), EligibilitySettings.Create(0, [])).IsEligible.ShouldBeTrue();
+
+    [Theory]
+    [InlineData("Won't Fix")]
+    [InlineData("  won't fix ")]
     [InlineData("DUPLICATE")]
-    [InlineData("  Duplicate  ")]
-    [InlineData("won't fix")]
-    public void Evaluate_ExcludedResolution_IgnoresCaseAndSurroundingSpaces(string resolution)
-        => Evaluate(Valid() with { Resolution = resolution }).Reason.ShouldBe(IneligibleReason.ExcludedResolution);
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("Fixed")]
-    [InlineData("Duplicated")]
-    public void Evaluate_OtherResolution_IsAllowed(string? resolution)
-        => Evaluate(Valid() with { Resolution = resolution }).IsEligible.ShouldBeTrue();
+    public void Evaluate_ExcludedResolution_IsIgnoringCaseAndSpaces(string resolution)
+        => Evaluate(Facts(resolution: resolution)).ShouldBe((false, IneligibleReason.ExcludedResolution));
 
     [Fact]
-    public void Evaluate_NoExcludedResolutionsConfigured_AllowsAnyResolution()
-        => Evaluate(Valid() with { Resolution = "Duplicate" }, EligibilitySettings.Create(10, [])).IsEligible.ShouldBeTrue();
+    public void Evaluate_InconsistentSnapshot_IsNotEligible()
+        => Evaluate(Facts(quality: SnapshotQuality.Inconsistent)).ShouldBe((false, IneligibleReason.SnapshotInconsistent));
 
     [Fact]
-    public void Evaluate_InconsistentSnapshot_IsSnapshotInconsistent()
-        => Evaluate(Valid() with { SnapshotQuality = SnapshotQuality.Inconsistent }).ShouldBe((false, IneligibleReason.SnapshotInconsistent));
-
-    [Theory]
-    [InlineData(SnapshotQuality.Reliable)]
-    [InlineData(SnapshotQuality.Reconstructed)]
-    [InlineData(SnapshotQuality.Unknown)]
-    public void Evaluate_OtherSnapshotQualities_AreAllowed(SnapshotQuality quality)
-        => Evaluate(Valid() with { SnapshotQuality = quality }).IsEligible.ShouldBeTrue();
+    public void Evaluate_UnknownSnapshotQuality_StillEligible()
+        => Evaluate(Facts(quality: SnapshotQuality.Unknown)).IsEligible.ShouldBeTrue();
 
     [Fact]
-    public void Evaluate_SeveralViolations_ReportsTheFirstInOrder()
+    public void Evaluate_SeveralViolations_TheFirstInTheOrderWins()
     {
-        var everythingWrong = new IssueFacts(null, false, 0, "Duplicate", SnapshotQuality.Inconsistent);
-
-        Evaluate(everythingWrong).Reason.ShouldBe(IneligibleReason.NotCompleted);
-        Evaluate(everythingWrong with { CompletedAt = Completed }).Reason.ShouldBe(IneligibleReason.NoHistory);
-        Evaluate(everythingWrong with { CompletedAt = Completed, HasTimeline = true }).Reason.ShouldBe(IneligibleReason.NoInWorkTime);
-        Evaluate(everythingWrong with { CompletedAt = Completed, HasTimeline = true, ActiveMinutes = 5 }).Reason.ShouldBe(IneligibleReason.BelowMinThreshold);
-        Evaluate(everythingWrong with { CompletedAt = Completed, HasTimeline = true, ActiveMinutes = 50 }).Reason.ShouldBe(IneligibleReason.ExcludedResolution);
-        Evaluate(everythingWrong with { CompletedAt = Completed, HasTimeline = true, ActiveMinutes = 50, Resolution = "Done" }).Reason.ShouldBe(IneligibleReason.SnapshotInconsistent);
+        // not done > no date > no target > below threshold > resolution > snapshot
+        Evaluate(Facts(isDone: false, target: null, resolution: "Duplicate")).Reason.ShouldBe(IneligibleReason.NotCompleted);
+        Evaluate(Facts(target: null, resolution: "Duplicate") with { CompletedAt = null }).Reason.ShouldBe(IneligibleReason.NoCompletedAt);
+        Evaluate(Facts(target: null, resolution: "Duplicate")).Reason.ShouldBe(IneligibleReason.NoTarget);
+        Evaluate(Facts(target: 3, resolution: "Duplicate")).Reason.ShouldBe(IneligibleReason.BelowMinThreshold);
+        Evaluate(Facts(resolution: "Duplicate", quality: SnapshotQuality.Inconsistent)).Reason.ShouldBe(IneligibleReason.ExcludedResolution);
     }
-
-    [Fact]
-    public void Evaluate_ZeroThreshold_ZeroMinutesIsStillNoInWorkTime()
-        => Evaluate(Valid() with { ActiveMinutes = 0 }, EligibilitySettings.Create(0, [])).ShouldBe((false, IneligibleReason.NoInWorkTime));
-
-    [Fact]
-    public void Evaluate_ZeroThreshold_OneMinuteIsEligible()
-        => Evaluate(Valid() with { ActiveMinutes = 1 }, EligibilitySettings.Create(0, [])).IsEligible.ShouldBeTrue();
 }

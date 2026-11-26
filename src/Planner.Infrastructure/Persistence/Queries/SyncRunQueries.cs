@@ -5,11 +5,18 @@ using Planner.Application.Features.Sync;
 
 namespace Planner.Infrastructure.Persistence.Queries;
 
-public sealed class SyncRunQueries(AppDbContext db) : ISyncRunQueries
+public sealed class SyncRunQueries : ISyncRunQueries
 {
+    private readonly AppDbContext _db;
+
+    public SyncRunQueries(AppDbContext db)
+    {
+        _db = db;
+    }
+
     public async Task<PagedResult<SyncRunDto>> ListAsync(Guid projectId, int page, int pageSize, CancellationToken ct)
     {
-        var runs = db.SyncRuns.AsNoTracking().Where(run => run.ProjectId == projectId);
+        var runs = _db.SyncRuns.AsNoTracking().Where(run => run.ProjectId == projectId);
         var total = await runs.CountAsync(ct);
 
         // PostgreSQL puts NULLs first in a descending order: a run that has not started yet comes first, as the plan wants.

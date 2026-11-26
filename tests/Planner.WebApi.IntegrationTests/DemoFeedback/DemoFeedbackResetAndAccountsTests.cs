@@ -9,8 +9,15 @@ namespace Planner.WebApi.IntegrationTests.DemoFeedback;
 
 /// <summary>Plan 12, tests 7 (reset), 8 and 12: starting over, leaving what is not the seed's alone, and the tracker accounts.</summary>
 [Collection(DemoFeedbackTestGroup.Name)]
-public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
+public class DemoFeedbackResetAndAccountsTests
 {
+    private readonly DemoFeedbackFixture _fixture;
+
+    public DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly DateTimeOffset EndOfData = new(2026, 10, 1, 0, 0, 0, TimeSpan.Zero);
@@ -42,7 +49,6 @@ public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
         issueType = "story",
         components = new[] { "export" },
         labels = new[] { "export", "files" },
-        complexity = 5,
         userEstimateMinutes = 300,
     };
 
@@ -51,7 +57,7 @@ public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task Reset_MakesTheSameNumbersAgainUnderNewIds_AndNeverTouchesAForecastMadeThroughTheApi()
     {
-        var first = fixture.Start(FeedbackOn);
+        var first = _fixture.Start(FeedbackOn);
         Guid demoId;
         Guid smallId;
         List<PredictionRow> before;
@@ -76,7 +82,7 @@ public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
             database = await DemoFeedbackFixture.StopAsync(first);
         }
 
-        await using var second = fixture.Start(FeedbackReset, database);
+        await using var second = _fixture.Start(FeedbackReset, database);
         _ = second.CreateClient();
         var after = await second.PredictionsAsync(demoId);
 
@@ -84,7 +90,7 @@ public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
         var seededBefore = before.Where(row => row.CreatedAt < EndOfData).ToList();
         var seededAfter = after.Where(row => row.CreatedAt < EndOfData).ToList();
         seededAfter.Count.ShouldBe(seededBefore.Count);
-        seededAfter.Count(row => row.Status == "ok").ShouldBe(46);
+        seededAfter.Count(row => row.Status == "ok").ShouldBe(44);
         seededAfter.Select(row => row.Id).Intersect(seededBefore.Select(row => row.Id)).ShouldBeEmpty("a reset makes new forecasts");
         Numbers(seededAfter).ShouldBe(Numbers(seededBefore));
 
@@ -129,7 +135,7 @@ public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
     [DockerFact]
     public async Task LinkAccounts_GivesTheAuthorsTheirAccounts_AndTheEstimatesOfTheProfileAppear()
     {
-        await using var factory = fixture.Start(FeedbackWithAccounts);
+        await using var factory = _fixture.Start(FeedbackWithAccounts);
         var lead = await DemoSession.SignInAsync(factory);
         var developer = await DemoSession.SignInAsync(factory, "dev@demo.local");
 
@@ -163,7 +169,7 @@ public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
     public async Task LinkAccounts_LeavesAnAccountThePersonPickedThemselves_AndAResetTakesBackOnlyTheSeedsOwn()
     {
         // Before the seed starts, the team lead has claimed another account (acc-3) the way a person does.
-        var first = fixture.StartPrepared(
+        var first = _fixture.StartPrepared(
             FeedbackWithAccounts,
             database => DemoFeedbackSql.ExecuteAsync(
                 database,
@@ -191,7 +197,7 @@ public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
         }
 
         // Start over with the reset: the seed's own claims are taken back (and made again), the team lead's own is not touched.
-        await using var second = fixture.Start(FeedbackResetWithAccounts, database);
+        await using var second = _fixture.Start(FeedbackResetWithAccounts, database);
         _ = second.CreateClient();
 
         (await AccountsAsync(second, leadId)).ShouldBe(["acc-3"]);
@@ -220,11 +226,11 @@ public class DemoFeedbackResetAndAccountsTests(DemoFeedbackFixture fixture)
     private static async Task<List<EstimateRow>> EstimatesOfAsync(DemoFeedbackApiFactory factory, Guid projectId, Guid userId)
         => await factory.QueryAsync(db => db.Database.SqlQuery<EstimateRow>(
                 $"""
-                 SELECT i.active_minutes AS actual, i.original_estimate_minutes AS estimate
+                 SELECT i.time_spent_minutes AS actual, i.original_estimate_minutes AS estimate
                  FROM planner.issue i
                  JOIN planner.tracker_person p ON p.id = i.primary_person_id
                  WHERE i.project_id = {projectId} AND i.is_eligible AND NOT i.deleted_in_tracker
-                   AND i.original_estimate_minutes > 0 AND p.linked_user_id = {userId}
+                   AND i.original_estimate_minutes > 0 AND i.target_source = 'worklog' AND p.linked_user_id = {userId}
                  """)
             .ToListAsync(Ct));
 }

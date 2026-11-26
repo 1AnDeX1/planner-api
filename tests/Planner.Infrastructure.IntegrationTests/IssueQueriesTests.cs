@@ -8,8 +8,15 @@ namespace Planner.Infrastructure.IntegrationTests;
 
 /// <summary>The read side of the issues for forecasts: display, search of "add an analog", details.</summary>
 [Collection(PostgresCollectionDefinition.Name)]
-public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
+public class IssueQueriesTests : IDisposable
 {
+    private readonly PostgresFixture _postgres;
+
+    public IssueQueriesTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose()
@@ -40,7 +47,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Search_FindsOnlyUsableIssues()
     {
-        var world = await WorldWithAsync(postgres, ("SCRUM-1", "Export of reports"), ("SCRUM-2", "Export of invoices"), ("SCRUM-3", "Export of orders"), ("SCRUM-4", "Export of users"));
+        var world = await WorldWithAsync(_postgres, ("SCRUM-1", "Export of reports"), ("SCRUM-2", "Export of invoices"), ("SCRUM-3", "Export of orders"), ("SCRUM-4", "Export of users"));
         await Sql.ExecuteAsync(world.ConnectionString, "UPDATE planner.issue SET is_eligible = false, ineligible_reason = 'below_min_threshold' WHERE external_key = 'SCRUM-2'");
         await Sql.ExecuteAsync(world.ConnectionString, "UPDATE planner.issue SET deleted_in_tracker = true WHERE external_key = 'SCRUM-3'");
 
@@ -53,7 +60,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     public async Task Search_PutsTheExactKeyFirst_ThenKeyPrefixes_ThenNames()
     {
         var world = await WorldWithAsync(
-            postgres,
+            _postgres,
             ("SCRUM-100", "Something else entirely"),
             ("SCRUM-10", "About scrum-1 in the name"),
             ("SCRUM-1", "The first"),
@@ -70,7 +77,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     public async Task Search_ByName_OrdersBySimilarity()
     {
         var world = await WorldWithAsync(
-            postgres,
+            _postgres,
             ("SCRUM-1", "Export of the monthly sales report to Excel with charts"),
             ("SCRUM-2", "Export report"),
             ("SCRUM-3", "Report export tweaks and many other things in this long title"));
@@ -83,7 +90,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Search_PercentAndUnderscore_AreNotPatterns()
     {
-        var world = await WorldWithAsync(postgres, ("SCRUM-1", "Raise the limit to 50% of users"), ("SCRUM-2", "Raise the limit to 500 users"), ("SCRUM-3", "snake_case names"), ("SCRUM-4", "snakeXcase names"));
+        var world = await WorldWithAsync(_postgres, ("SCRUM-1", "Raise the limit to 50% of users"), ("SCRUM-2", "Raise the limit to 500 users"), ("SCRUM-3", "snake_case names"), ("SCRUM-4", "snakeXcase names"));
 
         (await SearchAsync(world, "0%")).ShouldBe(["SCRUM-1"]);
         (await SearchAsync(world, "%%")).ShouldBeEmpty();
@@ -94,7 +101,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Search_Backslash_IsAnOrdinaryCharacter()
     {
-        var world = await WorldWithAsync(postgres, ("SCRUM-1", @"Path C:\temp is wrong"), ("SCRUM-2", "Path Ctemp is wrong"));
+        var world = await WorldWithAsync(_postgres, ("SCRUM-1", @"Path C:\temp is wrong"), ("SCRUM-2", "Path Ctemp is wrong"));
 
         (await SearchAsync(world, @"C:\te")).ShouldBe(["SCRUM-1"]);
         (await SearchAsync(world, @"\")).ShouldBe(["SCRUM-1"]);
@@ -103,7 +110,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Search_RespectsTheLimit()
     {
-        var world = await WorldWithAsync(postgres, [.. Enumerable.Range(1, 8).Select(i => ($"SCRUM-{i}", $"Report number {i}"))]);
+        var world = await WorldWithAsync(_postgres, [.. Enumerable.Range(1, 8).Select(i => ($"SCRUM-{i}", $"Report number {i}"))]);
 
         (await SearchAsync(world, "report", limit: 3)).Count.ShouldBe(3);
         (await SearchAsync(world, "report", limit: 20)).Count.ShouldBe(8);
@@ -112,8 +119,8 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Search_NeverLooksIntoAnotherProject()
     {
-        var mine = await WorldWithAsync(postgres, ("SCRUM-1", "Export of reports"));
-        await WorldWithAsync(postgres, ("SCRUM-1", "Export of reports"));
+        var mine = await WorldWithAsync(_postgres, ("SCRUM-1", "Export of reports"));
+        await WorldWithAsync(_postgres, ("SCRUM-1", "Export of reports"));
 
         (await SearchAsync(mine, "export")).Count.ShouldBe(1);
         await using var db = mine.OpenContext();
@@ -123,7 +130,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Search_ReturnsWhatTheListNeeds()
     {
-        var world = await WorldWithAsync(postgres, ("SCRUM-7", "Export of reports"));
+        var world = await WorldWithAsync(_postgres, ("SCRUM-7", "Export of reports"));
 
         await using var db = world.OpenContext();
         var item = (await new IssueQueries(db).SearchEligibleAsync(world.ProjectId, "export", 10, Ct)).Single();
@@ -131,15 +138,16 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
         item.Key.ShouldBe("SCRUM-7");
         item.Title.ShouldBe("Export of reports");
         item.IssueType.ShouldBe("Bug");
-        item.ActiveMinutes.ShouldBeGreaterThan(0);
+        item.TargetMinutes.ShouldBe(90);
+        item.TargetSource.ShouldBe(Planner.Domain.Issues.TargetSource.Worklog);
         item.Url.ShouldBe("https://tracker.example/browse/SCRUM-7");
         item.CompletedAt.ShouldBe(IssueWorld.At(3, 15));
     }
 
     [DockerFact]
-    public async Task Details_HaveTheTimelineInOrder_AndNoPerson()
+    public async Task Details_HaveTheTargetAndItsSource_AndNoPerson()
     {
-        var world = await WorldWithAsync(postgres, ("SCRUM-1", "Export of reports"));
+        var world = await WorldWithAsync(_postgres, ("SCRUM-1", "Export of reports"));
         await using var db = world.OpenContext();
         var queries = new IssueQueries(db);
         var id = (await queries.SearchEligibleAsync(world.ProjectId, "SCRUM-1", 1, Ct)).Single().IssueId;
@@ -152,25 +160,21 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
         details.DescriptionTruncated.ShouldBeFalse();
         details.Complexity.ShouldBe(6);
         details.StoryPoints.ShouldBe(3.5m);
-        details.Timeline.Select(t => t.StatusName).ShouldBe(["To Do", "In Progress", "Blocked", "In Progress", "Done"]);
-        details.Timeline.Select(t => t.Role).ShouldBe([StatusRole.NotCounted, StatusRole.InWork, StatusRole.Waiting, StatusRole.InWork, StatusRole.NotCounted]);
-        details.Timeline.Select(t => t.StartAt).ShouldBe(details.Timeline.Select(t => t.StartAt).Order());
-        details.Timeline[^1].EndAt.ShouldBeNull();
-        details.Episodes.ShouldBe(2);
+        details.TargetMinutes.ShouldBe(90);
+        details.TargetSource.ShouldBe(Planner.Domain.Issues.TargetSource.Worklog);
+        details.TimeSpentMinutes.ShouldBe(90);
+        details.OriginalEstimateMinutes.ShouldBe(120);
 
         // The shape of the answer has no member for a person at all.
         typeof(Planner.Application.Features.Issues.IssueDetailsDto).GetProperties()
             .Select(p => p.Name)
             .ShouldNotContain(name => name.Contains("Assignee", StringComparison.OrdinalIgnoreCase) || name.Contains("Person", StringComparison.OrdinalIgnoreCase) || name.Contains("Account", StringComparison.OrdinalIgnoreCase));
-        typeof(Planner.Application.Features.Issues.IssueTimelineItemDto).GetProperties()
-            .Select(p => p.Name)
-            .ShouldNotContain(name => name.Contains("Person", StringComparison.OrdinalIgnoreCase));
     }
 
     [DockerFact]
     public async Task Details_OfAnUnusableOrForeignIssue_AreNull()
     {
-        var world = await WorldWithAsync(postgres, ("SCRUM-1", "Export of reports"), ("SCRUM-2", "Export of invoices"));
+        var world = await WorldWithAsync(_postgres, ("SCRUM-1", "Export of reports"), ("SCRUM-2", "Export of invoices"));
         await using var db = world.OpenContext();
         var queries = new IssueQueries(db);
         var ids = await db.Issues.Select(i => new { i.Id, i.ExternalKey }).ToListAsync(Ct);
@@ -187,7 +191,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Details_CutALongDescription()
     {
-        var world = await WorldWithAsync(postgres, ("SCRUM-1", "Export of reports"));
+        var world = await WorldWithAsync(_postgres, ("SCRUM-1", "Export of reports"));
         await Sql.ExecuteAsync(world.ConnectionString, "UPDATE planner.issue SET description_plain = repeat('x', 5000)");
         await using var db = world.OpenContext();
         var queries = new IssueQueries(db);
@@ -202,7 +206,7 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
     [DockerFact]
     public async Task Display_AnswersForTheProjectOnly()
     {
-        var world = await WorldWithAsync(postgres, ("SCRUM-1", "Export of reports"));
+        var world = await WorldWithAsync(_postgres, ("SCRUM-1", "Export of reports"));
         await using var db = world.OpenContext();
         var queries = new IssueQueries(db);
         var id = (await queries.SearchEligibleAsync(world.ProjectId, "SCRUM-1", 1, Ct)).Single().IssueId;
@@ -210,7 +214,8 @@ public class IssueQueriesTests(PostgresFixture postgres) : IDisposable
         var mine = await queries.GetDisplayAsync(world.ProjectId, [id], Ct);
         var foreign = await queries.GetDisplayAsync(Guid.NewGuid(), [id], Ct);
 
-        mine[id].ShouldBe(new Planner.Application.Abstractions.Persistence.IssueDisplay("SCRUM-1", "Export of reports", "https://tracker.example/browse/SCRUM-1", "Bug"));
+        mine[id].ShouldBe(new Planner.Application.Abstractions.Persistence.IssueDisplay(
+            "SCRUM-1", "Export of reports", "https://tracker.example/browse/SCRUM-1", "Bug", new Planner.Application.Abstractions.Persistence.IssueActualState(true, true, false, 90)));
         foreign.ShouldBeEmpty();
     }
 

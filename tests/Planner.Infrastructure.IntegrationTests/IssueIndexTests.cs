@@ -5,8 +5,15 @@ namespace Planner.Infrastructure.IntegrationTests;
 
 /// <summary>The indexes of docs/DATABASE.md 4.6-4.8 exist under their documented names, with the documented columns and predicates.</summary>
 [Collection(PostgresCollectionDefinition.Name)]
-public class IssueIndexTests(PostgresFixture postgres)
+public class IssueIndexTests
 {
+    private readonly PostgresFixture _postgres;
+
+    public IssueIndexTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private async Task<string> IndexDefinitionAsync(string connectionString, string name)
     {
         var definition = await Sql.ScalarAsync<string>(connectionString, "SELECT indexdef FROM pg_indexes WHERE schemaname = 'planner' AND indexname = @name", ("name", name));
@@ -17,7 +24,7 @@ public class IssueIndexTests(PostgresFixture postgres)
     [DockerFact]
     public async Task EligibleCompleted_IsPartialAndSortedByCompletionDescending()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var definition = await IndexDefinitionAsync(connectionString, "ix_issue_eligible_completed");
 
@@ -30,7 +37,7 @@ public class IssueIndexTests(PostgresFixture postgres)
     [DockerFact]
     public async Task EligibleType_IsPartial()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var definition = await IndexDefinitionAsync(connectionString, "ix_issue_eligible_type");
 
@@ -41,7 +48,7 @@ public class IssueIndexTests(PostgresFixture postgres)
     [DockerFact]
     public async Task PersonIndex_IsPartial()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var definition = await IndexDefinitionAsync(connectionString, "ix_issue_person");
 
@@ -52,11 +59,10 @@ public class IssueIndexTests(PostgresFixture postgres)
     [DockerFact]
     public async Task PlainIssueIndexes_HaveTheDocumentedColumns()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         (await IndexDefinitionAsync(connectionString, "ix_issue_key")).ShouldContain("(project_id, external_key)");
         (await IndexDefinitionAsync(connectionString, "ix_issue_updated")).ShouldContain("(project_id, external_updated_at)");
-        (await IndexDefinitionAsync(connectionString, "ix_issue_mapping_version")).ShouldContain("(project_id, active_time_mapping_version)");
         (await IndexDefinitionAsync(connectionString, "ux_issue_project_external_id")).ShouldContain("UNIQUE INDEX");
         (await IndexDefinitionAsync(connectionString, "ux_issue_project_external_id")).ShouldContain("(project_id, external_id)");
     }
@@ -64,7 +70,7 @@ public class IssueIndexTests(PostgresFixture postgres)
     [DockerFact]
     public async Task TrigramIndexes_UseGinWithTrigramOperators()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var summary = await IndexDefinitionAsync(connectionString, "ix_issue_summary_trgm");
         summary.ShouldContain("USING gin");
@@ -78,7 +84,7 @@ public class IssueIndexTests(PostgresFixture postgres)
     [DockerFact]
     public async Task FeatureIndexes_AreGinForArraysAndPlainForTheRest()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
 
         var components = await IndexDefinitionAsync(connectionString, "ix_issue_features_components");
         components.ShouldContain("USING gin");
@@ -93,20 +99,9 @@ public class IssueIndexTests(PostgresFixture postgres)
     }
 
     [DockerFact]
-    public async Task IntervalIndexes_AreTheDocumentedOnes()
-    {
-        var connectionString = await postgres.CreateDatabaseAsync();
-
-        (await IndexDefinitionAsync(connectionString, "ux_status_interval_issue_seq")).ShouldContain("UNIQUE INDEX");
-        (await IndexDefinitionAsync(connectionString, "ux_status_interval_issue_seq")).ShouldContain("(issue_id, seq)");
-        (await IndexDefinitionAsync(connectionString, "ix_status_interval_issue_start")).ShouldContain("(issue_id, start_at)");
-        (await IndexDefinitionAsync(connectionString, "ix_status_interval_project_status_id")).ShouldContain("(project_status_id)");
-    }
-
-    [DockerFact]
     public async Task TrigramSearch_Works_AndUsesTheIndexes()
     {
-        var world = await IssueWorld.CreateAsync(postgres);
+        var world = await IssueWorld.CreateAsync(_postgres);
         await world.SaveNewIssueAsync("10001", "SCRUM-1", "Налаштувати експорт звітів у CSV");
         await world.SaveNewIssueAsync("10002", "SCRUM-22", "Fix login redirect after token refresh");
 
@@ -129,7 +124,7 @@ public class IssueIndexTests(PostgresFixture postgres)
     [DockerFact]
     public async Task ArrayOverlap_UsesTheGinIndexesOfTheSnapshot()
     {
-        var world = await IssueWorld.CreateAsync(postgres);
+        var world = await IssueWorld.CreateAsync(_postgres);
         await world.SaveNewIssueAsync();
 
         await using var connection = new NpgsqlConnection(world.ConnectionString);
@@ -143,7 +138,7 @@ public class IssueIndexTests(PostgresFixture postgres)
     [DockerFact]
     public async Task HistoryQuery_UsesThePartialIndexOfEligibleIssues()
     {
-        var world = await IssueWorld.CreateAsync(postgres);
+        var world = await IssueWorld.CreateAsync(_postgres);
         await world.SaveNewIssueAsync();
 
         await using var connection = new NpgsqlConnection(world.ConnectionString);

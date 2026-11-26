@@ -28,34 +28,55 @@ public sealed class CreateProjectValidator : AbstractValidator<CreateProjectComm
     }
 }
 
-public sealed class CreateProjectHandler(
-    ICurrentUser currentUser,
-    ITrackerConnectionRepository connections,
-    ITrackerAdapterFactory adapters,
-    IConnectionInfoFactory infos,
-    IProjectRepository projects,
-    IAuditLog audit,
-    ProjectDtoFactory dtos,
-    TimeProvider timeProvider) : ICommandHandler<CreateProjectCommand, ProjectDto>
+public sealed class CreateProjectHandler : ICommandHandler<CreateProjectCommand, ProjectDto>
 {
     public const string AlreadyExistsCode = "project.already_exists";
 
+    private readonly ICurrentUser _currentUser;
+    private readonly ITrackerConnectionRepository _connections;
+    private readonly ITrackerAdapterFactory _adapters;
+    private readonly IConnectionInfoFactory _infos;
+    private readonly IProjectRepository _projects;
+    private readonly IAuditLog _audit;
+    private readonly ProjectDtoFactory _dtos;
+    private readonly TimeProvider _timeProvider;
+
+    public CreateProjectHandler(
+        ICurrentUser currentUser,
+        ITrackerConnectionRepository connections,
+        ITrackerAdapterFactory adapters,
+        IConnectionInfoFactory infos,
+        IProjectRepository projects,
+        IAuditLog audit,
+        ProjectDtoFactory dtos,
+        TimeProvider timeProvider)
+    {
+        _currentUser = currentUser;
+        _connections = connections;
+        _adapters = adapters;
+        _infos = infos;
+        _projects = projects;
+        _audit = audit;
+        _dtos = dtos;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<ProjectDto>> HandleAsync(CreateProjectCommand command, CancellationToken ct)
     {
-        var owned = await ConnectionAccess.GetOwnedAsync(currentUser, connections, command.ConnectionId!.Value, ct);
+        var owned = await ConnectionAccess.GetOwnedAsync(_currentUser, _connections, command.ConnectionId!.Value, ct);
         if (owned.IsFailure)
         {
             return owned.Error!;
         }
 
         var connection = owned.Value;
-        var adapter = adapters.Get(connection.Type);
+        var adapter = _adapters.Get(connection.Type);
         if (adapter is null)
         {
             return TrackerErrors.Unavailable();
         }
 
-        var infoResult = infos.Create(connection);
+        var infoResult = _infos.Create(connection);
         if (infoResult.IsFailure)
         {
             return infoResult.Error!;
@@ -75,39 +96,22 @@ public sealed class CreateProjectHandler(
             return Error.Validation("validation.failed", new Dictionary<string, string[]> { ["externalProjectId"] = ["not_found"] });
         }
 
-        if (await projects.ExistsAsync(connection.Id, external.Key, ct))
+        if (await _projects.ExistsAsync(connection.Id, external.Key, ct))
         {
             return Error.Conflict(AlreadyExistsCode);
         }
 
-        var statuses = await adapter.ListStatusesAsync(info, external.Key, ct);
-        if (statuses.IsFailure)
-        {
-            return statuses.Error!;
-        }
+        var now = _timeProvider.GetUtcNow();
+        var project = Project.Create(connection.Id, external.ExternalId, external.Key, external.Name, _currentUser.RequireUserId(), now);
 
-        var now = timeProvider.GetUtcNow();
-        var project = Project.Create(connection.Id, external.ExternalId, external.Key, external.Name, currentUser.RequireUserId(), now);
-        foreach (var status in statuses.Value)
-        {
-            project.UpsertStatus(
-                status.ExternalId,
-                status.Name,
-                status.Category,
-                status.Position,
-                status.InWorkflow,
-                StatusRoleSuggester.Suggest(status.Category, status.Name),
-                now);
-        }
-
-        projects.Add(project);
-        audit.Record(new AuditRecord(
+        _projects.Add(project);
+        _audit.Record(new AuditRecord(
             AuditActions.ProjectCreated,
             project.Id,
             "project",
             project.Id.ToString(),
             new Dictionary<string, object?> { ["externalKey"] = project.ExternalKey }));
 
-        return await dtos.CreateAsync(project, connection.Type, ct);
+        return await _dtos.CreateAsync(project, connection.Type, ct);
     }
 }

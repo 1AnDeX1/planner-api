@@ -13,23 +13,6 @@ namespace Planner.Infrastructure.Persistence.Json;
 // free of serializer details. Each column has an explicit converter and comparer: the default mapping of a JSON document would let EF
 // compare by reference and miss changes.
 
-internal sealed record MethodEstimateJson(double P50Minutes, double Sigma, double? NEff);
-
-internal sealed record ForecastBreakdownJson(MethodEstimateJson MethodA, MethodEstimateJson? MethodB, double Kappa, double? TauDays)
-{
-    public static ForecastBreakdownJson From(ForecastBreakdown breakdown) => new(
-        new MethodEstimateJson(breakdown.MethodA.P50Minutes, breakdown.MethodA.Sigma, breakdown.MethodA.NEff),
-        breakdown.MethodB is { } b ? new MethodEstimateJson(b.P50Minutes, b.Sigma, b.NEff) : null,
-        breakdown.Kappa,
-        breakdown.TauDays);
-
-    public ForecastBreakdown ToDomain() => new(
-        new MethodEstimate(MethodA.P50Minutes, MethodA.Sigma, MethodA.NEff),
-        MethodB is { } b ? new MethodEstimate(b.P50Minutes, b.Sigma, b.NEff) : null,
-        Kappa,
-        TauDays);
-}
-
 internal sealed record PreviousResultJson(
     int Revision,
     int? P15Minutes,
@@ -58,57 +41,37 @@ internal sealed record PreviousResultJson(
         Source is null ? null : DatabaseEnums.FromDatabase<ForecastSource>(Source));
 }
 
-/// <summary>The codes are the camelCase ones of the API (contract C12).</summary>
-internal sealed record SimilarityReasonJson(string Code, string? Value)
+internal sealed record BlockSimilarityJson(double Text, double Labels, double Area)
 {
-    public static SimilarityReasonJson From(SimilarityReason reason)
-        => new(JsonNamingPolicy.CamelCase.ConvertName(reason.Code.ToString()), reason.Value);
+    public static BlockSimilarityJson From(BlockSimilarity similarity) => new(similarity.Text, similarity.Labels, similarity.Area);
 
-    public SimilarityReason ToDomain()
-        => new(Enum.Parse<SimilarityReasonCode>(Code, ignoreCase: true), Value);
-}
-
-internal sealed record FeatureContributionJson(double? Type, double? Labels, double? Components, double? Complexity, double? Text)
-{
-    public static FeatureContributionJson From(FeatureContribution c) => new(c.Type, c.Labels, c.Components, c.Complexity, c.Text);
-
-    public FeatureContribution ToDomain() => new(Type, Labels, Components, Complexity, Text);
+    public BlockSimilarity ToDomain() => new(Text, Labels, Area);
 }
 
 internal static class ForecastJsonColumns
 {
-    private static readonly ValueConverter<ForecastBreakdown?, string> BreakdownConverter = new(
-        value => JsonColumn.Serialize(ForecastBreakdownJson.From(value!)),
-        json => JsonColumn.Deserialize<ForecastBreakdownJson>(json).ToDomain());
-
     private static readonly ValueConverter<PreviousResult?, string> PreviousResultConverter = new(
         value => JsonColumn.Serialize(PreviousResultJson.From(value!)),
         json => JsonColumn.Deserialize<PreviousResultJson>(json).ToDomain());
 
-    private static readonly ValueConverter<FeatureContribution?, string> ContributionConverter = new(
-        value => JsonColumn.Serialize(FeatureContributionJson.From(value!)),
-        json => JsonColumn.Deserialize<FeatureContributionJson>(json).ToDomain());
-
-    private static readonly ValueConverter<IReadOnlyList<SimilarityReason>, string> WhySimilarConverter = new(
-        value => JsonColumn.Serialize(value.Select(SimilarityReasonJson.From).ToArray()),
-        json => JsonColumn.Deserialize<SimilarityReasonJson[]>(json).Select(item => item.ToDomain()).ToArray());
-
-    private static readonly ValueComparer<IReadOnlyList<SimilarityReason>> WhySimilarComparer = new(
-        (left, right) => left!.SequenceEqual(right!),
-        value => value.Count,
-        value => value.ToArray());
-
-    public static PropertyBuilder<ForecastBreakdown?> HasBreakdownColumn(this PropertyBuilder<ForecastBreakdown?> property)
-        => property.HasConversion(BreakdownConverter, ImmutableComparer<ForecastBreakdown>()).HasColumnType("jsonb");
+    // The earlier engine stored a list of reasons here; such a value reads as "no cosines" (null) and the row stays readable.
+    private static readonly ValueConverter<BlockSimilarity?, string> WhySimilarConverter = new(
+        value => JsonColumn.Serialize(BlockSimilarityJson.From(value!)),
+        json => ReadWhySimilar(json));
 
     public static PropertyBuilder<PreviousResult?> HasPreviousResultColumn(this PropertyBuilder<PreviousResult?> property)
         => property.HasConversion(PreviousResultConverter, ImmutableComparer<PreviousResult>()).HasColumnType("jsonb");
 
-    public static PropertyBuilder<FeatureContribution?> HasContributionColumn(this PropertyBuilder<FeatureContribution?> property)
-        => property.HasConversion(ContributionConverter, ImmutableComparer<FeatureContribution>()).HasColumnType("jsonb");
+    public static PropertyBuilder<BlockSimilarity?> HasWhySimilarColumn(this PropertyBuilder<BlockSimilarity?> property)
+        => property.HasConversion(WhySimilarConverter, ImmutableComparer<BlockSimilarity>()).HasColumnType("jsonb");
 
-    public static PropertyBuilder<IReadOnlyList<SimilarityReason>> HasWhySimilarColumn(this PropertyBuilder<IReadOnlyList<SimilarityReason>> property)
-        => property.HasConversion(WhySimilarConverter, WhySimilarComparer).HasColumnType("jsonb");
+    private static BlockSimilarity? ReadWhySimilar(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.ValueKind == JsonValueKind.Object
+            ? JsonColumn.Deserialize<BlockSimilarityJson>(json).ToDomain()
+            : null;
+    }
 
     // The values are immutable records, so the snapshot is the instance itself and equality is the structural one.
     private static ValueComparer<T?> ImmutableComparer<T>()

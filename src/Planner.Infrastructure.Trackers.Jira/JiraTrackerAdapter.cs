@@ -15,16 +15,24 @@ namespace Planner.Infrastructure.Trackers.Jira;
 /// of issues in <see cref="JiraIssueReader"/>, the translation in <c>Mapping/</c>. <b>Read only</b>: the only POST requests are searches
 /// and bulk reads. Nothing about people is kept: no names, no e-mail addresses, only account ids.
 /// </summary>
-internal sealed class JiraTrackerAdapter(
-    JiraHttpClient http,
-    JiraIssueReader issues,
-    JiraSiteCache cache) : ITrackerAdapter
+internal sealed class JiraTrackerAdapter : ITrackerAdapter
 {
     private const int PageSizeOfProjects = 50;
     private const int MaxPages = 10_000;
     private const string SearchPath = "/rest/api/3/search/jql";
 
     private static readonly string[] SearchFields = ["updated"];
+
+    private readonly JiraHttpClient _http;
+    private readonly JiraIssueReader _issues;
+    private readonly JiraSiteCache _cache;
+
+    public JiraTrackerAdapter(JiraHttpClient http, JiraIssueReader issues, JiraSiteCache cache)
+    {
+        _http = http;
+        _issues = issues;
+        _cache = cache;
+    }
 
     public TrackerType Type => TrackerType.Jira;
 
@@ -40,22 +48,22 @@ internal sealed class JiraTrackerAdapter(
         ct.ThrowIfCancellationRequested();
 
         // Authentication first. Of the answer only the time zone is kept (in memory, for the dates of a JQL query): who the user is stays unread.
-        var myself = await http.GetAsync<JiraMyself>(connection, "/rest/api/3/myself", authenticated: true, ct).ConfigureAwait(false);
+        var myself = await _http.GetAsync<JiraMyself>(connection, "/rest/api/3/myself", authenticated: true, ct).ConfigureAwait(false);
         if (myself.IsFailure)
         {
             return Result.Failure<ConnectionCheck>(myself.Error!);
         }
 
-        cache.SetTimeZone(connection, Blank(myself.Value.TimeZone));
+        _cache.SetTimeZone(connection, Blank(myself.Value.TimeZone));
 
-        var server = await http.GetAsync<JiraServerInfo>(connection, "/rest/api/3/serverInfo", authenticated: true, ct).ConfigureAwait(false);
+        var server = await _http.GetAsync<JiraServerInfo>(connection, "/rest/api/3/serverInfo", authenticated: true, ct).ConfigureAwait(false);
         if (server.IsFailure)
         {
             return Result.Failure<ConnectionCheck>(server.Error!);
         }
 
         // TODO(verify): GET {BaseUrl}/_edge/tenant_info is not in the public API reference; without a cloud id the connection simply has none.
-        var tenant = await http.GetAsync<JiraTenantInfo>(connection, "/_edge/tenant_info", authenticated: false, ct).ConfigureAwait(false);
+        var tenant = await _http.GetAsync<JiraTenantInfo>(connection, "/_edge/tenant_info", authenticated: false, ct).ConfigureAwait(false);
         var cloudId = tenant.IsSuccess ? Blank(tenant.Value.CloudId) : null;
 
         return new ConnectionCheck(cloudId, Blank(server.Value.ServerTitle));
@@ -72,7 +80,7 @@ internal sealed class JiraTrackerAdapter(
         for (var page = 0; page < MaxPages; page++)
         {
             var path = $"/rest/api/3/project/search?startAt={startAt.ToString(CultureInfo.InvariantCulture)}&maxResults={PageSizeOfProjects.ToString(CultureInfo.InvariantCulture)}";
-            var response = await http.GetAsync<JiraProjectPage>(connection, path, authenticated: true, ct).ConfigureAwait(false);
+            var response = await _http.GetAsync<JiraProjectPage>(connection, path, authenticated: true, ct).ConfigureAwait(false);
             if (response.IsFailure)
             {
                 return Result.Failure<IReadOnlyList<TrackerProject>>(response.Error!);
@@ -104,44 +112,6 @@ internal sealed class JiraTrackerAdapter(
         return TrackerErrors.BadResponse();
     }
 
-    public async Task<Result<IReadOnlyList<TrackerStatus>>> ListStatusesAsync(ConnectionInfo connection, string projectKey, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(projectKey);
-        ct.ThrowIfCancellationRequested();
-
-        // TODO(verify): the answer is an array with one entry per issue type, each with its own statuses[].
-        var response = await http.GetAsync<List<JiraIssueTypeStatuses>>(
-            connection, $"/rest/api/3/project/{Uri.EscapeDataString(projectKey)}/statuses", authenticated: true, ct).ConfigureAwait(false);
-        if (response.IsFailure)
-        {
-            return Result.Failure<IReadOnlyList<TrackerStatus>>(response.Error!);
-        }
-
-        // The statuses of all issue types united by id; the position is the order of first appearance.
-        var statuses = new List<TrackerStatus>();
-        var known = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var status in response.Value.SelectMany(type => type.Statuses ?? []))
-        {
-            if (Blank(status.Id) is not { } id)
-            {
-                return TrackerErrors.BadResponse();
-            }
-
-            if (known.Add(id))
-            {
-                statuses.Add(new TrackerStatus(
-                    id,
-                    Blank(status.Name) ?? id,
-                    JiraIssueMapper.CategoryOf(status.StatusCategory?.Key),
-                    Position: statuses.Count + 1,
-                    InWorkflow: true));
-            }
-        }
-
-        return statuses;
-    }
-
     public async Task<Result<TrackerIdPage>> ListCompletedIssueIdsAsync(
         ConnectionInfo connection, string projectKey, DateTimeOffset? updatedSince, string? pageToken, CancellationToken ct)
     {
@@ -171,7 +141,7 @@ internal sealed class JiraTrackerAdapter(
             timeZone = zone.Value;
         }
 
-        var response = await http.PostAsync<JiraSearchResponse>(
+        var response = await _http.PostAsync<JiraSearchResponse>(
             connection,
             SearchPath,
             new
@@ -243,7 +213,7 @@ internal sealed class JiraTrackerAdapter(
         }
 
         // Ids of other projects are not filtered out: an issue that was moved keeps its id and gets the key of its new project.
-        return await issues.LoadAsync(connection, externalIds, ct).ConfigureAwait(false);
+        return await _issues.LoadAsync(connection, externalIds, ct).ConfigureAwait(false);
     }
 
     public async Task<Result<TrackerIssue?>> GetIssueByKeyAsync(ConnectionInfo connection, string projectKey, string issueKey, CancellationToken ct)
@@ -265,7 +235,7 @@ internal sealed class JiraTrackerAdapter(
         }
 
         // bulkfetch finds a key without regard to its case and follows a key that was changed by a move.
-        var loaded = await issues.LoadAsync(connection, [key], ct).ConfigureAwait(false);
+        var loaded = await _issues.LoadAsync(connection, [key], ct).ConfigureAwait(false);
         if (loaded.IsFailure)
         {
             return Result.Failure<TrackerIssue?>(loaded.Error!);
@@ -289,7 +259,7 @@ internal sealed class JiraTrackerAdapter(
 
         // TODO(verify): needs the permission "Browse users and groups"; Jira matches the start of the name or e-mail address (the e-mail address is
         // never read). Neither the query nor the answer is logged (the HTTP client logs the path without its query).
-        var response = await http.GetAsync<List<JiraUser>>(
+        var response = await _http.GetAsync<List<JiraUser>>(
             connection, $"/rest/api/3/user/search?query={Uri.EscapeDataString(text)}&maxResults=50", authenticated: true, ct).ConfigureAwait(false);
         if (response.IsFailure)
         {
@@ -317,25 +287,25 @@ internal sealed class JiraTrackerAdapter(
     private async Task<Result> EnsureProjectAsync(ConnectionInfo connection, string projectKey, CancellationToken ct)
     {
         // TODO(verify): 404 means "no such project or no permission to see it".
-        var project = await http.GetAsync<JiraProject>(connection, $"/rest/api/3/project/{Uri.EscapeDataString(projectKey)}", authenticated: true, ct).ConfigureAwait(false);
+        var project = await _http.GetAsync<JiraProject>(connection, $"/rest/api/3/project/{Uri.EscapeDataString(projectKey)}", authenticated: true, ct).ConfigureAwait(false);
         return project.IsFailure ? Result.Failure(project.Error!) : Result.Success();
     }
 
     private async Task<Result<string?>> UserTimeZoneAsync(ConnectionInfo connection, CancellationToken ct)
     {
-        if (cache.TryGetTimeZone(connection, out var cached))
+        if (_cache.TryGetTimeZone(connection, out var cached))
         {
             return cached;
         }
 
-        var myself = await http.GetAsync<JiraMyself>(connection, "/rest/api/3/myself", authenticated: true, ct).ConfigureAwait(false);
+        var myself = await _http.GetAsync<JiraMyself>(connection, "/rest/api/3/myself", authenticated: true, ct).ConfigureAwait(false);
         if (myself.IsFailure)
         {
             return Result.Failure<string?>(myself.Error!);
         }
 
         var zone = Blank(myself.Value.TimeZone);
-        cache.SetTimeZone(connection, zone);
+        _cache.SetTimeZone(connection, zone);
         return zone;
     }
 

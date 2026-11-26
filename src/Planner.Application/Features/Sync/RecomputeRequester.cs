@@ -15,27 +15,42 @@ public interface IRecomputeRequester
     Task RequestAsync(Guid projectId, CancellationToken ct);
 }
 
-public sealed class RecomputeRequester(
-    ISyncRunRepository runs,
-    IUnitOfWork unitOfWork,
-    SyncRunDispatcher dispatcher,
-    ICurrentUser currentUser,
-    TimeProvider timeProvider) : IRecomputeRequester
+public sealed class RecomputeRequester : IRecomputeRequester
 {
+    private readonly ISyncRunRepository _runs;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly SyncRunDispatcher _dispatcher;
+    private readonly ICurrentUser _currentUser;
+    private readonly TimeProvider _timeProvider;
+
+    public RecomputeRequester(
+        ISyncRunRepository runs,
+        IUnitOfWork unitOfWork,
+        SyncRunDispatcher dispatcher,
+        ICurrentUser currentUser,
+        TimeProvider timeProvider)
+    {
+        _runs = runs;
+        _unitOfWork = unitOfWork;
+        _dispatcher = dispatcher;
+        _currentUser = currentUser;
+        _timeProvider = timeProvider;
+    }
+
     public async Task RequestAsync(Guid projectId, CancellationToken ct)
     {
-        if (await runs.HasActiveAsync(projectId, ct))
+        if (await _runs.HasActiveAsync(projectId, ct))
         {
             return;
         }
 
         // A unique-index violation (another run queued meanwhile) comes back as a failed result, which is exactly "nothing to do".
-        await unitOfWork.ExecuteAsync(
+        await _unitOfWork.ExecuteAsync(
             _ =>
             {
-                var run = SyncRun.Queue(projectId, SyncKind.Recompute, currentUser.UserId, timeProvider.GetUtcNow());
-                runs.Add(run);
-                unitOfWork.OnCommitted(token => dispatcher.DispatchAsync(run.Id, token));
+                var run = SyncRun.Queue(projectId, SyncKind.Recompute, _currentUser.UserId, _timeProvider.GetUtcNow());
+                _runs.Add(run);
+                _unitOfWork.OnCommitted(token => _dispatcher.DispatchAsync(run.Id, token));
                 return Task.FromResult(Result.Success(Unit.Value));
             },
             ct);

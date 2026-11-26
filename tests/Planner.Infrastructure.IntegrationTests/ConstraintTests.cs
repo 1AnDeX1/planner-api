@@ -8,18 +8,24 @@ namespace Planner.Infrastructure.IntegrationTests;
 
 /// <summary>CHECK constraints, unique and partial indexes, and delete rules, exercised with direct SQL where EF would prevent the violation.</summary>
 [Collection(PostgresCollectionDefinition.Name)]
-public class ConstraintTests(PostgresFixture postgres)
+public class ConstraintTests
 {
     private const string CheckViolation = "23514";
     private const string UniqueViolation = "23505";
     private const string ForeignKeyViolation = "23503";
 
+    private readonly PostgresFixture _postgres;
+
+    public ConstraintTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private async Task<(string ConnectionString, Guid UserId, TrackerConnection Connection, Project Project)> SeedAsync()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (userId, connection, project) = await TestData.AddProjectAsync(db);
-        project.UpsertStatus("1", "To Do", TrackerCategory.ToDo, 0, true, StatusRole.NotCounted, TestData.Now);
         await db.SaveChangesAsync();
         return (connectionString, userId, connection, project);
     }
@@ -29,9 +35,6 @@ public class ConstraintTests(PostgresFixture postgres)
         { "UPDATE planner.tracker_connection SET tracker_type = 'bogus'", "tracker_type" },
         { "UPDATE planner.tracker_connection SET auth_mode = 'bogus'", "auth_mode" },
         { "UPDATE planner.tracker_connection SET status = 'bogus'", "status" },
-        { "UPDATE planner.project_status SET tracker_category = 'bogus'", "tracker_category" },
-        { "UPDATE planner.project_status SET role = 'bogus'", "role" },
-        { "UPDATE planner.project_status SET role_source = 'bogus'", "role_source" },
         { "UPDATE planner.project_member SET role = 'owner'", "project_member role" },
         { "UPDATE planner.project_member SET role = 'TeamLead'", "pascal-case spelling" },
     };
@@ -51,7 +54,6 @@ public class ConstraintTests(PostgresFixture postgres)
         var (connectionString, _, _, _) = await SeedAsync();
 
         (await Sql.SqlStateOfAsync(connectionString, "UPDATE planner.project_member SET role = 'developer'")).ShouldBeNull();
-        (await Sql.SqlStateOfAsync(connectionString, "UPDATE planner.project_status SET role = 'in_work', role_source = 'confirmed', tracker_category = 'in_progress'")).ShouldBeNull();
         (await Sql.SqlStateOfAsync(connectionString, "UPDATE planner.tracker_connection SET status = 'revoked', auth_mode = 'oauth', tracker_type = 'azure_devops'")).ShouldBeNull();
     }
 
@@ -141,53 +143,22 @@ public class ConstraintTests(PostgresFixture postgres)
     }
 
     [DockerFact]
-    public async Task ProjectStatus_ExternalIdIsUniquePerProject()
-    {
-        var (connectionString, _, _, project) = await SeedAsync();
-
-        var state = await Sql.SqlStateOfAsync(
-            connectionString,
-            "INSERT INTO planner.project_status (id, project_id, external_status_id, name, tracker_category, first_seen_at) VALUES (gen_random_uuid(), @project, '1', 'Dup', 'to_do', now())",
-            ("project", project.Id));
-
-        state.ShouldBe(UniqueViolation);
-    }
-
-    [DockerFact]
-    public async Task ProjectStatus_DatabaseDefaults_AreNotCountedAutoAndInWorkflow()
-    {
-        var (connectionString, _, _, project) = await SeedAsync();
-
-        await Sql.ExecuteAsync(
-            connectionString,
-            "INSERT INTO planner.project_status (id, project_id, external_status_id, name, tracker_category, first_seen_at) VALUES (gen_random_uuid(), @project, '2', 'Plain', 'to_do', now())",
-            ("project", project.Id));
-
-        var row = await Sql.ScalarAsync<string>(
-            connectionString,
-            "SELECT role || '/' || role_source || '/' || in_workflow FROM planner.project_status WHERE external_status_id = '2'");
-        row.ShouldBe("not_counted/auto/true");
-    }
-
-    [DockerFact]
-    public async Task DeletingAProject_RemovesItsMembersAndStatuses()
+    public async Task DeletingAProject_RemovesItsMembers()
     {
         var (connectionString, _, _, project) = await SeedAsync();
         await using (var db = PostgresFixture.CreateContext(connectionString))
         {
             var other = await TestData.AddUserAsync(db);
-            var loaded = await db.Projects.Include(p => p.Members).Include(p => p.Statuses).SingleAsync(TestContext.Current.CancellationToken);
+            var loaded = await db.Projects.Include(p => p.Members).SingleAsync(TestContext.Current.CancellationToken);
             loaded.AddMember(other, ProjectRole.Developer, loaded.Members.First().UserId, TestData.Now);
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
         (await Sql.ScalarAsync<long>(connectionString, "SELECT count(*) FROM planner.project_member")).ShouldBe(2);
-        (await Sql.ScalarAsync<long>(connectionString, "SELECT count(*) FROM planner.project_status")).ShouldBe(1);
 
         await Sql.ExecuteAsync(connectionString, "DELETE FROM planner.project WHERE id = @id", ("id", project.Id));
 
         (await Sql.ScalarAsync<long>(connectionString, "SELECT count(*) FROM planner.project_member")).ShouldBe(0);
-        (await Sql.ScalarAsync<long>(connectionString, "SELECT count(*) FROM planner.project_status")).ShouldBe(0);
     }
 
     [DockerFact]
@@ -203,7 +174,7 @@ public class ConstraintTests(PostgresFixture postgres)
     [DockerFact]
     public async Task DeletingAConnectionWithoutProjects_RemovesItsPeople()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var owner = await TestData.AddUserAsync(db);
         var connection = await TestData.AddConnectionAsync(db, owner);
@@ -228,7 +199,7 @@ public class ConstraintTests(PostgresFixture postgres)
     [DockerFact]
     public async Task DeletingAMemberUser_RemovesTheMembershipAndKeepsTheProject()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (_, _, project) = await TestData.AddProjectAsync(db);
         var developer = await TestData.AddUserAsync(db);
@@ -248,10 +219,10 @@ public class ConstraintTests(PostgresFixture postgres)
 
         var versions = await Sql.ScalarAsync<string>(
             connectionString,
-            "SELECT mapping_version || '/' || complexity_mapping_version || '/' || index_version FROM planner.project WHERE id = @id",
+            "SELECT work_day_minutes || '/' || complexity_mapping_version || '/' || index_version FROM planner.project WHERE id = @id",
             ("id", project.Id));
 
-        versions.ShouldBe("1/0/1");
+        versions.ShouldBe("480/0/1");
         Ids.New().ShouldNotBe(Guid.Empty);
     }
 }

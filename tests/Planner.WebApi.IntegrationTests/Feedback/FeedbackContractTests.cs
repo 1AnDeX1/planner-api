@@ -38,7 +38,7 @@ public class FeedbackContractTests
 
         Schema("LinkedIssueDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order().ShouldBe(["issueId", "key", "title", "url"]);
         Schema("ForecastActualDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()
-            .ShouldBe(["activeMinutes", "actualToP50", "actualToUserEstimate", "filledAt", "withinRange"]);
+            .ShouldBe(["actualToP50", "actualToUserEstimate", "effortMinutes", "filledAt", "withinRange"]);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public class FeedbackContractTests
     {
         var item = Schema("ForecastListItemDto").GetProperty("properties");
 
-        item.TryGetProperty("actualActiveMinutes", out _).ShouldBeTrue();
+        item.TryGetProperty("actualEffortMinutes", out _).ShouldBeTrue();
         item.TryGetProperty("withinRange", out _).ShouldBeTrue();
     }
 
@@ -60,9 +60,9 @@ public class FeedbackContractTests
         Schema("AccuracyProfileDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()
             .ShouldBe(["estimates", "factor", "forecasts", "minSamples", "projectId"]);
         Schema("AccuracyEstimatesDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()
-            .ShouldBe(["issueCount", "medianActualToEstimate", "status", "withinFactorShare"]);
+            .ShouldBe(["issueCount", "medianActualToEstimate", "overrunShare", "status", "withinFactorShare"]);
         Schema("AccuracyForecastsDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()
-            .ShouldBe(["count", "medianActualToP50", "nominalCoverage", "status", "withinRangeShare"]);
+            .ShouldBe(["count", "medianActualToP50", "nominalCoverage", "status", "unavailableCount", "withinRangeShare"]);
     }
 
     [Fact]

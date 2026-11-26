@@ -15,11 +15,10 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
 {
     public const string Table = "prediction";
 
-    /// <summary>The engines that exist now and those the real engine of a later plan will add (docs/DATABASE.md, 4.11).</summary>
-    private const string EngineCheck = "engine IN ('simple', 'combined', 'methodA', 'methodB', 'projectMedian', 'typeMedian')";
+    /// <summary><c>simple</c> is the engine of the forecasts saved before plan 14; they stay readable.</summary>
+    private const string EngineCheck = "engine IN ('simple', 'cluster')";
 
-    /// <summary><c>source</c> has more values than the domain knows yet: the later plan adds <c>combined</c> and <c>method_a</c> without a migration.</summary>
-    private const string SourceCheck = "source IN ('simple', 'combined', 'method_a')";
+    private const string SourceCheck = "source IN ('simple', 'cluster')";
 
     public void Configure(EntityTypeBuilder<Prediction> builder)
     {
@@ -31,7 +30,10 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "confidence"), EnumColumns.CheckSql<Confidence>("confidence"));
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "risk_level"), EnumColumns.CheckSql<RiskLevel>("risk_level"));
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "engine"), EngineCheck);
-            table.HasCheckConstraint(EnumColumns.CheckName(Table, "complexity"), "complexity BETWEEN 1 AND 10");
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "text_mode"), EnumColumns.CheckSql<TextMode>("text_mode"));
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "text_fallback"), EnumColumns.CheckSql<TextFallbackReason>("text_fallback"));
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "cluster_size"), "cluster_size > 0");
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "cluster_similarity"), "cluster_similarity BETWEEN 0 AND 1");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "user_estimate_minutes"), "user_estimate_minutes > 0");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "risk_exceed_probability"), "risk_exceed_probability BETWEEN 0 AND 1");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "revision"), "revision >= 1");
@@ -55,14 +57,13 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
         builder.Property(p => p.IssueType);
         builder.Property(p => p.Components).HasTextArray().IsRequired().HasDefaultValueSql("'{}'");
         builder.Property(p => p.Labels).HasTextArray().IsRequired().HasDefaultValueSql("'{}'");
-        builder.Property(p => p.Complexity).HasConversion<short>();
         builder.Property(p => p.UserEstimateMinutes);
         builder.Property(p => p.AsOf).IsRequired();
 
         // Filled by a later plan.
         builder.Property(p => p.LinkedExternalKey);
         builder.Property(p => p.LinkedIssueId);
-        builder.Property(p => p.ActualActiveMinutes);
+        builder.Property(p => p.ActualEffortMinutes);
         builder.Property(p => p.ActualFilledAt);
 
         // The result.
@@ -74,15 +75,15 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
         builder.Property(p => p.P85Minutes).HasColumnName("p85_minutes");
         builder.Property(p => p.Source).HasConversion(new SnakeCaseEnumConverter<ForecastSource>()).HasColumnType("text");
         builder.Property(p => p.Confidence).HasConversion(new SnakeCaseEnumConverter<Confidence>()).HasColumnType("text");
-        builder.Property(p => p.Z);
         builder.Property(p => p.RiskExceedProbability);
         builder.Property(p => p.RiskLevel).HasConversion(new SnakeCaseEnumConverter<RiskLevel>()).HasColumnType("text");
-        builder.Property(p => p.EffectiveAnalogCount).IsRequired();
-        builder.Property(p => p.UsableIssueCount).IsRequired();
-        builder.Property(p => p.Calibrated).IsRequired().HasDefaultValue(false);
-        builder.Property(p => p.CalibrationQHat);
-        builder.Property(p => p.CalibrationSampleSize);
-        builder.Property(p => p.Breakdown).HasBreakdownColumn();
+        builder.Property(p => p.AnalogCount).IsRequired();
+        builder.Property(p => p.ClusterSize);
+        builder.Property(p => p.ClusterSimilarity);
+        builder.Property(p => p.ClusterMerged);
+        builder.Property(p => p.TextModeUsed).HasColumnName("text_mode").HasConversion(new SnakeCaseEnumConverter<TextMode>()).HasColumnType("text");
+        builder.Property(p => p.TextFallback).HasConversion(new SnakeCaseEnumConverter<TextFallbackReason>()).HasColumnType("text");
+        builder.Property(p => p.Concepts!).HasTextArray();
         builder.Property(p => p.Engine).IsRequired();
         builder.Property(p => p.ModelVersion).IsRequired();
         builder.Property(p => p.Parameters).HasJsonColumn().IsRequired();
@@ -106,7 +107,7 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
         // Waiting for plan 10: no migration will be needed then.
         builder.HasIndex(p => p.LinkedExternalKey).HasDatabaseName("ix_prediction_linked_external_key").HasFilter("linked_external_key IS NOT NULL");
         builder.HasIndex(p => p.LinkedIssueId).HasDatabaseName("ix_prediction_linked_issue").HasFilter("linked_issue_id IS NOT NULL");
-        builder.HasIndex(p => p.ProjectId).HasDatabaseName("ix_prediction_project_with_actual").HasFilter("actual_active_minutes IS NOT NULL");
+        builder.HasIndex(p => p.ProjectId).HasDatabaseName("ix_prediction_project_with_actual").HasFilter("actual_effort_minutes IS NOT NULL");
     }
 }
 
@@ -120,7 +121,7 @@ public sealed class PredictionAnalogConfiguration : IEntityTypeConfiguration<Pre
         builder.ToTable(Table, table =>
         {
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "kind"), EnumColumns.CheckSql<AnalogKind>("kind"));
-            table.HasCheckConstraint(EnumColumns.CheckName(Table, "weight_hint"), EnumColumns.CheckSql<WeightHint>("weight_hint"));
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "target_source"), EnumColumns.CheckSql<TargetSource>("target_source"));
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "exclusion_reason"), EnumColumns.CheckSql<ExclusionReason>("exclusion_reason"));
         });
 
@@ -128,21 +129,17 @@ public sealed class PredictionAnalogConfiguration : IEntityTypeConfiguration<Pre
 
         builder.Property(a => a.Kind).HasSnakeCaseEnum().IsRequired().HasDefaultValue(AnalogKind.Analog).HasSentinel(AnalogKind.Analog);
         builder.Property(a => a.Rank).HasConversion<short>().IsRequired();
-        builder.Property(a => a.Distance);
         builder.Property(a => a.Similarity);
-        builder.Property(a => a.Weight).IsRequired().HasDefaultValue(0.0);
-        builder.Property(a => a.ActiveMinutes).IsRequired();
+        builder.Property(a => a.TargetMinutes).IsRequired();
+        builder.Property(a => a.TargetSource).HasSnakeCaseEnum().IsRequired().HasDefaultValue(TargetSource.Worklog).HasSentinel(TargetSource.Worklog);
         builder.Property(a => a.OriginalEstimateMinutes);
         builder.Property(a => a.CompletedAt).IsRequired();
 
-        // The sentinel is the default itself, so that the CLR default (less) is still written explicitly.
-        builder.Property(a => a.WeightHint).HasSnakeCaseEnum().IsRequired().HasDefaultValue(WeightHint.Normal).HasSentinel(WeightHint.Normal);
         builder.Property(a => a.ExcludedByUser).IsRequired().HasDefaultValue(false);
         builder.Property(a => a.ExclusionReason).HasConversion(new SnakeCaseEnumConverter<ExclusionReason>()).HasColumnType("text");
         builder.Property(a => a.ExclusionNote);
         builder.Property(a => a.AddedManually).IsRequired().HasDefaultValue(false);
-        builder.Property(a => a.WhySimilar).HasWhySimilarColumn().IsRequired().HasDefaultValueSql("'[]'::jsonb");
-        builder.Property(a => a.Contribution).HasContributionColumn();
+        builder.Property(a => a.WhySimilar).HasWhySimilarColumn();
 
         // NO ACTION, not RESTRICT: both refuse to delete an issue that is an analog. The migration makes the constraint deferred (EF cannot
         // express it), because PostgreSQL deletes the issues of a project before the analogs that refer to them and would refuse the whole

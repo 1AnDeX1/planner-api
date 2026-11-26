@@ -4,19 +4,26 @@ using Planner.Domain.Sync;
 
 namespace Planner.Infrastructure.Persistence.Repositories;
 
-public sealed class SyncRunRepository(AppDbContext db) : ISyncRunRepository
+public sealed class SyncRunRepository : ISyncRunRepository
 {
+    private readonly AppDbContext _db;
+
+    public SyncRunRepository(AppDbContext db)
+    {
+        _db = db;
+    }
+
     public Task<SyncRun?> GetAsync(Guid id, CancellationToken ct)
-        => db.SyncRuns.FirstOrDefaultAsync(run => run.Id == id, ct);
+        => _db.SyncRuns.FirstOrDefaultAsync(run => run.Id == id, ct);
 
     public Task<bool> HasActiveAsync(Guid projectId, CancellationToken ct)
-        => db.SyncRuns.AsNoTracking().AnyAsync(
+        => _db.SyncRuns.AsNoTracking().AnyAsync(
             run => run.ProjectId == projectId && (run.Status == SyncStatus.Queued || run.Status == SyncStatus.Running),
             ct);
 
     public async Task<int> FailStaleAsync(Guid projectId, DateTimeOffset olderThan, DateTimeOffset now, CancellationToken ct)
     {
-        var stale = await db.SyncRuns
+        var stale = await _db.SyncRuns
             .Where(run => run.ProjectId == projectId
                           && (run.Status == SyncStatus.Queued || run.Status == SyncStatus.Running)
                           && (run.StartedAt ?? run.CreatedAt) < olderThan)
@@ -31,11 +38,11 @@ public sealed class SyncRunRepository(AppDbContext db) : ISyncRunRepository
         // The tracked changes are flushed first so that the one-active-run index sees them.
         if (stale.Count > 0)
         {
-            await db.SaveChangesAsync(ct);
+            await _db.SaveChangesAsync(ct);
         }
 
         return stale.Count;
     }
 
-    public void Add(SyncRun run) => db.SyncRuns.Add(run);
+    public void Add(SyncRun run) => _db.SyncRuns.Add(run);
 }

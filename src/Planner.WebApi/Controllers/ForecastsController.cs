@@ -18,14 +18,14 @@ namespace Planner.WebApi.Controllers;
 public sealed class ForecastsController : ApiControllerBase
 {
     /// <summary>
-    /// Makes a forecast for a new issue: the range P15-P50-P85 of active minutes, a confidence level, the risk of exceeding your estimate
+    /// Makes a forecast for a new issue: the range P15-P50-P85 of minutes, a confidence level, the risk of exceeding your estimate
     /// and the analogs with the reasons they are similar. When the history is too thin or too scattered the answer is still successful:
     /// <c>status</c> is <c>abstained</c> and <c>abstain</c> says why.
     /// </summary>
     [EnableRateLimiting(RateLimitPolicies.Forecast)]
     [RequestBodyLimit(256)]
     [HttpPost(Name = "createForecast")]
-    [EndpointDescription("Makes a forecast for a new issue: P15-P50-P85 of active minutes, confidence, the risk of exceeding userEstimateMinutes and the analogs with the reasons they are similar. When the history is too thin or too scattered the answer is still successful: status is abstained and abstain says why (tooFewIssues, spreadTooLarge, noHistory). A forecast is private to its author.")]
+    [EndpointDescription("Makes a forecast for a new issue: P15-P50-P85 of minutes, confidence, the risk of exceeding userEstimateMinutes and the analogs: the completed issues of the same type in the cluster of similar tasks the new one belongs to. issueType is required. When the history is too thin, too far or too scattered the answer is still successful: status is abstained and abstain says why (noHistory, tooFewIssues, noSimilar, spreadTooLarge). A forecast is private to its author.")]
     [ProducesResponseType<ForecastDto>(StatusCodes.Status201Created)]
     public async Task<IActionResult> Create(
         Guid projectId,
@@ -41,7 +41,6 @@ public sealed class ForecastsController : ApiControllerBase
                 request.IssueType,
                 request.Components,
                 request.Labels,
-                request.Complexity,
                 request.UserEstimateMinutes),
             ct);
 
@@ -70,7 +69,7 @@ public sealed class ForecastsController : ApiControllerBase
         => (await handler.HandleAsync(new GetForecastQuery(projectId, forecastId), ct)).ToActionResult(this);
 
     /// <summary>
-    /// Calculates the forecast again from what you did to the analogs: exclude some, make some count less or more, add issues of your own.
+    /// Calculates the forecast again from what you did to the analogs: exclude some, add issues of your own.
     /// The body is the <b>complete</b> state of those actions, not a change: send the state you want, and an empty body cancels all of them.
     /// The result is a new revision whose <c>previous</c> holds the numbers it replaced. It uses the parameters and the moment of the
     /// original forecast with the current history. Known limitation: when the recalculation ends in a refusal (<c>abstained</c>) your
@@ -79,7 +78,7 @@ public sealed class ForecastsController : ApiControllerBase
     [EnableRateLimiting(RateLimitPolicies.Forecast)]
     [RequestBodyLimit(256)]
     [HttpPost("{forecastId:guid}/recalculate", Name = "recalculateForecast")]
-    [EndpointDescription("Calculates the forecast again from what the user did to the analogs: excluded, weightHints, forced (issues of their own) and userEstimateMinutes. The body is the complete state of those actions, not a change: send the state you want; a missing list is empty, so an empty body cancels all earlier actions. The result is a new revision whose previous holds the numbers it replaced. It uses the parameters and the moment (asOf) of the original forecast with the current history. Known limitation: when the recalculation ends in a refusal (status abstained) the actions are not stored, only the nearest issues are; keep the state on the client and send it again to change it. Unknown ids in excluded and weightHints are ignored; forced ids must be in the history (not_found) and completed before asOf (completed_after_as_of).")]
+    [EndpointDescription("Calculates the forecast again from what the user did to the analogs: excluded, forced (issues of their own) and userEstimateMinutes. The body is the complete state of those actions, not a change: send the state you want; a missing list is empty, so an empty body cancels all earlier actions. The result is a new revision whose previous holds the numbers it replaced. It uses the parameters and the moment (asOf) of the original forecast with the current history. Known limitation: when the recalculation ends in a refusal (status abstained) the actions are not stored, only the nearest issues are; keep the state on the client and send it again to change it. Unknown ids in excluded are ignored; forced ids must be in the history (not_found) and completed before asOf (completed_after_as_of).")]
     [ProducesResponseType<ForecastDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Recalculate(
         Guid projectId,
@@ -92,7 +91,6 @@ public sealed class ForecastsController : ApiControllerBase
                 projectId,
                 forecastId,
                 request.Excluded?.Select(item => new ExcludedAnalogInput(item.IssueId, item.Reason, item.Note)).ToList(),
-                request.WeightHints?.Select(item => new WeightHintInput(item.IssueId, item.Hint)).ToList(),
                 request.Forced,
                 request.UserEstimateMinutes),
             ct)).ToActionResult(this);

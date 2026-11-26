@@ -25,6 +25,9 @@ public class AnalyticsTests
             Project = World.AddProject(World.AddConnection());
             Queries = new FakeAccuracyQueries();
             Developer = World.AddUserAsMember(Project, "dev@example.com", ProjectRole.Developer, "Dana");
+
+            // These tests are about the floor of 3; the default of the project (5) has its own test.
+            SetGroupSize(3);
         }
 
         public TrackerWorld World { get; }
@@ -41,7 +44,7 @@ public class AnalyticsTests
 
         public GetMyAccuracyHandler Accuracy(Guid userId) => new(AccessOf(userId), new FakeCurrentUser(userId), Queries);
 
-        public GetTrustHandler Trust(Guid userId) => new(AccessOf(userId), World.ProjectQueries, Queries, World.Time);
+        public GetTrustHandler Trust(Guid userId) => new(AccessOf(userId), World.ProjectQueries, Queries, World.Time, new FakeHistoryProvider(), new HistoricalCoverageCalculator(new FakeModelProvider(), new Planner.Domain.Forecasting.Engines.ClusterForecastEngine()));
 
         public GetEstimationAnalyticsHandler Estimation(Guid userId) => new(AccessOf(userId), World.ProjectQueries, Queries);
 
@@ -108,7 +111,7 @@ public class AnalyticsTests
 
         var result = await scene.Accuracy(scene.Developer.Id).HandleAsync(new GetMyAccuracyQuery(scene.Project.Id), Ct);
 
-        result.Value.Estimates.ShouldBe(new AccuracyEstimatesDto(AccuracyStatus.NotLinked, null, null, null));
+        result.Value.Estimates.ShouldBe(new AccuracyEstimatesDto(AccuracyStatus.NotLinked, null, null, null, null));
         result.Value.Forecasts.Status.ShouldBe(AccuracyStatus.Ok);
         result.Value.MinSamples.ShouldBe(5);
         result.Value.Factor.ShouldBe(1.5m);
@@ -119,13 +122,13 @@ public class AnalyticsTests
     {
         var scene = new Scene();
         scene.Queries.Linked = true;
-        scene.Queries.Estimates = new EstimateSample(4, 1.2, 3);
+        scene.Queries.Estimates = new EstimateSample(4, 1.2, 3, 3);
         scene.Queries.Forecasts = new ForecastSample(4, 2, 1.0);
 
         var result = await scene.Accuracy(scene.Developer.Id).HandleAsync(new GetMyAccuracyQuery(scene.Project.Id), Ct);
 
-        result.Value.Estimates.ShouldBe(new AccuracyEstimatesDto(AccuracyStatus.InsufficientData, null, null, null));
-        result.Value.Forecasts.ShouldBe(new AccuracyForecastsDto(AccuracyStatus.InsufficientData, null, null, 0.7, null));
+        result.Value.Estimates.ShouldBe(new AccuracyEstimatesDto(AccuracyStatus.InsufficientData, null, null, null, null));
+        result.Value.Forecasts.ShouldBe(new AccuracyForecastsDto(AccuracyStatus.InsufficientData, null, null, 0.7, null, 0));
     }
 
     [Fact]
@@ -133,13 +136,13 @@ public class AnalyticsTests
     {
         var scene = new Scene();
         scene.Queries.Linked = true;
-        scene.Queries.Estimates = new EstimateSample(5, 1.18, 3);
+        scene.Queries.Estimates = new EstimateSample(5, 1.18, 3, 3);
         scene.Queries.Forecasts = new ForecastSample(5, 4, 1.05);
 
         var result = await scene.Accuracy(scene.Developer.Id).HandleAsync(new GetMyAccuracyQuery(scene.Project.Id), Ct);
 
-        result.Value.Estimates.ShouldBe(new AccuracyEstimatesDto(AccuracyStatus.Ok, 5, 1.18, 0.6));
-        result.Value.Forecasts.ShouldBe(new AccuracyForecastsDto(AccuracyStatus.Ok, 5, 0.8, 0.7, 1.05));
+        result.Value.Estimates.ShouldBe(new AccuracyEstimatesDto(AccuracyStatus.Ok, 5, 1.18, 0.6, 0.6));
+        result.Value.Forecasts.ShouldBe(new AccuracyForecastsDto(AccuracyStatus.Ok, 5, 0.8, 0.7, 1.05, 0));
     }
 
     [Fact]
@@ -147,7 +150,7 @@ public class AnalyticsTests
     {
         var scene = new Scene();
         scene.Queries.Linked = true;
-        scene.Queries.Estimates = new EstimateSample(9, 1.0, 9);
+        scene.Queries.Estimates = new EstimateSample(9, 1.0, 9, 9);
         scene.Queries.Forecasts = new ForecastSample(9, 9, 1.0);
 
         var result = await scene.Accuracy(scene.Developer.Id).HandleAsync(new GetMyAccuracyQuery(scene.Project.Id), Ct);
@@ -396,16 +399,16 @@ public class AnalyticsTests
         var scene = new Scene();
         scene.Queries.EstimationRows =
         [
-            new EstimationGroupRow("export", 54, 5, 1.12, 32),
-            new EstimationGroupRow("legacy", 40, 2, 1.5, 20),
-            new EstimationGroupRow("solo", 12, 1, 1.0, 12),
+            new EstimationGroupRow("export", 54, 5, 1.12, 32, 0),
+            new EstimationGroupRow("legacy", 40, 2, 1.5, 20, 0),
+            new EstimationGroupRow("solo", 12, 1, 1.0, 12, 0),
         ];
 
         var result = await scene.Estimation(scene.TeamLead).HandleAsync(new GetEstimationAnalyticsQuery(scene.Project.Id, "component"), Ct);
 
-        result.Value.Groups.Single(group => group.Value == "legacy").ShouldBe(new EstimationGroupDto("legacy", true, null, null, null, null, null));
-        result.Value.Groups.Single(group => group.Value == "solo").ShouldBe(new EstimationGroupDto("solo", true, null, null, null, null, null));
-        result.Value.Groups.Single(group => group.Value == "export").ShouldBe(new EstimationGroupDto("export", false, false, 54, 5, 1.12, 32.0 / 54));
+        result.Value.Groups.Single(group => group.Value == "legacy").ShouldBe(new EstimationGroupDto("legacy", true, null, null, null, null, null, null, null));
+        result.Value.Groups.Single(group => group.Value == "solo").ShouldBe(new EstimationGroupDto("solo", true, null, null, null, null, null, null, null));
+        result.Value.Groups.Single(group => group.Value == "export").ShouldBe(new EstimationGroupDto("export", false, false, 54, 5, 1.12, 32.0 / 54, 0.0, false));
         result.Value.MinPersons.ShouldBe(3);
         result.Value.Factor.ShouldBe(1.5m);
     }
@@ -415,7 +418,7 @@ public class AnalyticsTests
     {
         var scene = new Scene();
         scene.SetGroupSize(5);
-        scene.Queries.EstimationRows = [new EstimationGroupRow("a", 10, 5, 1.0, 5), new EstimationGroupRow("b", 10, 4, 1.0, 5)];
+        scene.Queries.EstimationRows = [new EstimationGroupRow("a", 10, 5, 1.0, 5, 0), new EstimationGroupRow("b", 10, 4, 1.0, 5, 0)];
 
         var result = await scene.Estimation(scene.TeamLead).HandleAsync(new GetEstimationAnalyticsQuery(scene.Project.Id, "type"), Ct);
 
@@ -428,11 +431,11 @@ public class AnalyticsTests
     public async Task Estimation_FewIssues_IsLowData_ButShownWhenEnoughPeople()
     {
         var scene = new Scene();
-        scene.Queries.EstimationRows = [new EstimationGroupRow("small", 4, 3, 1.0, 2)];
+        scene.Queries.EstimationRows = [new EstimationGroupRow("small", 4, 3, 1.0, 2, 0)];
 
         var result = await scene.Estimation(scene.TeamLead).HandleAsync(new GetEstimationAnalyticsQuery(scene.Project.Id, "type"), Ct);
 
-        result.Value.Groups.Single().ShouldBe(new EstimationGroupDto("small", false, true, 4, 3, 1.0, 0.5));
+        result.Value.Groups.Single().ShouldBe(new EstimationGroupDto("small", false, true, 4, 3, 1.0, 0.5, 0.0, false));
     }
 
     [Fact]
@@ -441,11 +444,11 @@ public class AnalyticsTests
         var scene = new Scene();
         scene.Queries.EstimationRows =
         [
-            new EstimationGroupRow("zeta", 10, 3, 1.0, 5),
-            new EstimationGroupRow("hidden-b", 99, 1, 1.0, 5),
-            new EstimationGroupRow("alpha", 10, 3, 1.0, 5),
-            new EstimationGroupRow("big", 50, 4, 1.0, 5),
-            new EstimationGroupRow("hidden-a", 77, 2, 1.0, 5),
+            new EstimationGroupRow("zeta", 10, 3, 1.0, 5, 0),
+            new EstimationGroupRow("hidden-b", 99, 1, 1.0, 5, 0),
+            new EstimationGroupRow("alpha", 10, 3, 1.0, 5, 0),
+            new EstimationGroupRow("big", 50, 4, 1.0, 5, 0),
+            new EstimationGroupRow("hidden-a", 77, 2, 1.0, 5, 0),
         ];
 
         var result = await scene.Estimation(scene.TeamLead).HandleAsync(new GetEstimationAnalyticsQuery(scene.Project.Id, "type"), Ct);
@@ -471,5 +474,65 @@ public class AnalyticsTests
 
         names.ShouldNotContain(name => name.Contains("user") || name.Contains("account") || name.Contains("assignee"));
         names.ShouldContain("personcount");
+    }
+
+    // ---- plan 14: overrun share, systematic underestimation --------------------------------------------------------------
+
+    [Theory]
+    [InlineData(10, 1.2, 6, true)]
+    [InlineData(9, 1.5, 9, false)]
+    [InlineData(10, 1.19, 10, false)]
+    [InlineData(10, 1.2, 5, false)]
+    [InlineData(25, 1.8, 20, true)]
+    public void SystematicUnderestimation_NeedsTenIssues_AMedianOfOnePointTwo_AndSixtyPercentOverruns(int n, double median, int overruns, bool expected)
+        => AnalyticsRules.IsSystematicUnderestimation(n, median, overruns).ShouldBe(expected);
+
+    [Fact]
+    public void SystematicUnderestimation_WithoutAMedian_IsFalse()
+        => AnalyticsRules.IsSystematicUnderestimation(20, null, 20).ShouldBeFalse();
+
+    [Fact]
+    public async Task Estimation_GroupsAndTheTeamCarryTheFlag_AHiddenGroupAndASmallTeamCarryNone()
+    {
+        var scene = new Scene();
+        scene.Queries.EstimationRows =
+        [
+            new EstimationGroupRow("late", 12, 4, 1.4, 6, 9),
+            new EstimationGroupRow("fine", 12, 4, 1.0, 11, 2),
+            new EstimationGroupRow("secret", 30, 1, 2.0, 0, 30),
+        ];
+        scene.Queries.TeamRow = new EstimationGroupRow(string.Empty, 54, 5, 1.3, 20, 41);
+
+        var result = (await scene.Estimation(scene.TeamLead).HandleAsync(new GetEstimationAnalyticsQuery(scene.Project.Id, "type"), Ct)).Value;
+
+        result.Groups.Single(g => g.Value == "late").SystematicUnderestimation.ShouldBe(true);
+        result.Groups.Single(g => g.Value == "late").OverrunShare.ShouldBe(0.75);
+        result.Groups.Single(g => g.Value == "fine").SystematicUnderestimation.ShouldBe(false);
+        result.Groups.Single(g => g.Value == "secret").SystematicUnderestimation.ShouldBeNull();
+        result.SystematicUnderestimation.ShouldBe(true);
+
+        scene.Queries.TeamRow = new EstimationGroupRow(string.Empty, 54, 2, 1.3, 20, 41);
+        (await scene.Estimation(scene.TeamLead).HandleAsync(new GetEstimationAnalyticsQuery(scene.Project.Id, "type"), Ct)).Value.SystematicUnderestimation.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Trust_WithTooLittleHistory_SaysInsufficientDataForTheCoverage()
+    {
+        var scene = new Scene();
+
+        var result = await scene.Trust(scene.TeamLead).HandleAsync(new GetTrustQuery(scene.Project.Id, null), Ct);
+
+        result.Value.HistoricalCoverage.Status.ShouldBe(HistoricalCoverageStatus.InsufficientData);
+        result.Value.HistoricalCoverage.Coverage.ShouldBeNull();
+        result.Value.HistoricalCoverage.Nominal.ShouldBe(0.7);
+    }
+
+    [Fact]
+    public void TheDefaultGroupSize_IsFive_AndTheFloorStaysThree()
+    {
+        Planner.Domain.Projects.ForecastParameters.Default.KMinGroup.ShouldBe(5);
+        AnalyticsRules.MinGroupFloor.ShouldBe(3);
+        AnalyticsRules.GroupSize(5).ShouldBe(5);
+        AnalyticsRules.GroupSize(3).ShouldBe(3);
     }
 }

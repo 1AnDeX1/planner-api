@@ -8,24 +8,37 @@ namespace Planner.Infrastructure.Persistence;
 /// Adds the entry to the same <see cref="AppDbContext"/> as the command, so it is saved (or rolled back) with it.
 /// Commands without a transaction must not use it.
 /// </summary>
-public sealed class AuditLog(
-    AppDbContext db,
-    ICurrentUser currentUser,
-    ICorrelationContext correlation,
-    TimeProvider timeProvider) : IAuditLog
+public sealed class AuditLog : IAuditLog
 {
+    private readonly AppDbContext _db;
+    private readonly ICurrentUser _currentUser;
+    private readonly ICorrelationContext _correlation;
+    private readonly TimeProvider _timeProvider;
+
+    public AuditLog(
+        AppDbContext db,
+        ICurrentUser currentUser,
+        ICorrelationContext correlation,
+        TimeProvider timeProvider)
+    {
+        _db = db;
+        _currentUser = currentUser;
+        _correlation = correlation;
+        _timeProvider = timeProvider;
+    }
+
     public void Record(AuditRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        db.AuditLog.Add(AuditEntry.Create(
-            timeProvider.GetUtcNow(),
-            currentUser.UserId,
+        _db.AuditLog.Add(AuditEntry.Create(
+            _timeProvider.GetUtcNow(),
+            _currentUser.UserId,
             record.ProjectId,
             record.Action,
             record.TargetType,
             record.TargetId,
             record.Details,
-            correlation.CorrelationId));
+            _correlation.CorrelationId));
     }
 }

@@ -28,10 +28,9 @@ public class ForecastTests
         ForecastWorld world,
         Guid forecastId,
         ExcludedAnalogInput[]? excluded = null,
-        WeightHintInput[]? hints = null,
         Guid[]? forced = null,
         int? estimate = null)
-        => new(world.Project.Id, forecastId, excluded, hints, forced, estimate);
+        => new(world.Project.Id, forecastId, excluded, forced, estimate);
 
     // ---- CreateForecast: access and validation -----------------------------------------------------------------------------
 
@@ -65,13 +64,13 @@ public class ForecastTests
         { "title", "required", c => c with { Title = "   " } },
         { "title", "too_long", c => c with { Title = new string('a', 301) } },
         { "description", "too_long", c => c with { Description = new string('a', 20_001) } },
+        { "issueType", "required", c => c with { IssueType = null } },
+        { "issueType", "required", c => c with { IssueType = "  " } },
         { "issueType", "too_long", c => c with { IssueType = new string('a', 101) } },
         { "components", "too_many", c => c with { Components = [.. Enumerable.Range(0, 21).Select(i => $"c{i}")] } },
         { "components", "item_too_long", c => c with { Components = [new string('a', 101)] } },
         { "labels", "too_many", c => c with { Labels = [.. Enumerable.Range(0, 21).Select(i => $"l{i}")] } },
         { "labels", "item_too_long", c => c with { Labels = [new string('a', 101)] } },
-        { "complexity", "out_of_range", c => c with { Complexity = 0 } },
-        { "complexity", "out_of_range", c => c with { Complexity = 11 } },
         { "userEstimateMinutes", "out_of_range", c => c with { UserEstimateMinutes = 0 } },
         { "userEstimateMinutes", "out_of_range", c => c with { UserEstimateMinutes = 600_001 } },
     };
@@ -97,12 +96,14 @@ public class ForecastTests
             new string('a', 100),
             [.. Enumerable.Range(0, 20).Select(_ => new string('a', 100))],
             [.. Enumerable.Range(0, 20).Select(_ => new string('b', 100))],
-            1,
             600_000);
 
         (await new CreateForecastValidator().ValidateAsync(command, Ct)).IsValid.ShouldBeTrue();
-        (await new CreateForecastValidator().ValidateAsync(command with { Complexity = 10, UserEstimateMinutes = 1 }, Ct)).IsValid.ShouldBeTrue();
-        (await new CreateForecastValidator().ValidateAsync(new CreateForecastCommand(Guid.NewGuid(), "t", null, null, null, null, null, null), Ct)).IsValid.ShouldBeTrue();
+        (await new CreateForecastValidator().ValidateAsync(command with { UserEstimateMinutes = 1 }, Ct)).IsValid.ShouldBeTrue();
+
+        // Only the title and the type are required.
+        (await new CreateForecastValidator().ValidateAsync(new CreateForecastCommand(Guid.NewGuid(), "t", null, "story", null, null, null), Ct)).IsValid.ShouldBeTrue();
+        (await new CreateForecastValidator().ValidateAsync(new CreateForecastCommand(Guid.NewGuid(), "t", null, null, null, null, null), Ct)).IsValid.ShouldBeFalse();
     }
 
     // ---- CreateForecast: what it does -------------------------------------------------------------------------------------
@@ -112,7 +113,7 @@ public class ForecastTests
     {
         var world = new ForecastWorld();
         var command = new CreateForecastCommand(
-            world.Project.Id, "  Export reports  ", "  ", " Story ", [" Export ", "api", "EXPORT", ""], ["Excel", "excel", " EXCEL "], 5, 300);
+            world.Project.Id, "  Export reports  ", "  ", " Story ", [" Export ", "api", "EXPORT", ""], ["Excel", "excel", " EXCEL "], 300);
 
         var forecast = await CreatedAsync(world, command: command);
 
@@ -133,14 +134,15 @@ public class ForecastTests
 
         await CreatedAsync(world, command: command);
 
-        world.Engine.LastRequest!.Tokens.Order().ShouldBe(["excel", "export", "file", "report"]);
+        // The words of the title and the description with their repeats: the frequencies of the words matter to the method.
+        world.Engine.LastRequest!.Tokens.Order().ShouldBe(["excel", "export", "export", "file", "report", "report"]);
     }
 
     [Fact]
     public async Task Create_TakesTheMomentFromTheTimeProvider_AndTheParametersFromTheProject()
     {
         var world = new ForecastWorld();
-        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NMin = 25, K = 7 }, world.World.Time.GetUtcNow());
+        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 1000, NMin = 25, AnalogsShown = 7 }, world.World.Time.GetUtcNow());
         world.World.Time.Advance(TimeSpan.FromHours(5));
 
         var forecast = await CreatedAsync(world);
@@ -148,7 +150,7 @@ public class ForecastTests
         forecast.AsOf.ShouldBe(world.World.Time.GetUtcNow());
         world.Engine.LastRequest!.AsOf.ShouldBe(world.World.Time.GetUtcNow());
         world.Engine.LastParameters!.NMin.ShouldBe(25);
-        world.Engine.LastParameters.K.ShouldBe(7);
+        world.Engine.LastParameters.AnalogsShown.ShouldBe(7);
         world.Predictions.Items.Single().Parameters.NMin.ShouldBe(25);
         forecast.Analogs.Count.ShouldBe(7);
     }
@@ -166,7 +168,11 @@ public class ForecastTests
         stored.Id.ShouldBe(forecast.Id);
         stored.ProjectId.ShouldBe(world.Project.Id);
         forecast.Status.ShouldBe(ForecastStatus.Ok);
-        forecast.Model.ShouldBe(new ForecastModelDto("simple", "simple-1.0"));
+        forecast.Model.ShouldBe(new ForecastModelDto("cluster", "cluster-1.0"));
+        forecast.Source.ShouldBe(ForecastSource.Cluster);
+        forecast.TextMode.ShouldBe(new ForecastTextModeDto(TextMode.Words, TextMode.Words, null));
+        forecast.Cluster!.Size.ShouldBe(30);
+        forecast.AnalogCount.ShouldBe(30);
         forecast.NominalCoverage.ShouldBe(0.7);
         forecast.Abstain.ShouldBeNull();
     }
@@ -192,12 +198,13 @@ public class ForecastTests
     public async Task Create_TooFewIssues_RefusesWithTheNearestAndTheRequiredCount()
     {
         var world = new ForecastWorld(historySize: 12);
+        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 1000, NMin = 20 }, world.World.Time.GetUtcNow());
 
         var forecast = await CreatedAsync(world);
 
         forecast.Status.ShouldBe(ForecastStatus.Abstained);
         forecast.Abstain!.Reason.ShouldBe(AbstainReason.TooFewIssues);
-        forecast.Abstain.UsableIssueCount.ShouldBe(12);
+        forecast.Abstain.AnalogCount.ShouldBe(12);
         forecast.Abstain.RequiredIssueCount.ShouldBe(20);
         forecast.Abstain.Nearest.Count.ShouldBe(5);
         forecast.Abstain.Nearest.Select(n => n.Rank).ShouldBe([1, 2, 3, 4, 5]);
@@ -219,7 +226,7 @@ public class ForecastTests
         record.TargetId.ShouldBe(forecast.Id.ToString());
         record.ProjectId.ShouldBe(world.Project.Id);
         record.Details!["status"].ShouldBe("ok");
-        record.Details["engine"].ShouldBe("simple");
+        record.Details["engine"].ShouldBe("cluster");
         record.Details["p50Minutes"].ShouldBe(forecast.P50Minutes);
         JsonSerializer.Serialize(record).ShouldNotContain("private");
     }
@@ -299,19 +306,19 @@ public class ForecastTests
     }
 
     [Fact]
-    public async Task Recalculate_UnknownExcludedAndHintedIssues_AreIgnoredSilently()
+    public async Task Recalculate_UnknownExcludedIssues_AreIgnoredSilently()
     {
         var world = new ForecastWorld();
         var forecast = await CreatedAsync(world);
         var ghost = Guid.NewGuid();
 
         var result = await world.Recalculate().HandleAsync(
-            Recalc(world, forecast.Id, excluded: [new ExcludedAnalogInput(ghost, "anomaly", null)], hints: [new WeightHintInput(ghost, "more")]),
+            Recalc(world, forecast.Id, excluded: [new ExcludedAnalogInput(ghost, "anomaly", null)]),
             Ct);
 
         result.IsSuccess.ShouldBeTrue(result.Error?.Code);
         result.Value.Revision.ShouldBe(2);
-        result.Value.Analogs.ShouldAllBe(a => !a.Excluded && a.Hint == WeightHint.Normal);
+        result.Value.Analogs.ShouldAllBe(a => !a.Excluded);
         world.World.Audit.Records.Select(r => r.Action).ShouldBe([AuditActions.PredictionCreated, AuditActions.PredictionRecalculated]);
     }
 
@@ -319,18 +326,18 @@ public class ForecastTests
     public async Task Recalculate_UsesTheStoredParameters_AndTheStoredMoment()
     {
         var world = new ForecastWorld();
-        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NMin = 5, K = 6 }, world.World.Time.GetUtcNow());
+        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 1000, NMin = 5, AnalogsShown = 6 }, world.World.Time.GetUtcNow());
         var forecast = await CreatedAsync(world);
 
         // The team lead changes the parameters afterwards, and time passes.
-        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NMin = 500, K = 20 }, world.World.Time.GetUtcNow());
+        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 1000, NMin = 500, AnalogsShown = 20 }, world.World.Time.GetUtcNow());
         world.World.Time.Advance(TimeSpan.FromDays(3));
 
         var result = await world.Recalculate().HandleAsync(Recalc(world, forecast.Id), Ct);
 
         result.IsSuccess.ShouldBeTrue(result.Error?.Code);
         world.Engine.LastParameters!.NMin.ShouldBe(5);
-        world.Engine.LastParameters.K.ShouldBe(6);
+        world.Engine.LastParameters.AnalogsShown.ShouldBe(6);
         world.Engine.LastRequest!.AsOf.ShouldBe(forecast.AsOf);
         result.Value.AsOf.ShouldBe(forecast.AsOf);
         result.Value.Analogs.Count(a => !a.Excluded).ShouldBe(6);
@@ -358,10 +365,9 @@ public class ForecastTests
 
         var excluded = revised.Analogs.Single(a => a.IssueId == first.IssueId);
         excluded.Excluded.ShouldBeTrue();
-        excluded.Weight.ShouldBe(0.0);
         excluded.ExclusionReason.ShouldBe(ExclusionReason.Anomaly);
         excluded.ExclusionNote.ShouldBe("private note");
-        revised.Analogs.Sum(a => a.Weight).ShouldBe(1.0, 1e-12);
+        revised.AnalogCount.ShouldBe(forecast.AnalogCount - 1);
         revised.Analogs.Count.ShouldBe(11);
 
         world.Predictions.Replacements.ShouldHaveSingleItem().Count.ShouldBe(11);
@@ -388,7 +394,7 @@ public class ForecastTests
         var id = Guid.NewGuid();
         var validator = new RecalculateForecastValidator();
         var field = (RecalculateForecastCommand command) => validator.Validate(command).Errors.Select(e => (JsonNamingPolicy.CamelCase.ConvertName(e.PropertyName), e.ErrorCode)).ToArray();
-        var ok = new RecalculateForecastCommand(Guid.NewGuid(), Guid.NewGuid(), null, null, null, null);
+        var ok = new RecalculateForecastCommand(Guid.NewGuid(), Guid.NewGuid(), null, null, null);
 
         field(ok).ShouldBeEmpty();
         field(ok with { Excluded = [.. Enumerable.Range(0, 201).Select(_ => new ExcludedAnalogInput(Guid.NewGuid(), null, null))] }).ShouldContain(("excluded", "too_many"));
@@ -400,9 +406,6 @@ public class ForecastTests
         field(ok with { Excluded = [new ExcludedAnalogInput(id, "otherTechnology", null)] }).ShouldBeEmpty();
         field(ok with { Excluded = [new ExcludedAnalogInput(id, "other", new string('n', 501))] }).ShouldContain(("excluded", "too_long"));
         field(ok with { Excluded = [new ExcludedAnalogInput(id, "other", new string('n', 500))] }).ShouldBeEmpty();
-        field(ok with { WeightHints = [new WeightHintInput(id, "heavy")] }).ShouldContain(("weightHints", "invalid"));
-        field(ok with { WeightHints = [new WeightHintInput(id, "less"), new WeightHintInput(id, "more")] }).ShouldContain(("weightHints", "duplicate"));
-        field(ok with { WeightHints = [.. Enumerable.Range(0, 201).Select(_ => new WeightHintInput(Guid.NewGuid(), "more"))] }).ShouldContain(("weightHints", "too_many"));
         field(ok with { Forced = [id, id] }).ShouldContain(("forced", "duplicate"));
         field(ok with { Forced = [.. Enumerable.Range(0, 201).Select(_ => Guid.NewGuid())] }).ShouldContain(("forced", "too_many"));
         field(ok with { UserEstimateMinutes = 0 }).ShouldContain(("userEstimateMinutes", "out_of_range"));
@@ -418,28 +421,25 @@ public class ForecastTests
         var ids = forecast.Analogs.Take(3).Select(a => a.IssueId).ToArray();
         world.World.Audit.Records.Clear();
 
-        // Exclude one, hint another, add an issue of the user's own.
+        // Exclude one, add an issue of the user's own.
         var outsider = world.History.Snapshot.Issues.Select(i => i.Id).Except(forecast.Analogs.Select(a => a.IssueId)).First();
         await world.Recalculate().HandleAsync(
             Recalc(
                 world,
                 forecast.Id,
                 excluded: [new ExcludedAnalogInput(ids[0], "tooOld", "secret note")],
-                hints: [new WeightHintInput(ids[1], "more")],
                 forced: [outsider]),
             Ct);
 
         var records = world.World.Audit.Records;
         records.Select(r => r.Action).ShouldBe(
-            [AuditActions.AnalogExcluded, AuditActions.AnalogHintChanged, AuditActions.AnalogAddedManually, AuditActions.PredictionRecalculated]);
+            [AuditActions.AnalogExcluded, AuditActions.AnalogAddedManually, AuditActions.PredictionRecalculated]);
         records.ShouldAllBe(r => r.TargetType == "prediction" && r.TargetId == forecast.Id.ToString());
         records[0].Details!["analogIssueId"].ShouldBe(ids[0]);
         records[0].Details!["reason"].ShouldBe("tooOld");
-        records[1].Details!["from"].ShouldBe("normal");
-        records[1].Details!["to"].ShouldBe("more");
-        records[2].Details!["analogIssueId"].ShouldBe(outsider);
+        records[1].Details!["analogIssueId"].ShouldBe(outsider);
 
-        var summary = records[3].Details!;
+        var summary = records[2].Details!;
         summary["revision"].ShouldBe(2);
         ((Dictionary<string, object?>)summary["before"]!)["p50Minutes"].ShouldBe(forecast.P50Minutes);
         ((Dictionary<string, object?>)summary["after"]!).ContainsKey("p50Minutes").ShouldBeTrue();
@@ -447,24 +447,21 @@ public class ForecastTests
     }
 
     [Fact]
-    public async Task Recalculate_CancellingAnExclusionAndAHint_AuditsThemAsIncludedAndChanged()
+    public async Task Recalculate_CancellingAnExclusion_AuditsItAsIncluded()
     {
         var world = new ForecastWorld();
         var forecast = await CreatedAsync(world);
         var id = forecast.Analogs[0].IssueId;
-        var hinted = forecast.Analogs[1].IssueId;
         await world.Recalculate().HandleAsync(
-            Recalc(world, forecast.Id, excluded: [new ExcludedAnalogInput(id, null, null)], hints: [new WeightHintInput(hinted, "less")]), Ct);
+            Recalc(world, forecast.Id, excluded: [new ExcludedAnalogInput(id, null, null)]), Ct);
         world.World.Audit.Records.Clear();
 
         var result = await world.Recalculate().HandleAsync(Recalc(world, forecast.Id), Ct);
 
         world.World.Audit.Records.Select(r => r.Action).ShouldBe(
-            [AuditActions.AnalogIncluded, AuditActions.AnalogHintChanged, AuditActions.PredictionRecalculated]);
-        world.World.Audit.Records[1].Details!["from"].ShouldBe("less");
-        world.World.Audit.Records[1].Details!["to"].ShouldBe("normal");
+            [AuditActions.AnalogIncluded, AuditActions.PredictionRecalculated]);
         result.Value.Revision.ShouldBe(3);
-        result.Value.Analogs.ShouldAllBe(a => !a.Excluded && a.Hint == WeightHint.Normal);
+        result.Value.Analogs.ShouldAllBe(a => !a.Excluded);
     }
 
     [Fact]
@@ -485,7 +482,7 @@ public class ForecastTests
     public async Task Recalculate_NeverWritesMoreThanFiftyAuditRecords()
     {
         var world = new ForecastWorld(historySize: 100);
-        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NMin = 5, K = 50 }, world.World.Time.GetUtcNow());
+        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 1000, NMin = 5, AnalogsShown = 50 }, world.World.Time.GetUtcNow());
         var forecast = await CreatedAsync(world);
         world.World.Audit.Records.Clear();
 
@@ -512,13 +509,14 @@ public class ForecastTests
     public async Task Recalculate_ExcludingTooMuch_EndsInARefusal_AndKeepsTheNearestIssues()
     {
         var world = new ForecastWorld(historySize: 22);
+        world.Project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 1000, NMin = 20 }, world.World.Time.GetUtcNow());
         var forecast = await CreatedAsync(world);
         var excluded = world.History.Snapshot.Issues.Take(5).Select(i => new ExcludedAnalogInput(i.Id, null, null)).ToArray();
 
         var result = await world.Recalculate().HandleAsync(Recalc(world, forecast.Id, excluded: excluded), Ct);
 
         result.Value.Status.ShouldBe(ForecastStatus.Abstained);
-        result.Value.Abstain!.UsableIssueCount.ShouldBe(17);
+        result.Value.Abstain!.AnalogCount.ShouldBe(17);
         result.Value.Abstain.Nearest.Count.ShouldBe(5);
         result.Value.Previous!.P50Minutes.ShouldBe(forecast.P50Minutes);
     }

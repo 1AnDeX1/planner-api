@@ -11,6 +11,13 @@
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
+  <!-- Coverage runs under VSTest (docs/testing.md): dotnet build -p:Coverage=true, then dotnet vstest with the XPlat Code Coverage collector. The normal run does not load these. -->
+  <ItemGroup Condition="'$(Coverage)' == 'true'">
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="coverlet.collector" PrivateAssets="all" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="Shouldly" />
@@ -20,9 +27,9 @@
     <ProjectReference Include="..\..\src\Planner.Domain\Planner.Domain.csproj" />
   </ItemGroup>
 
-  <!-- The reference scenarios of the primitive forecast engine (plan 07); the fixture itself is never edited here. -->
+  <!-- The reference scenarios of the cluster forecast engine (plan 14), made by tests/fixtures/cluster/cluster_ref.py; the fixture itself is never edited here. -->
   <ItemGroup>
-    <Content Include="..\fixtures\simple\simple_cases.json" Link="Fixtures\simple_cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\fixtures\cluster\cluster_cases.json" Link="Fixtures\cluster_cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

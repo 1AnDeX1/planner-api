@@ -10,13 +10,20 @@ using Planner.Infrastructure.IntegrationTests.Support;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
-public class TokenServiceTests(PostgresFixture postgres)
+public class TokenServiceTests
 {
     private static readonly UserInfo Ann = new(Guid.NewGuid(), "ann@example.com", "Ann", true);
 
+    private readonly PostgresFixture _postgres;
+
+    public TokenServiceTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private async Task<(InfrastructureHarness Harness, string ConnectionString, Guid UserId)> StartAsync()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         var harness = InfrastructureHarness.Create(connectionString);
         await using var scope = harness.NewScope();
         var created = await scope.ServiceProvider.GetRequiredService<IIdentityService>()

@@ -81,18 +81,37 @@ public sealed class DefaultLimitsApiFactory : DatabaseApiFactory
     protected override IReadOnlyDictionary<string, string?> Overrides => new Dictionary<string, string?> { ["RateLimiting:Enabled"] = "true" };
 }
 
-public class RateLimitingTests(
-    LowLimitsApiFactory low,
-    TinyLimitsApiFactory tiny,
-    LimitsOffApiFactory off,
-    TrustedProxyApiFactory trusted,
-    UntrustedProxyApiFactory untrusted,
-    NoProxyApiFactory noProxy,
-    DefaultLimitsApiFactory defaults)
+public class RateLimitingTests
     : IClassFixture<LowLimitsApiFactory>, IClassFixture<TinyLimitsApiFactory>, IClassFixture<LimitsOffApiFactory>,
         IClassFixture<TrustedProxyApiFactory>, IClassFixture<UntrustedProxyApiFactory>, IClassFixture<NoProxyApiFactory>,
         IClassFixture<DefaultLimitsApiFactory>
 {
+    private readonly LowLimitsApiFactory _low;
+    private readonly TinyLimitsApiFactory _tiny;
+    private readonly LimitsOffApiFactory _off;
+    private readonly TrustedProxyApiFactory _trusted;
+    private readonly UntrustedProxyApiFactory _untrusted;
+    private readonly NoProxyApiFactory _noProxy;
+    private readonly DefaultLimitsApiFactory _defaults;
+
+    public RateLimitingTests(
+        LowLimitsApiFactory low,
+        TinyLimitsApiFactory tiny,
+        LimitsOffApiFactory off,
+        TrustedProxyApiFactory trusted,
+        UntrustedProxyApiFactory untrusted,
+        NoProxyApiFactory noProxy,
+        DefaultLimitsApiFactory defaults)
+    {
+        _low = low;
+        _tiny = tiny;
+        _off = off;
+        _trusted = trusted;
+        _untrusted = untrusted;
+        _noProxy = noProxy;
+        _defaults = defaults;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static Task<HttpResponseMessage> RefreshAsync(HttpClient client, string? forwardedFor = null)
@@ -110,7 +129,7 @@ public class RateLimitingTests(
     public async Task Login_TheEleventhRequestInAMinuteFromOneAddress_Gets429WithRetryAfterAndTheCode()
     {
         // The limits as shipped: 10 a minute.
-        var client = defaults.CreateClient();
+        var client = _defaults.CreateClient();
 
         for (var i = 1; i <= 10; i++)
         {
@@ -133,7 +152,7 @@ public class RateLimitingTests(
     [DockerFact]
     public async Task ForecastLimit_IsPerUser_AnotherUserIsNotBlocked()
     {
-        var client = low.CreateClient();
+        var client = _low.CreateClient();
         var ann = await client.RegisterAsync();
         var bob = await client.RegisterAsync();
         var url = $"/api/v1/projects/{Guid.NewGuid()}/issues/search?q=ab";
@@ -151,7 +170,7 @@ public class RateLimitingTests(
     [DockerFact]
     public async Task AddMemberLimit_IsPerHourAndPerUser()
     {
-        var client = low.CreateClient();
+        var client = _low.CreateClient();
         var ann = await client.RegisterAsync();
         var projectId = Guid.NewGuid();
 
@@ -173,7 +192,7 @@ public class RateLimitingTests(
     [Fact]
     public async Task Disabled_LimitsDoNotApply()
     {
-        var client = off.CreateClient();
+        var client = _off.CreateClient();
 
         for (var i = 0; i < 6; i++)
         {
@@ -185,7 +204,7 @@ public class RateLimitingTests(
     [Fact]
     public async Task HealthProbesAndTheOpenApiFile_AreNeverLimited()
     {
-        var client = tiny.CreateClient();
+        var client = _tiny.CreateClient();
 
         // The global limit of this application is 2 a minute: the third ordinary request is refused ...
         (await client.GetAsync("/api/v1/system/ping", Ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -203,7 +222,7 @@ public class RateLimitingTests(
     [Fact]
     public async Task WithoutForwardedHeaders_AForgedXForwardedFor_DoesNotChangeTheClient()
     {
-        var client = noProxy.CreateClient();
+        var client = _noProxy.CreateClient();
 
         for (var i = 1; i <= 3; i++)
         {
@@ -216,7 +235,7 @@ public class RateLimitingTests(
     [Fact]
     public async Task ForwardedHeadersFromAnUnknownProxy_AreIgnored()
     {
-        var client = untrusted.CreateClient();
+        var client = _untrusted.CreateClient();
 
         for (var i = 1; i <= 3; i++)
         {
@@ -229,7 +248,7 @@ public class RateLimitingTests(
     [Fact]
     public async Task ForwardedHeadersFromAKnownProxy_NameTheClient()
     {
-        var client = trusted.CreateClient();
+        var client = _trusted.CreateClient();
 
         // Three requests from one client use up its allowance ...
         for (var i = 1; i <= 3; i++)

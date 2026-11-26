@@ -4,8 +4,15 @@ namespace Planner.WebApi.Extensions.Hardening;
 /// Security headers on every response, errors included (they are added when the response starts, which also survives the exception
 /// handler clearing the response), and <c>Cache-Control: no-store</c> for the responses that carry personal data.
 /// </summary>
-public sealed class SecurityHeadersMiddleware(RequestDelegate next)
+public sealed class SecurityHeadersMiddleware
 {
+    private readonly RequestDelegate _next;
+
+    public SecurityHeadersMiddleware(RequestDelegate next)
+    {
+        _next = next;
+    }
+
     public Task InvokeAsync(HttpContext context)
     {
         var path = context.Request.Path;
@@ -26,7 +33,7 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next)
             return Task.CompletedTask;
         });
 
-        return next(context);
+        return _next(context);
     }
 
     /// <summary>

@@ -1,66 +1,59 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Planner.Domain.Common;
+using Planner.Domain.Forecasting.Model;
 
 namespace Planner.Domain.Projects;
 
-/// <summary>Feature weights of the similarity distance.</summary>
-public sealed record Omega(double Type, double Labels, double Components, double Complexity, double Text);
-
 /// <summary>
-/// Parameters of the forecast model (docs/DATABASE.md, 4.3.1). Keys reserved for later plans are kept and returned in full.
-/// Immutable; equality is structural. The order of the properties is the order of the canonical JSON.
+/// Parameters of the cluster forecast (docs/forecasting.md, docs/DATABASE.md 4.3.1). Immutable; equality is structural. The order of the
+/// properties is the order of the canonical JSON. <see cref="KMinGroup"/> is not a parameter of the method but of the privacy of the
+/// analytics (the smallest group of people shown); it lives here because it is a setting of the project.
 /// </summary>
 public sealed record ForecastParameters(
-    int? TauDays,
-    double Kappa,
-    int K,
-    Omega Omega,
-    double KernelMinBandwidth,
-    int NEffMin,
+    double AlphaText,
+    double AlphaLabels,
+    double AlphaArea,
     int NMin,
+    double SMin,
     int WMax,
-    double NominalCoverage,
-    int CalibrationWindow,
-    int CalibrationMin,
-    double TrustHighFrom,
-    double TrustMediumFrom,
+    double EpsBorder,
+    int NCl,
+    int AnalogsShown,
     double RiskMediumFrom,
     double RiskHighFrom,
-    double RhoDefault,
-    int RhoMinGroups,
-    int RhoWindow,
-    int McRuns,
-    double Lambda,
-    int KMinGroup,
-    int MinTypeCount,
-    double Ridge)
+    int TrustHighN,
+    double TrustHighRatio,
+    int TrustMediumN,
+    double TrustMediumRatio,
+    TextMode TextMode,
+    long Seed,
+    int KMinGroup)
 {
+    /// <summary>How far the weights of the blocks may be from 1 in total.</summary>
+    public const double AlphaSumTolerance = 1e-6;
+
     public static ForecastParameters Default { get; } = new(
-        TauDays: 365,
-        Kappa: 5,
-        K: 10,
-        Omega: new Omega(Type: 1, Labels: 1, Components: 1, Complexity: 1, Text: 2),
-        KernelMinBandwidth: 0.05,
-        NEffMin: 3,
-        NMin: 20,
-        WMax: 20,
-        NominalCoverage: 0.70,
-        CalibrationWindow: 60,
-        CalibrationMin: 20,
-        TrustHighFrom: 0.6,
-        TrustMediumFrom: 0.3,
+        AlphaText: 0.6,
+        AlphaLabels: 0.2,
+        AlphaArea: 0.2,
+        NMin: 5,
+        SMin: 0.2,
+        WMax: 10,
+        EpsBorder: 0.05,
+        NCl: 10,
+        AnalogsShown: 10,
         RiskMediumFrom: 0.3,
         RiskHighFrom: 0.6,
-        RhoDefault: 0.2,
-        RhoMinGroups: 5,
-        RhoWindow: 150,
-        McRuns: 10000,
-        Lambda: 0.3,
-        KMinGroup: 3,
-        MinTypeCount: 3,
-        Ridge: 1e-9);
+        TrustHighN: 15,
+        TrustHighRatio: 3,
+        TrustMediumN: 8,
+        TrustMediumRatio: 5,
+        TextMode: TextMode.Words,
+        Seed: 42,
+        KMinGroup: 5);
 
     /// <summary>
     /// Checks every value against its rule in <see cref="ForecastParameterRules"/> (the same table the API shows to clients);
@@ -70,58 +63,39 @@ public sealed record ForecastParameters(
     {
         var found = new List<Violation>();
 
-        if (Omega is null)
-        {
-            found.Add(new Violation("omega", "required"));
-        }
-
         foreach (var rule in ForecastParameterRules.All)
         {
-            if (Omega is null && rule.Key.StartsWith("omega.", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             if (rule.Get(this) is { } value && rule.IsOutOfRange(value))
             {
                 found.Add(new Violation(rule.Key, ForecastParameterRules.OutOfRangeCode));
             }
         }
 
-        if (Omega is { Type: 0, Labels: 0, Components: 0, Complexity: 0, Text: 0 })
+        if (!Enum.IsDefined(TextMode))
         {
-            found.Add(new Violation("omega", "invalid"));
+            found.Add(new Violation("textMode", ForecastParameterRules.OutOfRangeCode));
         }
 
         // Cross-field rules (only when the fields involved are individually valid, so a field is reported once).
-        // The code is reported on the field that has to be the smaller one / the one that must not exceed.
         var rangeViolations = found.Select(violation => violation.Field).ToHashSet(StringComparer.Ordinal);
         foreach (var rule in ForecastParameterRules.All)
         {
-            if (rule.MustBeLessThan is { } higher && CrossFieldBroken(rule, higher, strictly: true))
+            if (rule.MustBeLessThan is { } higher
+                && !rangeViolations.Contains(rule.Key)
+                && !rangeViolations.Contains(higher)
+                && rule.Get(this)!.Value >= ForecastParameterRules.ByKey[higher].Get(this)!.Value)
             {
                 found.Add(new Violation(rule.Key, ForecastParameterRules.MustBeLessThanHighCode));
             }
+        }
 
-            if (rule.MustNotExceed is { } limit && CrossFieldBroken(rule, limit, strictly: false))
-            {
-                found.Add(new Violation(rule.Key, ForecastParameterRules.MustNotExceedWindowCode));
-            }
+        if (!rangeViolations.Contains("alphaText") && !rangeViolations.Contains("alphaLabels") && !rangeViolations.Contains("alphaArea")
+            && Math.Abs(AlphaText + AlphaLabels + AlphaArea - 1.0) > AlphaSumTolerance)
+        {
+            found.Add(new Violation("alphaText", ForecastParameterRules.MustSumToOneCode));
         }
 
         return found;
-
-        bool CrossFieldBroken(ParameterRule rule, string otherKey, bool strictly)
-        {
-            if (rangeViolations.Contains(rule.Key) || rangeViolations.Contains(otherKey))
-            {
-                return false;
-            }
-
-            var value = rule.Get(this)!.Value;
-            var other = ForecastParameterRules.ByKey[otherKey].Get(this)!.Value;
-            return strictly ? value >= other : value > other;
-        }
     }
 
     /// <summary>
@@ -134,35 +108,24 @@ public sealed record ForecastParameters(
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
-            WriteNullableInt(writer, "tauDays", TauDays);
-            writer.WriteNumber("kappa", Kappa);
-            writer.WriteNumber("k", K);
-            writer.WriteStartObject("omega");
-            writer.WriteNumber("type", Omega.Type);
-            writer.WriteNumber("labels", Omega.Labels);
-            writer.WriteNumber("components", Omega.Components);
-            writer.WriteNumber("complexity", Omega.Complexity);
-            writer.WriteNumber("text", Omega.Text);
-            writer.WriteEndObject();
-            writer.WriteNumber("kernelMinBandwidth", KernelMinBandwidth);
-            writer.WriteNumber("nEffMin", NEffMin);
+            writer.WriteNumber("alphaText", AlphaText);
+            writer.WriteNumber("alphaLabels", AlphaLabels);
+            writer.WriteNumber("alphaArea", AlphaArea);
             writer.WriteNumber("nMin", NMin);
+            writer.WriteNumber("sMin", SMin);
             writer.WriteNumber("wMax", WMax);
-            writer.WriteNumber("nominalCoverage", NominalCoverage);
-            writer.WriteNumber("calibrationWindow", CalibrationWindow);
-            writer.WriteNumber("calibrationMin", CalibrationMin);
-            writer.WriteNumber("trustHighFrom", TrustHighFrom);
-            writer.WriteNumber("trustMediumFrom", TrustMediumFrom);
+            writer.WriteNumber("epsBorder", EpsBorder);
+            writer.WriteNumber("nCl", NCl);
+            writer.WriteNumber("analogsShown", AnalogsShown);
             writer.WriteNumber("riskMediumFrom", RiskMediumFrom);
             writer.WriteNumber("riskHighFrom", RiskHighFrom);
-            writer.WriteNumber("rhoDefault", RhoDefault);
-            writer.WriteNumber("rhoMinGroups", RhoMinGroups);
-            writer.WriteNumber("rhoWindow", RhoWindow);
-            writer.WriteNumber("mcRuns", McRuns);
-            writer.WriteNumber("lambda", Lambda);
+            writer.WriteNumber("trustHighN", TrustHighN);
+            writer.WriteNumber("trustHighRatio", TrustHighRatio);
+            writer.WriteNumber("trustMediumN", TrustMediumN);
+            writer.WriteNumber("trustMediumRatio", TrustMediumRatio);
+            writer.WriteString("textMode", TextMode.ToString().ToLowerInvariant());
+            writer.WriteNumber("seed", Seed);
             writer.WriteNumber("kMinGroup", KMinGroup);
-            writer.WriteNumber("minTypeCount", MinTypeCount);
-            writer.WriteNumber("ridge", Ridge);
             writer.WriteEndObject();
         }
 
@@ -172,15 +135,9 @@ public sealed record ForecastParameters(
     /// <summary>SHA-256 of <see cref="CanonicalJson"/>, lower-case hex.</summary>
     public string Hash() => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(CanonicalJson())));
 
-    private static void WriteNullableInt(Utf8JsonWriter writer, string name, int? value)
-    {
-        if (value is { } number)
-        {
-            writer.WriteNumber(name, number);
-        }
-        else
-        {
-            writer.WriteNull(name);
-        }
-    }
+    /// <summary>The seed as the unsigned number the generator takes (the same bits).</summary>
+    public ulong SeedToBits() => unchecked((ulong)Seed);
+
+    /// <summary>The text of the mode as the API and the database spell it.</summary>
+    public static string TextModeName(TextMode mode) => mode.ToString().ToLower(CultureInfo.InvariantCulture);
 }

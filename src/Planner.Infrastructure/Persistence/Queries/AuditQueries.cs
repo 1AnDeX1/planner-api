@@ -9,8 +9,15 @@ namespace Planner.Infrastructure.Persistence.Queries;
 /// The audit log of one project, white-listed by action in the query itself (so a private entry never leaves the database).
 /// Served by <c>ix_audit_log_project_id_at</c>. The authors of a page are fetched with one more query.
 /// </summary>
-public sealed class AuditQueries(AppDbContext db) : IAuditQueries
+public sealed class AuditQueries : IAuditQueries
 {
+    private readonly AppDbContext _db;
+
+    public AuditQueries(AppDbContext db)
+    {
+        _db = db;
+    }
+
     public async Task<PagedResult<AuditEntryDto>> ListAsync(
         Guid projectId,
         IReadOnlyCollection<string> actions,
@@ -23,7 +30,7 @@ public sealed class AuditQueries(AppDbContext db) : IAuditQueries
     {
         var visible = actions.ToArray();
 
-        var entries = db.AuditLog.AsNoTracking().Where(entry => entry.ProjectId == projectId && visible.Contains(entry.Action));
+        var entries = _db.AuditLog.AsNoTracking().Where(entry => entry.ProjectId == projectId && visible.Contains(entry.Action));
         if (action is not null)
         {
             entries = entries.Where(entry => entry.Action == action);
@@ -51,7 +58,7 @@ public sealed class AuditQueries(AppDbContext db) : IAuditQueries
         var userIds = rows.Where(row => row.UserId is not null).Select(row => row.UserId!.Value).Distinct().ToArray();
         var names = userIds.Length == 0
             ? []
-            : await db.Users.AsNoTracking()
+            : await _db.Users.AsNoTracking()
                 .Where(user => userIds.Contains(user.Id))
                 .ToDictionaryAsync(user => user.Id, user => user.DisplayName, ct);
 

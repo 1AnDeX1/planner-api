@@ -67,7 +67,7 @@ public class DemoFeedbackSpecTests
             [3, 1, 2, 2, 2],
             [2, 0, 1, 1, 0],
             [2, 0, 1, 0, 0],
-            [3, 1, 3, 3, 2],
+            [3, 1, 2, 2, 2],
         ];
         for (var month = 0; month < expected.Length; month++)
         {
@@ -77,7 +77,7 @@ public class DemoFeedbackSpecTests
             }
         }
 
-        plan.Total.ShouldBe(46);
+        plan.Total.ShouldBe(44);
         plan.Months.Select(month => month.ToString()).ShouldBe(["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"]);
         plan.HiddenMonth.ShouldBe(4);
         plan.LowDataMonth.ShouldBe(3);

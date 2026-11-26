@@ -5,11 +5,16 @@ using Microsoft.AspNetCore.Mvc.Routing;
 namespace Planner.WebApi.Extensions;
 
 /// <summary>Prepends a fixed prefix (<c>api/v1</c>) to the route of every controller, so versioning stays in one place.</summary>
-public sealed class ApiRoutePrefixConvention(string prefix) : IApplicationModelConvention
+public sealed class ApiRoutePrefixConvention : IApplicationModelConvention
 {
     public const string V1 = "api/v1";
 
-    private readonly AttributeRouteModel _prefix = new(new RouteAttribute(prefix));
+    public ApiRoutePrefixConvention(string prefix)
+    {
+        _prefix = new(new RouteAttribute(prefix));
+    }
+
+    private readonly AttributeRouteModel _prefix;
 
     public void Apply(ApplicationModel application)
     {

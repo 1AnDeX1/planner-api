@@ -46,30 +46,59 @@ public static class DemoSeeding
 /// behaviour of the API; only what has no use case (creating the two users, adding a developer, queueing the first run) is done directly.
 /// Every step checks what already exists: a second start changes nothing.
 /// </summary>
-public sealed partial class DemoSeeder(
-    AppDbContext db,
-    IIdentityService identity,
-    IBackgroundActor actor,
-    ICommandHandler<CreateConnectionCommand, ConnectionDto> createConnection,
-    IQueryHandler<ListConnectionProjectsQuery, IReadOnlyList<ConnectionProjectDto>> listConnectionProjects,
-    ICommandHandler<CreateProjectCommand, ProjectDto> createProject,
-    IQueryHandler<ListProjectStatusesQuery, IReadOnlyList<ProjectStatusDto>> listStatuses,
-    ICommandHandler<UpdateStatusMappingCommand, StatusMappingResult> updateStatusMapping,
-    IProjectRepository projects,
-    ISyncRunRepository runs,
-    IUnitOfWork unitOfWork,
-    RunSyncHandler runSync,
-    IOptions<DemoSeedOptions> options,
-    TimeProvider timeProvider,
-    ILogger<DemoSeeder> logger)
+public sealed partial class DemoSeeder
 {
     public const string DemoConnectionUrl = "https://demo.fake.local";
 
     private static readonly string[] ProjectKeys = ["DEMO", "SMALL"];
 
+    private readonly AppDbContext _db;
+    private readonly IIdentityService _identity;
+    private readonly IBackgroundActor _actor;
+    private readonly ICommandHandler<CreateConnectionCommand, ConnectionDto> _createConnection;
+    private readonly IQueryHandler<ListConnectionProjectsQuery, IReadOnlyList<ConnectionProjectDto>> _listConnectionProjects;
+    private readonly ICommandHandler<CreateProjectCommand, ProjectDto> _createProject;
+    private readonly IProjectRepository _projects;
+    private readonly ISyncRunRepository _runs;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly RunSyncHandler _runSync;
+    private readonly IOptions<DemoSeedOptions> _options;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<DemoSeeder> _logger;
+
+    public DemoSeeder(
+        AppDbContext db,
+        IIdentityService identity,
+        IBackgroundActor actor,
+        ICommandHandler<CreateConnectionCommand, ConnectionDto> createConnection,
+        IQueryHandler<ListConnectionProjectsQuery, IReadOnlyList<ConnectionProjectDto>> listConnectionProjects,
+        ICommandHandler<CreateProjectCommand, ProjectDto> createProject,
+        IProjectRepository projects,
+        ISyncRunRepository runs,
+        IUnitOfWork unitOfWork,
+        RunSyncHandler runSync,
+        IOptions<DemoSeedOptions> options,
+        TimeProvider timeProvider,
+        ILogger<DemoSeeder> logger)
+    {
+        _db = db;
+        _identity = identity;
+        _actor = actor;
+        _createConnection = createConnection;
+        _listConnectionProjects = listConnectionProjects;
+        _createProject = createProject;
+        _projects = projects;
+        _runs = runs;
+        _unitOfWork = unitOfWork;
+        _runSync = runSync;
+        _options = options;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
+
     public async Task RunAsync(CancellationToken ct)
     {
-        var settings = options.Value;
+        var settings = _options.Value;
         if (string.IsNullOrEmpty(settings.Password))
         {
             throw new InvalidOperationException("Seed:Password must be set when Seed:Demo is true, and it has no default. With docker compose put SEED_PASSWORD=<password> into the .env file (see .env.example); "
@@ -79,10 +108,10 @@ public sealed partial class DemoSeeder(
         var leadId = await EnsureUserAsync(settings.LeadEmail, "Demo Team Lead", settings.Password, ct);
         var developerId = await EnsureUserAsync(settings.DevEmail, "Demo Developer", settings.Password, ct);
 
-        using (actor.Impersonate(leadId))
+        using (_actor.Impersonate(leadId))
         {
             var connectionId = await EnsureConnectionAsync(leadId, ct);
-            var available = Unwrap(await listConnectionProjects.HandleAsync(new ListConnectionProjectsQuery(connectionId, null), ct));
+            var available = Unwrap(await _listConnectionProjects.HandleAsync(new ListConnectionProjectsQuery(connectionId, null), ct));
 
             foreach (var key in ProjectKeys)
             {
@@ -96,7 +125,7 @@ public sealed partial class DemoSeeder(
     private async Task<Guid> EnsureUserAsync(string email, string displayName, string password, CancellationToken ct)
     {
         var normalized = email.ToUpperInvariant();
-        var existing = await db.Users.AsNoTracking()
+        var existing = await _db.Users.AsNoTracking()
             .Where(user => user.NormalizedEmail == normalized)
             .Select(user => (Guid?)user.Id)
             .FirstOrDefaultAsync(ct);
@@ -105,20 +134,20 @@ public sealed partial class DemoSeeder(
             return id;
         }
 
-        var created = await identity.CreateUserAsync(email, password, displayName, ct);
+        var created = await _identity.CreateUserAsync(email, password, displayName, ct);
         if (created.IsFailure)
         {
             throw new InvalidOperationException($"The demo user {email} could not be created: {created.Error!.Code}.");
         }
 
-        LogUserCreated(logger, email);
+        LogUserCreated(_logger, email);
         return created.Value.Id;
     }
 
     private async Task<Guid> EnsureConnectionAsync(Guid leadId, CancellationToken ct)
     {
         var baseUrl = TrackerConnection.NormalizeBaseUrl(DemoConnectionUrl);
-        var existing = await db.TrackerConnections.AsNoTracking()
+        var existing = await _db.TrackerConnections.AsNoTracking()
             .Where(connection => connection.OwnerUserId == leadId && connection.Type == TrackerType.Fake && connection.BaseUrl == baseUrl)
             .Select(connection => (Guid?)connection.Id)
             .FirstOrDefaultAsync(ct);
@@ -127,7 +156,7 @@ public sealed partial class DemoSeeder(
             return id;
         }
 
-        var created = Unwrap(await createConnection.HandleAsync(
+        var created = Unwrap(await _createConnection.HandleAsync(
             new CreateConnectionCommand(TrackerType.Fake, "Demo tracker", DemoConnectionUrl, AuthMode.None, null),
             ct));
         return created.Id;
@@ -135,7 +164,7 @@ public sealed partial class DemoSeeder(
 
     private async Task EnsureProjectAsync(Guid connectionId, ConnectionProjectDto external, Guid leadId, Guid developerId, CancellationToken ct)
     {
-        var existing = await db.Projects.AsNoTracking()
+        var existing = await _db.Projects.AsNoTracking()
             .Where(project => project.ConnectionId == connectionId && project.ExternalKey == external.Key)
             .Select(project => new { project.Id, project.LastFullSyncAt })
             .FirstOrDefaultAsync(ct);
@@ -143,8 +172,7 @@ public sealed partial class DemoSeeder(
         Guid projectId;
         if (existing is null)
         {
-            projectId = Unwrap(await createProject.HandleAsync(new CreateProjectCommand(connectionId, external.ExternalId), ct)).Id;
-            await ConfirmWorkflowRolesAsync(projectId, ct);
+            projectId = Unwrap(await _createProject.HandleAsync(new CreateProjectCommand(connectionId, external.ExternalId), ct)).Id;
         }
         else
         {
@@ -161,28 +189,15 @@ public sealed partial class DemoSeeder(
         await ImportAsync(projectId, leadId, external.Key, ct);
     }
 
-    // The team lead confirms the roles the system suggested for the statuses of the workflow. The historical status "In Testing" is
-    // not in the workflow, does not exist yet and stays unconfirmed on purpose: the data quality report warns about it.
-    private async Task ConfirmWorkflowRolesAsync(Guid projectId, CancellationToken ct)
-    {
-        var statuses = Unwrap(await listStatuses.HandleAsync(new ListProjectStatusesQuery(projectId), ct));
-        var changes = statuses
-            .Where(status => status.InWorkflow)
-            .Select(status => new StatusRoleChange(status.Id, status.SuggestedRole))
-            .ToArray();
-
-        Unwrap(await updateStatusMapping.HandleAsync(new UpdateStatusMappingCommand(projectId, changes), ct));
-    }
-
     private async Task EnsureDeveloperAsync(Guid projectId, Guid developerId, Guid leadId, CancellationToken ct)
     {
-        var added = await unitOfWork.ExecuteAsync(
+        var added = await _unitOfWork.ExecuteAsync(
             async token =>
             {
-                var project = await projects.GetAsync(projectId, token) ?? throw new InvalidOperationException("The demo project disappeared.");
+                var project = await _projects.GetAsync(projectId, token) ?? throw new InvalidOperationException("The demo project disappeared.");
                 if (project.Members.All(member => member.UserId != developerId))
                 {
-                    project.AddMember(developerId, ProjectRole.Developer, leadId, timeProvider.GetUtcNow());
+                    project.AddMember(developerId, ProjectRole.Developer, leadId, _timeProvider.GetUtcNow());
                 }
 
                 return Result.Success(Unit.Value);
@@ -194,29 +209,29 @@ public sealed partial class DemoSeeder(
     // The first import runs here, synchronously and without Hangfire: when the API starts answering, the data is there.
     private async Task ImportAsync(Guid projectId, Guid leadId, string key, CancellationToken ct)
     {
-        if (await runs.HasActiveAsync(projectId, ct))
+        if (await _runs.HasActiveAsync(projectId, ct))
         {
             return;
         }
 
-        var queued = Unwrap(await unitOfWork.ExecuteAsync(
+        var queued = Unwrap(await _unitOfWork.ExecuteAsync(
             _ =>
             {
-                var run = SyncRun.Queue(projectId, SyncKind.Full, leadId, timeProvider.GetUtcNow());
-                runs.Add(run);
+                var run = SyncRun.Queue(projectId, SyncKind.Full, leadId, _timeProvider.GetUtcNow());
+                _runs.Add(run);
                 return Task.FromResult(Result.Success(run.Id));
             },
             ct));
 
-        await runSync.RunAsync(queued, ct);
+        await _runSync.RunAsync(queued, ct);
 
-        var status = await db.SyncRuns.AsNoTracking().Where(run => run.Id == queued).Select(run => run.Status).SingleAsync(ct);
+        var status = await _db.SyncRuns.AsNoTracking().Where(run => run.Id == queued).Select(run => run.Status).SingleAsync(ct);
         if (status != SyncStatus.Succeeded)
         {
             throw new InvalidOperationException($"The import of the demo project {key} did not succeed ({status}); see the sync run {queued}.");
         }
 
-        LogProjectImported(logger, key);
+        LogProjectImported(_logger, key);
     }
 
     private static T Unwrap<T>(Result<T> result)

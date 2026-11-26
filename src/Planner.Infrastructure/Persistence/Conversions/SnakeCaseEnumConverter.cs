@@ -5,11 +5,16 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Planner.Infrastructure.Persistence.Conversions;
 
 /// <summary>Stores an enum as its <c>snake_case</c> name (text column with a CHECK constraint, see <see cref="EnumColumns"/>).</summary>
-public sealed class SnakeCaseEnumConverter<TEnum>()
-    : ValueConverter<TEnum, string>(
-        value => DatabaseEnums.ToDatabase(value),
+public sealed class SnakeCaseEnumConverter<TEnum>
+    : ValueConverter<TEnum, string>
+    where TEnum : struct, Enum
+{
+    public SnakeCaseEnumConverter()
+        : base(value => DatabaseEnums.ToDatabase(value),
         text => DatabaseEnums.FromDatabase<TEnum>(text))
-    where TEnum : struct, Enum;
+    {
+    }
+}
 
 public static class EnumColumns
 {

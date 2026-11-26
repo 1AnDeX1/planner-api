@@ -8,22 +8,30 @@ namespace Planner.Application.Features.Members;
 public sealed record ListMembersQuery(Guid ProjectId) : IQuery<IReadOnlyList<MemberDto>>;
 
 /// <summary>The members of a project, team leads first, then by name. For team leads only. Names and addresses come from one query.</summary>
-public sealed class ListMembersHandler(
-    IProjectAccess access,
-    IProjectQueries projects,
-    IIdentityService identity) : IQueryHandler<ListMembersQuery, IReadOnlyList<MemberDto>>
+public sealed class ListMembersHandler : IQueryHandler<ListMembersQuery, IReadOnlyList<MemberDto>>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectQueries _projects;
+    private readonly IIdentityService _identity;
+
+    public ListMembersHandler(IProjectAccess access, IProjectQueries projects, IIdentityService identity)
+    {
+        _access = access;
+        _projects = projects;
+        _identity = identity;
+    }
+
     public async Task<Result<IReadOnlyList<MemberDto>>> HandleAsync(ListMembersQuery query, CancellationToken ct)
     {
-        var teamLead = await access.RequireTeamLeadAsync(query.ProjectId, ct);
+        var teamLead = await _access.RequireTeamLeadAsync(query.ProjectId, ct);
         if (teamLead.IsFailure)
         {
             return teamLead.Error!;
         }
 
         // Access was checked, so the project exists; only the members are read (not the aggregate with its statuses).
-        var members = await projects.ListMembersAsync(query.ProjectId, ct);
-        var users = (await identity.ListByIdsAsync([.. members.Select(member => member.UserId)], ct))
+        var members = await _projects.ListMembersAsync(query.ProjectId, ct);
+        var users = (await _identity.ListByIdsAsync([.. members.Select(member => member.UserId)], ct))
             .ToDictionary(user => user.Id);
 
         IReadOnlyList<MemberDto> items =

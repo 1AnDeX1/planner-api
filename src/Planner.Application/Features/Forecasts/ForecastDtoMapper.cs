@@ -8,8 +8,15 @@ namespace Planner.Application.Features.Forecasts;
 /// The one place where a stored forecast becomes its wire shape: creating, recalculating and reading all go through it, so the three
 /// answers for the same revision are the same JSON. Needs the display data (key, name, address) of the issues the forecast mentions.
 /// </summary>
-public sealed class ForecastDtoMapper(IIssueQueries issues)
+public sealed class ForecastDtoMapper
 {
+    private readonly IIssueQueries _issues;
+
+    public ForecastDtoMapper(IIssueQueries issues)
+    {
+        _issues = issues;
+    }
+
     public async Task<ForecastDto> MapAsync(Prediction prediction, CancellationToken ct)
     {
         var ids = prediction.Analogs.Select(a => a.AnalogIssueId)
@@ -18,7 +25,7 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
             .ToArray();
         var display = ids.Length == 0
             ? new Dictionary<Guid, IssueDisplay>()
-            : await issues.GetDisplayAsync(prediction.ProjectId, ids, ct);
+            : await _issues.GetDisplayAsync(prediction.ProjectId, ids, ct);
 
         return Map(prediction, display);
     }
@@ -27,6 +34,10 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
     {
         var rows = prediction.Analogs.OrderBy(a => a.Rank).ToArray();
         var ok = prediction.Status == ForecastStatus.Ok;
+        var actualState = ActualAvailability.Evaluate(
+            prediction.LinkedExternalKey is not null,
+            prediction.ActualEffortMinutes is not null,
+            prediction.LinkedIssueId is { } linkedId ? display.GetValueOrDefault(linkedId)?.Actual : null);
 
         return new ForecastDto(
             prediction.Id,
@@ -40,7 +51,6 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
                 prediction.IssueType,
                 prediction.Components,
                 prediction.Labels,
-                prediction.Complexity,
                 prediction.UserEstimateMinutes),
             prediction.Status,
             prediction.P15Minutes,
@@ -48,16 +58,19 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
             prediction.P85Minutes,
             prediction.Source,
             prediction.Confidence,
-            prediction.Z,
             prediction.RiskLevel is { } level && prediction.RiskExceedProbability is { } probability
                 ? new ForecastRiskDto(probability, level)
                 : null,
-            prediction.EffectiveAnalogCount,
-            new ForecastCalibrationDto(prediction.Calibrated, prediction.CalibrationQHat, prediction.CalibrationSampleSize),
-            prediction.Breakdown is { } breakdown ? Map(breakdown) : null,
+            prediction.AnalogCount,
+            prediction.ClusterSize is { } size && prediction.ClusterSimilarity is { } similarity && prediction.ClusterMerged is { } merged
+                ? new ForecastClusterDto(size, similarity, merged)
+                : null,
+            prediction.TextModeUsed is { } used
+                ? new ForecastTextModeDto(prediction.Parameters.TextMode, used, prediction.TextFallback)
+                : null,
             new ForecastModelDto(prediction.Engine, prediction.ModelVersion),
             prediction.AsOf,
-            SimpleEngineNominalCoverage(prediction),
+            Domain.Forecasting.Engines.ClusterForecastEngine.NominalCoverage,
             ok ? [.. rows.Select(row => MapAnalog(row, display))] : [],
             ok ? null : MapAbstain(prediction, rows, display),
             prediction.PreviousResult is { } previous
@@ -72,7 +85,10 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
                 : null,
             prediction.LinkedExternalKey,
             MapLinkedIssue(prediction, display),
-            MapActual(prediction));
+            MapActual(prediction),
+            actualState.Status,
+            actualState.Reason,
+            AnalogSourcesDto.Of(rows.Where(row => ok && !row.ExcludedByUser).Select(row => row.TargetSource)));
     }
 
     // Null until the import has seen the issue (the forecast may be linked to a key the tracker knows and the history does not).
@@ -82,15 +98,9 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
             : null;
 
     private static ForecastActualDto? MapActual(Prediction prediction)
-        => prediction.ActualActiveMinutes is { } minutes && prediction.ActualFilledAt is { } filledAt
+        => prediction.ActualEffortMinutes is { } minutes && prediction.ActualFilledAt is { } filledAt
             ? new ForecastActualDto(minutes, filledAt, prediction.WithinRange, prediction.ActualToP50, prediction.ActualToUserEstimate)
             : null;
-
-    // The nominal coverage is a constant of the engine that made the forecast, and the engine is named in the record.
-    private static double SimpleEngineNominalCoverage(Prediction prediction)
-        => prediction.Engine == Domain.Forecasting.Engines.SimpleForecastEngine.EngineName
-            ? Domain.Forecasting.Engines.SimpleForecastEngine.NominalCoverage
-            : prediction.Parameters.NominalCoverage;
 
     private static AnalogDto MapAnalog(PredictionAnalog row, IReadOnlyDictionary<Guid, IssueDisplay> display)
     {
@@ -102,19 +112,16 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
             shown?.Url ?? string.Empty,
             shown?.IssueType,
             row.Rank,
-            row.Distance,
             row.Similarity,
-            row.Weight,
-            row.ActiveMinutes,
+            row.TargetMinutes,
+            row.TargetSource,
             row.OriginalEstimateMinutes,
             row.CompletedAt,
             row.ExcludedByUser,
             row.ExclusionReason,
             row.ExclusionNote,
             row.AddedManually,
-            row.WeightHint,
-            [.. row.WhySimilar.Select(reason => new WhySimilarDto(reason.Code, reason.Value))],
-            row.Contribution is { } c ? new ContributionDto(c.Type, c.Labels, c.Components, c.Complexity, c.Text) : null);
+            row.WhySimilar is { } why ? new WhySimilarDto(why.Text, why.Labels, why.Area) : null);
     }
 
     private static ForecastAbstainDto MapAbstain(
@@ -123,8 +130,9 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
         IReadOnlyDictionary<Guid, IssueDisplay> display)
         => new(
             prediction.AbstainReason ?? AbstainReason.NoHistory,
-            prediction.UsableIssueCount,
+            prediction.AnalogCount,
             prediction.Parameters.NMin,
+            AnalogSourcesDto.Of(rows.Where(row => row.Kind == AnalogKind.Nearest).Select(row => row.TargetSource)),
             [.. rows.Where(row => row.Kind == AnalogKind.Nearest).Select(row =>
             {
                 var shown = display.GetValueOrDefault(row.AnalogIssueId);
@@ -135,16 +143,8 @@ public sealed class ForecastDtoMapper(IIssueQueries issues)
                     shown?.Url ?? string.Empty,
                     row.Rank,
                     row.Similarity,
-                    row.ActiveMinutes,
+                    row.TargetMinutes,
+                    row.TargetSource,
                     row.CompletedAt);
             })]);
-
-    private static ForecastBreakdownDto Map(ForecastBreakdown breakdown)
-        => new(
-            Map(breakdown.MethodA),
-            breakdown.MethodB is { } methodB ? Map(methodB) : null,
-            breakdown.Kappa,
-            breakdown.TauDays);
-
-    private static ForecastMethodDto Map(MethodEstimate estimate) => new(estimate.P50Minutes, estimate.Sigma, estimate.NEff);
 }

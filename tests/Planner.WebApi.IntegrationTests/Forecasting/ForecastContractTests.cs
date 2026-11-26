@@ -59,11 +59,28 @@ public class ForecastContractTests
         foreach (var name in new[]
                  {
                      "id", "projectId", "revision", "createdAt", "updatedAt", "input", "status", "p15Minutes", "p50Minutes", "p85Minutes",
-                     "source", "confidence", "z", "risk", "effectiveAnalogCount", "calibration", "breakdown", "model", "asOf",
+                     "source", "confidence", "risk", "analogCount", "cluster", "textMode", "model", "asOf",
                      "nominalCoverage", "analogs", "abstain", "previous", "linkedExternalKey",
                  })
         {
             forecast.TryGetProperty(name, out _).ShouldBeTrue($"ForecastDto.{name}");
+        }
+
+        // The method of the earlier engine is gone from the contract.
+        foreach (var name in new[] { "z", "effectiveAnalogCount", "calibration", "breakdown" })
+        {
+            forecast.TryGetProperty(name, out _).ShouldBeFalse($"ForecastDto.{name}");
+        }
+
+        var analog = Root.GetProperty("components").GetProperty("schemas").GetProperty("AnalogDto").GetProperty("properties");
+        foreach (var name in new[] { "similarity", "whySimilar", "targetMinutes", "targetSource", "originalEstimateMinutes", "completedAt", "excluded", "addedManually" })
+        {
+            analog.TryGetProperty(name, out _).ShouldBeTrue($"AnalogDto.{name}");
+        }
+
+        foreach (var name in new[] { "distance", "weight", "hint", "contribution" })
+        {
+            analog.TryGetProperty(name, out _).ShouldBeFalse($"AnalogDto.{name}");
         }
     }
 
@@ -72,7 +89,7 @@ public class ForecastContractTests
     {
         var schemas = Root.GetProperty("components").GetProperty("schemas");
 
-        foreach (var schema in new[] { "AnalogDto", "NearestIssueDto", "IssueDetailsDto", "IssueSearchItemDto", "IssueTimelineItemDto" })
+        foreach (var schema in new[] { "AnalogDto", "NearestIssueDto", "IssueDetailsDto", "IssueSearchItemDto" })
         {
             var names = schemas.GetProperty(schema).GetProperty("properties").EnumerateObject().Select(p => p.Name.ToLowerInvariant());
             names.ShouldNotContain(name => name.Contains("assignee", StringComparison.Ordinal)

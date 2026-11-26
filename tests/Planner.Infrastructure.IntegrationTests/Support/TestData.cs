@@ -10,18 +10,28 @@ using Planner.Infrastructure.Persistence;
 
 namespace Planner.Infrastructure.IntegrationTests.Support;
 
-internal sealed class FakeCurrentUser(Guid? userId = null) : ICurrentUser
+internal sealed class FakeCurrentUser : ICurrentUser
 {
-    public Guid? UserId { get; } = userId;
+    public FakeCurrentUser(Guid? userId = null)
+    {
+        UserId = userId;
+    }
+
+    public Guid? UserId { get; }
 
     public bool IsAuthenticated => UserId is not null;
 
     public Guid RequireUserId() => UserId ?? throw new InvalidOperationException("Not authenticated.");
 }
 
-internal sealed class FakeCorrelation(string? id = "corr-test") : ICorrelationContext
+internal sealed class FakeCorrelation : ICorrelationContext
 {
-    public string? CorrelationId { get; } = id;
+    public FakeCorrelation(string? id = "corr-test")
+    {
+        CorrelationId = id;
+    }
+
+    public string? CorrelationId { get; }
 }
 
 /// <summary>Builders of valid rows. Each test works in its own database, so keys never collide.</summary>

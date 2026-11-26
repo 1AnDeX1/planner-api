@@ -22,7 +22,7 @@ public class IssueFeaturesBuilderTests
         => new(issueType, components ?? [], labels ?? [], summary, description);
 
     private static IssueFeatures Build(CreationSnapshot? snapshot = null, decimal? storyPoints = 4m, ComplexityMapping? mapping = null, int version = 3)
-        => IssueFeaturesBuilder.Build(snapshot ?? Snapshot(), storyPoints, mapping ?? Mapping, version, Now);
+        => IssueFeaturesBuilder.Build(snapshot ?? Snapshot(), new StoryPointsAtCreation(storyPoints, storyPoints is null ? StoryPointsOrigin.None : StoryPointsOrigin.Creation), mapping ?? Mapping, version, Now);
 
     [Fact]
     public void Build_IssueType_IsTrimmedAndLowered()

@@ -15,4 +15,9 @@
     <PackageReference Include="WireMock.Net" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- WireMock.Net brings an old Microsoft.AspNetCore.WebUtilities (a known vulnerability, NU1902); the shared framework supplies the current one instead. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
 </Project>

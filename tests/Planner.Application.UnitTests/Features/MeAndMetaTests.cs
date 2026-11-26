@@ -72,11 +72,12 @@ public class MeAndMetaTests
         result.Error!.Code.ShouldBe("auth.unauthorized");
     }
 
-    private static GetMetaHandler MetaHandler(bool allowRegistration, string engine = "simple", FakeTrackerCatalog? catalog = null)
+    private static GetMetaHandler MetaHandler(bool allowRegistration, string engine = "cluster", FakeTrackerCatalog? catalog = null, bool claudeAvailable = false)
         => new(
             Opts.Auth(allowRegistration),
             Options.Create(new ForecastingOptions { Engine = engine }),
-            catalog ?? FakeTrackerCatalog.Default());
+            catalog ?? FakeTrackerCatalog.Default(),
+            new FakeConceptExtractor { IsConfigured = claudeAvailable });
 
     [Fact]
     public async Task GetMeta_ReturnsVersionEngineCalibrationDefaultsAndTrackers()
@@ -86,7 +87,8 @@ public class MeAndMetaTests
         var meta = result.Value;
         meta.Version.ShouldNotBeNullOrEmpty();
         meta.Version.ShouldNotContain("+");
-        meta.Engine.ShouldBe("simple");
+        meta.Engine.ShouldBe("cluster");
+        meta.AvailableTextModes.ShouldBe(["words"]);
         meta.Calibration.Enabled.ShouldBeFalse();
         meta.ForecastParameterDefaults.ShouldBe(ForecastParameters.Default);
         meta.Trackers.Count.ShouldBe(2);
@@ -100,6 +102,13 @@ public class MeAndMetaTests
         var result = await MetaHandler(allowRegistration).HandleAsync(new GetMetaQuery(), CancellationToken.None);
 
         result.Value.RegistrationEnabled.ShouldBe(allowRegistration);
+    }
+
+    [Fact]
+    public async Task GetMeta_AvailableTextModes_IncludeClaudeOnlyWhenAKeyIsConfigured()
+    {
+        (await MetaHandler(allowRegistration: false, claudeAvailable: true).HandleAsync(new GetMetaQuery(), CancellationToken.None)).Value.AvailableTextModes.ShouldBe(["words", "claude"]);
+        (await MetaHandler(allowRegistration: false, claudeAvailable: false).HandleAsync(new GetMetaQuery(), CancellationToken.None)).Value.AvailableTextModes.ShouldBe(["words"]);
     }
 
     [Fact]

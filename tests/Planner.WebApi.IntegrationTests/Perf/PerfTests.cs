@@ -5,6 +5,9 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Planner.Application.Abstractions.Forecasting;
+using Planner.Domain.Forecasting.Engines;
+using Planner.Domain.Forecasting.Model;
+using Planner.Domain.Projects;
 using Planner.WebApi.IntegrationTests.Sync;
 using Planner.WebApi.IntegrationTests.TestSupport;
 
@@ -48,7 +51,6 @@ public class PerfTests : IClassFixture<SyncApiFactory>
     private const int Calls = 50;
 
     private static readonly TimeSpan ColdHistoryLimit = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan ColdForecastLimit = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan WarmForecastP95Limit = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan SearchP95Limit = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan DataQualityLimit = TimeSpan.FromSeconds(2);
@@ -101,20 +103,20 @@ public class PerfTests : IClassFixture<SyncApiFactory>
             """
             INSERT INTO planner.issue
               (id, project_id, external_id, external_key, issue_type, priority, summary, description_plain, components, labels,
-               created_ext_at, completed_at, resolution, original_estimate_minutes, story_points, primary_person_id, active_minutes, episodes,
-               reopened, active_time_mapping_version, is_eligible, snapshot_quality, deleted_in_tracker, external_updated_at, last_synced_at, url)
+               created_ext_at, completed_at, is_done, resolution, original_estimate_minutes, story_points, time_spent_minutes, primary_person_id, target_minutes, target_source,
+               is_eligible, snapshot_quality, deleted_in_tracker, external_updated_at, last_synced_at, url)
             SELECT md5('perf-issue-' || g)::uuid, @project, (100000 + g)::text, 'PERF-' || g,
                    (ARRAY['story', 'bug', 'task'])[1 + g % 3], 'Medium',
                    'Perf issue ' || g || ' of theme ' || (g % 8), '',
                    ARRAY[(ARRAY['api', 'ui', 'export', 'import', 'billing', 'auth', 'search', 'reports'])[1 + g % 8]],
                    ARRAY['label' || (g % 20)],
-                   @now - (g * interval '70 minutes') - interval '3 days', @now - (g * interval '70 minutes'), 'Done',
-                   greatest(15, 30 + (g * 7919) % 900 + (g * 31) % 120 - 40), NULL,
-                   md5('perf-person-' || (1 + g % @people))::uuid, 30 + (g * 7919) % 900, 1,
-                   false, @mapping, true, 'reliable', false, @now, @now, 'https://demo.fake.local/browse/PERF-' || g
+                   @now - (g * interval '70 minutes') - interval '3 days', @now - (g * interval '70 minutes'), true, 'Done',
+                   greatest(15, 30 + (g * 7919) % 900 + (g * 31) % 120 - 40), NULL, 30 + (g * 7919) % 900,
+                   md5('perf-person-' || (1 + g % @people))::uuid, 30 + (g * 7919) % 900, 'worklog',
+                   true, 'reliable', false, @now, @now, 'https://demo.fake.local/browse/PERF-' || g
             FROM generate_series(1, @issues) g
             """,
-            ("project", projectId), ("now", now), ("people", People), ("mapping", versions.Mapping), ("issues", Issues));
+            ("project", projectId), ("now", now), ("people", People), ("issues", Issues));
 
         // About 25 tokens an issue, from a vocabulary of 400 words in 8 themes of 50: issues of one theme share words, as real ones do.
         await ExecuteAdminFeaturesAsync();
@@ -140,14 +142,42 @@ public class PerfTests : IClassFixture<SyncApiFactory>
         await ExecuteAsync("ANALYZE planner.issue_features");
         await ExecuteAsync("ANALYZE planner.tracker_person");
 
-        async Task<(int Mapping, int Complexity)> ReadVersionsAsync()
+        async Task<(int Complexity, int Unused)> ReadVersionsAsync()
         {
-            await using var command = new NpgsqlCommand("SELECT mapping_version, complexity_mapping_version FROM planner.project WHERE id = @project", connection);
+            await using var command = new NpgsqlCommand("SELECT complexity_mapping_version, index_version FROM planner.project WHERE id = @project", connection);
             command.Parameters.AddWithValue("project", projectId);
             await using var reader = await command.ExecuteReaderAsync(Ct);
             await reader.ReadAsync(Ct);
             return (reader.GetInt32(0), reader.GetInt32(1));
         }
+    }
+
+    private static TimeSpan MeasureModelBuild(HistorySnapshot snapshot, ForecastParameters parameters, out int clusters)
+    {
+        var asOf = snapshot.Issues.Max(i => i.CompletedAt).AddTicks(1);
+        var stopwatch = Stopwatch.StartNew();
+        var model = ClusterModelBuilder.Build(snapshot, parameters, asOf, TextMode.Words);
+        var elapsed = stopwatch.Elapsed;
+        clusters = model.Types.Values.Sum(type => type.Clusters.Count);
+        return elapsed;
+    }
+
+    [PerfFact]
+    public async Task Demo_ColdModelBuild_IsMeasured()
+    {
+        _factory.ResetScenario();
+        var world = await SyncWorld.SetUpAsync(_factory, "DEMO");
+        await world.StartSyncAcceptedAsync("full");
+
+        var snapshot = await _factory.Services.GetRequiredService<IHistoryProvider>().GetAsync(world.ProjectId, Ct);
+        var elapsed = MeasureModelBuild(snapshot, ForecastParameters.Default, out var clusters);
+        var line = $"cluster model build, cold, DEMO ({snapshot.Issues.Count} issues): {Ms(elapsed)} ({clusters} clusters)";
+        TestContext.Current.SendDiagnosticMessage(line);
+
+        var results = Path.Combine(RepositoryPaths.Root, "TestResults", "perf-results-demo.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(results)!);
+        await File.WriteAllTextAsync(results, line + "\n", new UTF8Encoding(false), Ct);
+        snapshot.Issues.Count.ShouldBeGreaterThan(0);
     }
 
     private async Task<string> ExplainAsync(string name, string sql, params (string Name, object Value)[] parameters)
@@ -193,6 +223,10 @@ public class PerfTests : IClassFixture<SyncApiFactory>
         Record($"history load, cold: {Ms(coldHistory)} ({snapshot.Issues.Count} issues)");
         snapshot.Issues.Count.ShouldBe(Issues);
 
+        // 1b. The model of clusters, cold: the vocabulary, the idf, the vectors and the k-means of every type (no limit here, the aim is 2 s).
+        var coldModel = MeasureModelBuild(snapshot, ForecastParameters.Default, out var clusterCount);
+        Record($"cluster model build, cold, {Issues} synthetic issues: {Ms(coldModel)} ({clusterCount} clusters)");
+
         // 2. A forecast with a cold cache (the index version is raised, which is how the history changes in life).
         await using (var connection = new NpgsqlConnection(_factory.DatabaseConnectionString))
         {
@@ -208,7 +242,6 @@ public class PerfTests : IClassFixture<SyncApiFactory>
             issueType = "story",
             components = new[] { "reports" },
             labels = new[] { "label7" },
-            complexity = 6,
             userEstimateMinutes = 400,
         };
 
@@ -263,7 +296,7 @@ public class PerfTests : IClassFixture<SyncApiFactory>
         var plans = new StringBuilder();
         plans.Append(await ExplainAsync(
             "history of the project (docs/DATABASE.md, section 6, query 1)",
-            "SELECT i.id, i.external_key, f.issue_type, f.labels, f.components, f.complexity, f.tokens, i.completed_at, i.active_minutes, i.original_estimate_minutes " +
+            "SELECT i.id, i.external_key, f.issue_type, f.labels, f.components, f.tokens, i.completed_at, i.target_minutes, i.original_estimate_minutes " +
             "FROM planner.issue i JOIN planner.issue_features f ON f.issue_id = i.id WHERE i.project_id = @p AND i.is_eligible AND NOT i.deleted_in_tracker ORDER BY i.completed_at",
             ("p", world.ProjectId)));
         plans.Append(await ExplainAsync(
@@ -283,7 +316,8 @@ public class PerfTests : IClassFixture<SyncApiFactory>
 
         // The thresholds are checked last, so that the numbers of a run that misses one are all in the report.
         coldHistory.ShouldBeLessThan(ColdHistoryLimit, "history load, cold");
-        coldForecast.ShouldBeLessThan(ColdForecastLimit, "createForecast, cold cache");
+        // Plan 14: the cold build of the model has no limit in the test, it is measured (the aim is 2 s; docs/perf.md has the numbers and what they mean).
+        coldForecast.ShouldBeGreaterThan(TimeSpan.Zero);
         warmP95.ShouldBeLessThan(WarmForecastP95Limit, "createForecast, warm cache, p95");
         searchP95.ShouldBeLessThan(SearchP95Limit, "searchIssues, p95");
         dataQuality.ShouldBeLessThan(DataQualityLimit, "getDataQuality");

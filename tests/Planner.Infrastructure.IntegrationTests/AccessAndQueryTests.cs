@@ -7,11 +7,18 @@ using Planner.Infrastructure.Persistence.Queries;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
-public class AccessAndQueryTests(PostgresFixture postgres)
+public class AccessAndQueryTests
 {
+    private readonly PostgresFixture _postgres;
+
+    public AccessAndQueryTests(PostgresFixture postgres)
+    {
+        _postgres = postgres;
+    }
+
     private async Task<(string ConnectionString, Guid ProjectId, Guid LeadId, Guid DeveloperId, Guid OutsiderId)> SeedAsync()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
         var (leadId, _, project) = await TestData.AddProjectAsync(db);
         var developerId = await TestData.AddUserAsync(db);
@@ -78,7 +85,7 @@ public class AccessAndQueryTests(PostgresFixture postgres)
     [DockerFact]
     public async Task MeQueries_ReturnsMembershipsByNameWithRoles()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         Guid userId;
         await using (var db = PostgresFixture.CreateContext(connectionString))
         {
@@ -108,7 +115,7 @@ public class AccessAndQueryTests(PostgresFixture postgres)
     [DockerFact]
     public async Task MeQueries_ExcludesArchivedProjects_AndReturnsEmptyForNewUsers()
     {
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var connectionString = await _postgres.CreateDatabaseAsync();
         Guid userId;
         Guid newcomer;
         await using (var db = PostgresFixture.CreateContext(connectionString))

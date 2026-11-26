@@ -16,14 +16,23 @@ public sealed class LoginValidator : AbstractValidator<LoginCommand>
     }
 }
 
-public sealed class LoginHandler(IIdentityService identity, ITokenService tokens) : ICommandHandler<LoginCommand, AuthResult>
+public sealed class LoginHandler : ICommandHandler<LoginCommand, AuthResult>
 {
+    private readonly IIdentityService _identity;
+    private readonly ITokenService _tokens;
+
+    public LoginHandler(IIdentityService identity, ITokenService tokens)
+    {
+        _identity = identity;
+        _tokens = tokens;
+    }
+
     public async Task<Result<AuthResult>> HandleAsync(LoginCommand command, CancellationToken ct)
     {
-        var checkedUser = await identity.CheckPasswordAsync(AuthResults.NormalizeEmail(command.Email), command.Password, ct);
+        var checkedUser = await _identity.CheckPasswordAsync(AuthResults.NormalizeEmail(command.Email), command.Password, ct);
 
         return checkedUser.IsFailure
             ? checkedUser.Error!
-            : await AuthResults.IssueAsync(checkedUser.Value, tokens, ct);
+            : await AuthResults.IssueAsync(checkedUser.Value, _tokens, ct);
     }
 }

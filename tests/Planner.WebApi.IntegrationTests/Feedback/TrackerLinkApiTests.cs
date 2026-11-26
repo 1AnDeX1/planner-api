@@ -8,8 +8,15 @@ namespace Planner.WebApi.IntegrationTests.Feedback;
 
 /// <summary>Plan 10, test 8: "which tracker account is me": picking, claiming, revoking.</summary>
 [Collection(FeedbackTestGroup.Name)]
-public class TrackerLinkApiTests(FeedbackFixture fixture)
+public class TrackerLinkApiTests
 {
+    private readonly FeedbackFixture _fixture;
+
+    public TrackerLinkApiTests(FeedbackFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static string Mine(FeedbackWorld w) => $"/api/v1/me/tracker-links/{w.ProjectId}";
@@ -20,7 +27,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
         => w.SendAsync(user, HttpMethod.Put, Mine(w), new { externalAccountId = accountId });
 
     private async Task<List<(Guid? LinkedUserId, string Account, bool Bot)>> PeopleAsync(FeedbackWorld w)
-        => await fixture.Factory.QueryAsync(async db =>
+        => await _fixture.Factory.QueryAsync(async db =>
         {
             var rows = await db.TrackerPeople.AsNoTracking()
                 .Where(person => db.Projects.Any(project => project.Id == w.ProjectId && project.ConnectionId == person.ConnectionId))
@@ -32,7 +39,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task SearchPickClaim_ADeveloperFindsTheirAccountByNameAndConfirmsIt()
     {
-        var w = await fixture.NewWorldAsync(2);
+        var w = await _fixture.NewWorldAsync(2);
         var dev = w.Developers[0];
 
         using var found = await (await w.SendAsync(dev, HttpMethod.Get, $"{Mine(w)}/candidates?q=Olena")).ExpectAsync(HttpStatusCode.OK);
@@ -62,7 +69,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task SearchOfPeople_HidesBots_AndChecksTheLengthOfTheText()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
 
         using var bots = await (await w.SendAsync(dev, HttpMethod.Get, $"{Mine(w)}/candidates?q=Automation")).ExpectAsync(HttpStatusCode.OK);
@@ -79,7 +86,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task AccountOfAnotherUser_IsTaken_UntilATeamLeadRevokesIt()
     {
-        var w = await fixture.NewWorldAsync(2);
+        var w = await _fixture.NewWorldAsync(2);
         var (first, second) = (w.Developers[0], w.Developers[1]);
         await w.LinkAccountAsync(first, "acc-1");
 
@@ -93,7 +100,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
             json.RootElement.EnumerateArray().Single().EnumerateObject().Select(property => property.Name).Order().ShouldBe(["displayName", "userId"]);
         }
 
-        listed.ShouldNotContain("acc-");
+        System.Text.RegularExpressions.Regex.IsMatch(listed, @"\bacc-\d\b").ShouldBeFalse("an account id (a generated id may end a segment with acc, so whole words are looked for)");
 
         // ... a developer may not look or revoke ...
         await (await w.SendAsync(second, HttpMethod.Get, Project(w))).AssertProblemAsync(HttpStatusCode.Forbidden, "project.team_lead_required");
@@ -110,7 +117,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Bot_CannotBeClaimed()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
         (await PeopleAsync(w)).Single(person => person.Account == "bot-automation").Bot.ShouldBeTrue("the import flags the bot of the demo tracker");
 
@@ -122,7 +129,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task ClaimingAnotherAccount_LetsTheFirstOneGo()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
         await w.LinkAccountAsync(dev, "acc-1");
 
@@ -136,7 +143,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task OwnLink_CanBeDeleted_AndDeletingNothingIsFine()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
         await w.LinkAccountAsync(dev, "acc-3");
 
@@ -149,7 +156,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Stranger_SeesNoProject_Anywhere()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var stranger = await w.World.Client.RegisterAsync();
 
         await (await w.SendAsync(stranger, HttpMethod.Get, $"{Mine(w)}/candidates?q=Olena")).AssertProblemAsync(HttpStatusCode.NotFound, "project.not_found");
@@ -164,7 +171,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Revoke_OfAUserWhoIsNotInTheProject_ChangesNothing()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var other = await w.World.Client.RegisterAsync();
 
         var response = await w.SendAsync(w.Lead, HttpMethod.Delete, $"{Project(w)}/{other.UserId}");
@@ -175,7 +182,7 @@ public class TrackerLinkApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task PutValidation_MissingAndTooLongAccount()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var dev = w.Developers[0];
 
         await (await Put(w, dev, null)).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "externalAccountId", "required");

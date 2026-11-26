@@ -6,10 +6,17 @@ using Planner.Domain.Integrations;
 namespace Planner.Infrastructure.Persistence.Queries;
 
 /// <summary>Read side of the connections: projections only. The encrypted credentials are never selected.</summary>
-public sealed class ConnectionQueries(AppDbContext db) : IConnectionQueries
+public sealed class ConnectionQueries : IConnectionQueries
 {
+    private readonly AppDbContext _db;
+
+    public ConnectionQueries(AppDbContext db)
+    {
+        _db = db;
+    }
+
     public async Task<IReadOnlyList<ConnectionDto>> ListByOwnerAsync(Guid ownerUserId, CancellationToken ct)
-        => await db.TrackerConnections
+        => await _db.TrackerConnections
             .AsNoTracking()
             .Where(connection => connection.OwnerUserId == ownerUserId)
             .OrderBy(connection => connection.DisplayName)
@@ -27,7 +34,7 @@ public sealed class ConnectionQueries(AppDbContext db) : IConnectionQueries
             .ToListAsync(ct);
 
     public async Task<IReadOnlyList<LinkedProjectRef>> ListLinkedProjectsAsync(Guid connectionId, CancellationToken ct)
-        => await db.Projects
+        => await _db.Projects
             .AsNoTracking()
             .Where(project => project.ConnectionId == connectionId)
             .Select(project => new LinkedProjectRef(project.ExternalId, project.ExternalKey))

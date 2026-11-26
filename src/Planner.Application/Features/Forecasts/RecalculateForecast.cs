@@ -4,7 +4,6 @@ using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Abstractions.Security;
 using Planner.Application.Common;
 using Planner.Domain.Auditing;
-using Planner.Domain.Forecasting.Engines;
 using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Predictions;
 
@@ -14,9 +13,6 @@ namespace Planner.Application.Features.Forecasts;
 /// <param name="Note">Private to the author: never written to the audit log. At most 500 characters.</param>
 public sealed record ExcludedAnalogInput(Guid IssueId, string? Reason, string? Note);
 
-/// <param name="Hint"><c>less</c>, <c>normal</c> or <c>more</c>.</param>
-public sealed record WeightHintInput(Guid IssueId, string? Hint);
-
 /// <summary>
 /// The <b>complete</b> state of the user's actions on a forecast: a missing list is an empty one, a missing estimate means "no estimate".
 /// </summary>
@@ -24,7 +20,6 @@ public sealed record RecalculateForecastCommand(
     Guid ProjectId,
     Guid ForecastId,
     IReadOnlyList<ExcludedAnalogInput>? Excluded,
-    IReadOnlyList<WeightHintInput>? WeightHints,
     IReadOnlyList<Guid>? Forced,
     int? UserEstimateMinutes) : ICommand<ForecastDto>, INonTransactionalCommand;
 
@@ -43,12 +38,6 @@ public sealed class RecalculateForecastValidator : AbstractValidator<Recalculate
         RuleFor(x => x.Excluded)
             .Must(items => items is null || items.All(item => item?.Note is null || item.Note.Length <= MaxNoteLength))
             .WithErrorCode("too_long");
-
-        RuleFor(x => x.WeightHints).Must(items => items is null || items.Count <= MaxItems).WithErrorCode("too_many");
-        RuleFor(x => x.WeightHints).Must(items => NoDuplicates(items?.Select(item => item?.IssueId))).WithErrorCode("duplicate");
-        RuleFor(x => x.WeightHints)
-            .Must(items => items is null || items.All(item => item is not null && ForecastSupport.TryParseHint(item.Hint, out _)))
-            .WithErrorCode("invalid");
 
         RuleFor(x => x.Forced).Must(items => items is null || items.Count <= MaxItems).WithErrorCode("too_many");
         RuleFor(x => x.Forced).Must(items => NoDuplicates(items?.Select(id => (Guid?)id))).WithErrorCode("duplicate");
@@ -75,22 +64,43 @@ public sealed class RecalculateForecastValidator : AbstractValidator<Recalculate
 /// runs the unit of work itself: that is how a concurrent change of the same forecast is answered with the forecast's own code
 /// (<c>forecast.concurrent_update</c>) and not the general one.
 /// </summary>
-public sealed class RecalculateForecastHandler(
-    IProjectAccess access,
-    IPredictionRepository predictions,
-    IHistoryProvider history,
-    IForecastEngine engine,
-    ForecastDtoMapper mapper,
-    IAuditLog audit,
-    IUnitOfWork unitOfWork,
-    TimeProvider timeProvider) : ICommandHandler<RecalculateForecastCommand, ForecastDto>
+public sealed class RecalculateForecastHandler : ICommandHandler<RecalculateForecastCommand, ForecastDto>
 {
     /// <summary>The audit records of one call: the analog records are cut so that, with <c>prediction.recalculated</c>, there are at most this many.</summary>
     public const int MaxAuditRecords = 50;
 
+    private readonly IProjectAccess _access;
+    private readonly IPredictionRepository _predictions;
+    private readonly IHistoryProvider _history;
+    private readonly ForecastCalculator _calculator;
+    private readonly ForecastDtoMapper _mapper;
+    private readonly IAuditLog _audit;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly TimeProvider _timeProvider;
+
+    public RecalculateForecastHandler(
+        IProjectAccess access,
+        IPredictionRepository predictions,
+        IHistoryProvider history,
+        ForecastCalculator calculator,
+        ForecastDtoMapper mapper,
+        IAuditLog audit,
+        IUnitOfWork unitOfWork,
+        TimeProvider timeProvider)
+    {
+        _access = access;
+        _predictions = predictions;
+        _history = history;
+        _calculator = calculator;
+        _mapper = mapper;
+        _audit = audit;
+        _unitOfWork = unitOfWork;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<ForecastDto>> HandleAsync(RecalculateForecastCommand command, CancellationToken ct)
     {
-        var result = await unitOfWork.ExecuteAsync(token => RecalculateAsync(command, token), ct);
+        var result = await _unitOfWork.ExecuteAsync(token => RecalculateAsync(command, token), ct);
 
         return result.Error is { Code: CommonErrors.ConcurrencyConflictCode }
             ? Error.Conflict(ForecastErrors.ConcurrentUpdateCode)
@@ -99,20 +109,20 @@ public sealed class RecalculateForecastHandler(
 
     private async Task<Result<ForecastDto>> RecalculateAsync(RecalculateForecastCommand command, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(command.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(command.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
         // A forecast of somebody else (a team lead included) is as good as none.
-        var prediction = await predictions.GetOwnedAsync(command.ProjectId, command.ForecastId, member.Value.UserId, track: true, ct);
+        var prediction = await _predictions.GetOwnedAsync(command.ProjectId, command.ForecastId, member.Value.UserId, track: true, ct);
         if (prediction is null)
         {
             return Error.NotFound(ForecastErrors.NotFoundCode);
         }
 
-        var snapshot = await history.GetAsync(command.ProjectId, ct);
+        var snapshot = await _history.GetAsync(command.ProjectId, ct);
 
         // What can count: an issue of the current history that was completed before the forecast's own moment.
         bool InPool(Guid id) => snapshot.Find(id) is { } issue && issue.CompletedAt < prediction.AsOf;
@@ -125,16 +135,23 @@ public sealed class RecalculateForecastHandler(
 
         // Unknown ids (for example of issues deleted since) are ignored without a word.
         var excluded = (command.Excluded ?? []).Where(item => InPool(item.IssueId)).ToList();
-        var hints = (command.WeightHints ?? []).Where(item => InPool(item.IssueId)).ToList();
         var forced = (command.Forced ?? []).ToHashSet();
 
         var excludedIds = excluded.Select(item => item.IssueId).ToHashSet();
-        var hintById = hints.ToDictionary(
-            item => item.IssueId,
-            item => ForecastSupport.TryParseHint(item.Hint, out var hint) ? hint : WeightHint.Normal);
 
+        // The concepts kept with the forecast are used again, and the service is not asked a second time.
         var input = prediction.ToInput() with { UserEstimateMinutes = command.UserEstimateMinutes };
-        var forecast = engine.Run(ForecastSupport.RequestFor(input, prediction.AsOf, excludedIds, hintById, forced), snapshot, prediction.Parameters);
+        var forecast = await _calculator.CalculateAsync(
+            snapshot,
+            input,
+            prediction.Parameters,
+            prediction.AsOf,
+            excludedIds,
+            forced,
+            prediction.Concepts,
+            mayAskTheService: false,
+            prediction.TextFallback,
+            ct);
 
         var exclusions = excluded.ToDictionary(
             item => item.IssueId,
@@ -144,12 +161,12 @@ public sealed class RecalculateForecastHandler(
         var before = PriorState.From(prediction);
         var previousP50 = prediction.P50Minutes;
 
-        prediction.Recalculate(input, snapshot.IndexVersion, forecast, exclusions, Prediction.ToStoredPrecision(timeProvider.GetUtcNow()));
-        await predictions.ReplaceAnalogsAsync(prediction.Id, prediction.Analogs, ct);
+        prediction.Recalculate(input, snapshot.IndexVersion, forecast, exclusions, Prediction.ToStoredPrecision(_timeProvider.GetUtcNow()));
+        await _predictions.ReplaceAnalogsAsync(prediction.Id, prediction.Analogs, ct);
 
-        RecordAudit(prediction, command.ProjectId, before, excluded, hintById, forced, previousP50);
+        RecordAudit(prediction, command.ProjectId, before, excluded, forced, previousP50);
 
-        return await mapper.MapAsync(prediction, ct);
+        return await _mapper.MapAsync(prediction, ct);
     }
 
     private static Error? CheckForced(IReadOnlyList<Guid> forced, HistorySnapshot snapshot, DateTimeOffset asOf)
@@ -178,7 +195,6 @@ public sealed class RecalculateForecastHandler(
         Guid projectId,
         PriorState before,
         IReadOnlyList<ExcludedAnalogInput> excluded,
-        IReadOnlyDictionary<Guid, WeightHint> hints,
         IReadOnlySet<Guid> forced,
         int? previousP50)
     {
@@ -206,20 +222,6 @@ public sealed class RecalculateForecastHandler(
             Add(AuditActions.AnalogIncluded, id, []);
         }
 
-        foreach (var id in before.Hints.Keys.Union(hints.Keys).Order())
-        {
-            var from = before.Hints.GetValueOrDefault(id, WeightHint.Normal);
-            var to = hints.GetValueOrDefault(id, WeightHint.Normal);
-            if (from != to)
-            {
-                Add(AuditActions.AnalogHintChanged, id, new Dictionary<string, object?>
-                {
-                    ["from"] = ForecastSupport.Camel(from),
-                    ["to"] = ForecastSupport.Camel(to),
-                });
-            }
-        }
-
         foreach (var id in forced.Order().Where(id => !before.Forced.Contains(id)))
         {
             Add(AuditActions.AnalogAddedManually, id, []);
@@ -239,16 +241,15 @@ public sealed class RecalculateForecastHandler(
         // The summary of the call always gets in; a flood of analog records does not push it out.
         foreach (var record in records.Take(MaxAuditRecords - 1))
         {
-            audit.Record(record);
+            _audit.Record(record);
         }
 
-        audit.Record(new AuditRecord(AuditActions.PredictionRecalculated, projectId, "prediction", target, recalculated));
+        _audit.Record(new AuditRecord(AuditActions.PredictionRecalculated, projectId, "prediction", target, recalculated));
     }
 
     /// <summary>What the user's actions were before this call, as the stored rows say.</summary>
     private sealed record PriorState(
         IReadOnlySet<Guid> Excluded,
-        IReadOnlyDictionary<Guid, WeightHint> Hints,
         IReadOnlySet<Guid> Forced)
     {
         public static PriorState From(Prediction prediction)
@@ -256,7 +257,6 @@ public sealed class RecalculateForecastHandler(
             var rows = prediction.Analogs.Where(row => row.Kind == AnalogKind.Analog).ToArray();
             return new PriorState(
                 rows.Where(row => row.ExcludedByUser).Select(row => row.AnalogIssueId).ToHashSet(),
-                rows.Where(row => row.WeightHint != WeightHint.Normal).ToDictionary(row => row.AnalogIssueId, row => row.WeightHint),
                 rows.Where(row => row.AddedManually).Select(row => row.AnalogIssueId).ToHashSet());
         }
     }

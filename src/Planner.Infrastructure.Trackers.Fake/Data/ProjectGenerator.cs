@@ -5,9 +5,11 @@ using Planner.Domain.Issues;
 namespace Planner.Infrastructure.Trackers.Fake.Data;
 
 /// <summary>
-/// Generates the issues of one demo project from its own PCG32 stream (model of plan 05, "Модель однієї звичайної задачі").
-/// Every issue draws the same fixed set of random numbers in the same order whatever its category, so that changing the
-/// make-up of a project does not shift the numbers of the other issues. Times are whole minutes in UTC.
+/// Generates the issues of one demo project from its own PCG32 stream (model of plan 05, reworked by plan 13: there are no statuses to
+/// walk through any more). Every issue draws the same fixed set of random numbers in the same order whatever its category, so that changing
+/// the make-up of a project does not shift the numbers of the other issues. Times are whole minutes in UTC.
+/// The generator first draws a hidden "real effort" of the issue (from its type, theme and complexity, as before); a logged time is that effort
+/// itself, an estimate is that effort distorted by a planning error and rounded to a quarter of an hour, so the estimates are usually lower.
 /// </summary>
 internal sealed class ProjectGenerator
 {
@@ -15,6 +17,9 @@ internal sealed class ProjectGenerator
     private const int MaxReviewMinutes = 2 * DayMinutes;
     private const int MinReviewMinutes = 30;
     private const string DefaultResolution = "Done";
+
+    // Calendar minutes that a working minute of effort takes: five working days of nine hours in a seven-day week.
+    private const double CalendarPerWorkingMinute = 3.7;
 
     private static readonly double[] TypeWeights = [0.30, 0.50, 0.20];
     private static readonly double[] ComplexityWeights = [8, 14, 18, 18, 14, 10, 8, 5, 3, 2];
@@ -26,7 +31,6 @@ internal sealed class ProjectGenerator
 
     private readonly FakeProjectSpec _spec;
     private readonly Pcg32 _rng;
-    private readonly WorkClock _clock = new();
     private readonly double[] _themeEffect = new double[Themes.All.Count];
 
     public ProjectGenerator(FakeProjectSpec spec)
@@ -70,30 +74,49 @@ internal sealed class ProjectGenerator
 
     // ---- What to generate
 
-    private sealed record IssuePlan(FakeIssueCategory Category, string Resolution, bool Reopened, bool Historical, bool OpenInProgress);
+    /// <summary>What an issue carries for its target time (the groups of plan 13).</summary>
+    private enum Carries
+    {
+        /// <summary>A logged time and an estimate.</summary>
+        WorklogAndEstimate,
+
+        /// <summary>A logged time only.</summary>
+        WorklogOnly,
+
+        /// <summary>A logged time; an estimate by chance (70 %).</summary>
+        WorklogEstimateByDraw,
+
+        /// <summary>An estimate only: no worklog.</summary>
+        EstimateOnly,
+
+        /// <summary>Neither.</summary>
+        Nothing,
+
+        /// <summary>Not completed: an estimate by chance (70 %), never a worklog.</summary>
+        OpenByDraw,
+    }
+
+    private sealed record IssuePlan(FakeIssueCategory Category, string Resolution, Carries Carries, bool OpenInProgress);
 
     private List<IssuePlan> BuildPlans()
     {
         var plans = new List<IssuePlan>(_spec.Completed + _spec.Open);
 
-        // The reopened and the historical issues are part of the eligible ones and never the same issue.
-        for (var i = 0; i < _spec.Eligible; i++)
-        {
-            var reopened = i < _spec.Reopened;
-            var historical = !reopened && i < _spec.Reopened + _spec.HistoricalStatus;
-            plans.Add(new IssuePlan(FakeIssueCategory.Eligible, DefaultResolution, reopened, historical, false));
-        }
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.Eligible, DefaultResolution, Carries.WorklogAndEstimate, false), _spec.WorklogWithEstimate));
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.Eligible, DefaultResolution, Carries.WorklogOnly, false), _spec.WorklogOnly));
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.Eligible, DefaultResolution, Carries.EstimateOnly, false), _spec.EstimateOnly));
 
         foreach (var excluded in _spec.Excluded)
         {
-            plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.ExcludedResolution, excluded.Resolution, false, false, false), excluded.Count));
+            plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.ExcludedResolution, excluded.Resolution, Carries.WorklogEstimateByDraw, false), excluded.Count));
         }
 
-        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.BelowMinThreshold, DefaultResolution, false, false, false), _spec.BelowMinThreshold));
-        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.NoInWorkTime, DefaultResolution, false, false, false), _spec.NoInWorkTime));
-        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.SnapshotInconsistent, DefaultResolution, false, false, false), _spec.SnapshotInconsistent));
-        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.Open, null!, false, false, true), _spec.OpenInProgress));
-        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.Open, null!, false, false, false), _spec.OpenToDo));
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.BelowMinThreshold, DefaultResolution, Carries.WorklogEstimateByDraw, false), _spec.BelowMinThreshold - _spec.BelowMinEstimateOnly));
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.BelowMinThreshold, DefaultResolution, Carries.EstimateOnly, false), _spec.BelowMinEstimateOnly));
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.NoTarget, DefaultResolution, Carries.Nothing, false), _spec.NoTarget));
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.SnapshotInconsistent, DefaultResolution, Carries.WorklogEstimateByDraw, false), _spec.SnapshotInconsistent));
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.Open, null!, Carries.OpenByDraw, true), _spec.OpenInProgress));
+        plans.AddRange(Enumerable.Repeat(new IssuePlan(FakeIssueCategory.Open, null!, Carries.OpenByDraw, false), _spec.OpenToDo));
         return plans;
     }
 
@@ -124,58 +147,92 @@ internal sealed class ProjectGenerator
         var theme = Themes.All[themeIndex];
         var ukrainian = ukrainianDraw < 0.30;
 
-        // Target active time: ln(hours) = alpha(type) + 0.45 ln(complexity) + theta(theme) + drift + epsilon.
+        // The hidden real effort: ln(hours) = alpha(type) + 0.45 ln(complexity) + theta(theme) + drift + epsilon.
         var drift = (-0.30 * position) + (position > 0.6 ? 0.25 : 0.0);
         var logHours = TypeIntercept[(int)kind] + (0.45 * Math.Log(complexity)) + _themeEffect[themeIndex] + drift + (0.60 * epsilon);
-        var active = plan.Category == FakeIssueCategory.BelowMinThreshold
+        var effort = plan.Category == FakeIssueCategory.BelowMinThreshold
             ? belowMinMinutes
             : Math.Max(20, (int)Math.Round(60.0 * Math.Exp(logHours), MidpointRounding.AwayFromZero));
 
-        var schedule = plan.Category switch
+        // What the issue carries: a logged time is the effort itself, an estimate is the effort with a planning error (usually lower).
+        var plannedEstimate = Math.Max(15, (int)Math.Round(effort * Math.Exp(-0.25 + (0.4 * estimateNoise)) / 15.0, MidpointRounding.AwayFromZero) * 15);
+        var withEstimate = estimateDraw < 0.70;
+        int? timeSpent = plan.Carries switch
         {
-            FakeIssueCategory.Open => ScheduleOpen(plan, path, people, openDraw),
-            FakeIssueCategory.NoInWorkTime => ScheduleWithoutWork(path, people, position),
-            _ => ScheduleCompleted(plan, path, people, active, position),
+            Carries.WorklogAndEstimate or Carries.WorklogOnly or Carries.WorklogEstimateByDraw => effort,
+            _ => null,
+        };
+        int? estimate = plan.Carries switch
+        {
+            Carries.WorklogAndEstimate => plannedEstimate,
+            Carries.WorklogOnly or Carries.Nothing => null,
+            Carries.EstimateOnly => plan.Category == FakeIssueCategory.BelowMinThreshold ? effort : plannedEstimate,
+            _ => withEstimate ? plannedEstimate : null,
         };
 
-        var activeTruth = plan.Category switch
-        {
-            FakeIssueCategory.Open or FakeIssueCategory.NoInWorkTime => 0,
-            _ => active + (plan.Reopened ? path.ReopenWorkMinutes(active) : 0),
-        };
+        // The calendar: the issue is completed at a place of the window, and was created a "lead time" before (a gap, the work, a review).
+        var completed = plan.Category != FakeIssueCategory.Open;
+        var windowMinutes = (int)(FakeDatasetSpec.AnchorDate - FakeDatasetSpec.WindowStart).TotalMinutes;
+        var completion = FakeDatasetSpec.WindowStart.AddMinutes((int)Math.Floor(position * windowMinutes));
+        var lead = plan.Category == FakeIssueCategory.NoTarget
+            ? path.GapMinutes
+            : path.GapMinutes + (int)Math.Round(effort * CalendarPerWorkingMinute, MidpointRounding.AwayFromZero) + path.ReviewMinutes;
 
-        // Story points: a missing value, or one that moves to the next one of the scale when work starts.
+        DateTimeOffset created;
+        DateTimeOffset? assignedAt;
+        if (completed)
+        {
+            created = completion.AddMinutes(-lead);
+            assignedAt = plan.Category == FakeIssueCategory.NoTarget ? null : created.AddMinutes((int)(lead * 0.25));
+        }
+        else if (plan.OpenInProgress)
+        {
+            var start = FakeDatasetSpec.AnchorDate.AddDays(-30).AddMinutes((int)Math.Floor(openDraw * 29 * DayMinutes));
+            assignedAt = start;
+            created = start.AddMinutes(-path.GapMinutes);
+        }
+        else
+        {
+            assignedAt = null;
+            created = FakeDatasetSpec.AnchorDate.AddMinutes(-DayMinutes - (int)Math.Floor(openDraw * 39 * DayMinutes));
+        }
+
+        // Story points: present at creation, or set later (a third of the issues that had none), or never; one that moves to the next of the scale.
         decimal? initialPoints = pointsMissingDraw < 0.15 ? null : PointsOfComplexity[complexity - 1];
-        var pointsChange = initialPoints is not null && pointsChangeDraw < 0.05 && schedule.WorkStart is not null;
-        decimal? currentPoints = pointsChange ? NextOnScale(initialPoints!.Value) : initialPoints;
+        var pointsChange = initialPoints is not null && pointsChangeDraw < 0.05 && assignedAt is not null;
+        var pointsSetLater = initialPoints is null && pointsChangeDraw < 0.33 && assignedAt is not null;
+        decimal? currentPoints = pointsChange ? NextOnScale(initialPoints!.Value) : pointsSetLater ? PointsOfComplexity[complexity - 1] : initialPoints;
+        var storyPointsOrigin = initialPoints is not null ? StoryPointsOrigin.Creation : pointsSetLater ? StoryPointsOrigin.FirstSet : StoryPointsOrigin.None;
 
         var changes = new List<TrackerChange>();
-        foreach (var move in schedule.Moves)
+        DateTimeOffset? reassignment = null;
+        if (assignedAt is { } assigned)
         {
-            changes.Add(new TrackerChange(Utc(move.At), "status", TrackerFields.Status, move.From.ExternalId, move.From.Name, move.To.ExternalId, move.To.Name, move.Author));
-        }
-
-        if (schedule.WorkStart is { } workStart)
-        {
-            changes.Add(new TrackerChange(Utc(workStart), "assignee", TrackerFields.Assignee, null, null, people.Assignee, null, people.Assignee));
-            if (pointsChange)
+            changes.Add(new TrackerChange(Utc(assigned), "assignee", TrackerFields.Assignee, null, null, people.Assignee, null, people.Assignee));
+            if (pointsChange || pointsSetLater)
             {
                 changes.Add(new TrackerChange(
-                    Utc(workStart), "storyPoints", TrackerFields.StoryPoints, null, Format(initialPoints), null, Format(currentPoints), people.Assignee));
+                    Utc(assigned), "storyPoints", TrackerFields.StoryPoints, null, Format(initialPoints), null, Format(currentPoints), people.Assignee));
             }
-        }
 
-        if (schedule.Reassignment is { } reassignment)
-        {
-            changes.Add(new TrackerChange(Utc(reassignment), "assignee", TrackerFields.Assignee, people.Assignee, null, people.NewAssignee, null, people.Reviewer));
+            // The reassignment happens strictly between the assignment and the completion.
+            var end = completed ? completion : FakeDatasetSpec.AnchorDate;
+            var span = (int)(end - assigned).TotalMinutes;
+            if (people.Reassigned && span >= 2)
+            {
+                reassignment = assigned.AddMinutes(1 + (int)(people.ReassignFraction * (span - 1)));
+                changes.Add(new TrackerChange(Utc(reassignment.Value), "assignee", TrackerFields.Assignee, people.Assignee, null, people.NewAssignee, null, people.Reviewer));
+            }
         }
 
         changes = [.. changes.OrderBy(change => change.At)];
 
-        var current = changes.LastOrDefault(change => change.Field == TrackerFields.Status)?.ToId is { } currentId
-            ? StatusById(currentId)
-            : FakeStatuses.ToDo;
-        var lastAt = changes.Count > 0 ? changes[^1].At : Utc(schedule.CreatedAt);
+        var lastAt = changes.Count > 0 ? changes[^1].At : Utc(created);
+        if (completed && Utc(completion) > lastAt)
+        {
+            lastAt = Utc(completion);
+        }
+
         var updatedAt = Min(lastAt.AddMinutes(updatedExtraMinutes), FakeDatasetSpec.AnchorDate.AddMinutes(-1));
 
         var terms = ukrainian ? theme.UkrainianTerms : theme.EnglishTerms;
@@ -189,11 +246,6 @@ internal sealed class ProjectGenerator
             : qualityDraw < 0.98 ? SnapshotQuality.Reconstructed
             : SnapshotQuality.Unknown;
 
-        int? estimate = estimateDraw < 0.70
-            ? Math.Max(15, (int)Math.Round(active * Math.Exp(-0.25 + (0.4 * estimateNoise)) / 15.0, MidpointRounding.AwayFromZero) * 15)
-            : null;
-
-        var completed = plan.Category != FakeIssueCategory.Open;
         var issue = new TrackerIssue(
             ExternalId: string.Empty,
             Key: string.Empty,
@@ -204,23 +256,25 @@ internal sealed class ProjectGenerator
             DescriptionPlain: description,
             Components: components,
             Labels: labels,
-            CreatedAt: Utc(schedule.CreatedAt),
+            CreatedAt: Utc(created),
             UpdatedAt: updatedAt,
+            IsDone: completed,
+            CompletedAt: completed ? Utc(completion) : null,
+            CompletionBeforeCreated: false,
             Resolution: completed ? plan.Resolution : null,
             OriginalEstimateMinutes: estimate,
-            TimeSpentMinutes: null,
+            TimeSpentMinutes: timeSpent,
             StoryPoints: currentPoints,
-            CurrentStatus: current,
-            CurrentStatusCategory: FakeStatuses.CategoryOf(current),
             Snapshot: new CreationSnapshot(kind.ToString(), components, labels, summary, description),
             SnapshotQuality: quality,
-            InitialStatus: FakeStatuses.ToDo,
             InitialAssigneeId: null,
             InitialStoryPoints: initialPoints,
             BotAccountIds: [FakeDatasetSpec.BotAccountId],
             Changes: changes);
 
-        var truth = new FakeIssueTruth(string.Empty, plan.Category, activeTruth, plan.Reopened, plan.Historical, theme.Name, complexity);
+        // The truth is the same chain the system applies, here applied by the generator on the numbers it wrote.
+        var target = TargetTimeResolver.Resolve(timeSpent, estimate);
+        var truth = new FakeIssueTruth(string.Empty, plan.Category, target?.Minutes, target?.Source, storyPointsOrigin, theme.Name, complexity);
         return (issue, truth);
     }
 
@@ -285,9 +339,9 @@ internal sealed class ProjectGenerator
             noiseThemeOffset, noiseTerm, noiseSentence, [.. labelOrder], labelCount);
     }
 
-    // ---- The path through the statuses
+    // ---- The durations of an issue's life
 
-    /// <summary>The random durations of an issue's life; used (or not) according to its category.</summary>
+    /// <summary>The random durations of an issue's life; the generator uses two of them (the gap before the work and the review after it).</summary>
     private sealed record PathDraws(
         double GapDays,
         double SplitDraw,
@@ -301,27 +355,9 @@ internal sealed class ProjectGenerator
         int ReopenReviewMinutes)
     {
         public int GapMinutes => (int)Math.Round(GapDays * DayMinutes, MidpointRounding.AwayFromZero);
-
-        public int BlockMinutes => (int)Math.Round(BlockDays * DayMinutes, MidpointRounding.AwayFromZero);
-
-        public int ReopenGapMinutes => (int)Math.Round(ReopenGapDays * DayMinutes, MidpointRounding.AwayFromZero);
-
-        /// <summary>The second stay in work of a reopened issue: 10-40 % of the first one.</summary>
-        public int ReopenWorkMinutes(int active) => Math.Max(1, (int)Math.Round(active * ReopenRatio, MidpointRounding.AwayFromZero));
-
-        /// <summary>A quarter of the issues is blocked in the middle of the work: the first stay is a share of the total, the second the rest.</summary>
-        public (int First, int Second) Split(int active, bool allowed)
-        {
-            if (!allowed || SplitDraw >= 0.25 || active < 2)
-            {
-                return (active, 0);
-            }
-
-            var first = Math.Clamp((int)Math.Round(active * SplitRatio, MidpointRounding.AwayFromZero), 1, active - 1);
-            return (first, active - first);
-        }
     }
 
+    // All ten numbers are drawn, used or not: the numbers of the issues that follow do not depend on which ones an issue needs.
     private PathDraws DrawPath()
         => new(
             GapDays: 0.5 + (9.5 * _rng.NextDouble()),
@@ -335,10 +371,7 @@ internal sealed class ProjectGenerator
             ReopenRatio: 0.10 + (0.30 * _rng.NextDouble()),
             ReopenReviewMinutes: MinReviewMinutes + _rng.NextInt(MaxReviewMinutes - MinReviewMinutes + 1));
 
-    private sealed record PeopleDraws(string Assignee, bool Reassigned, string NewAssignee, double ReassignFraction, string Reviewer, bool BotReviews)
-    {
-        public string QaAuthor => BotReviews ? FakeDatasetSpec.BotAccountId : Reviewer;
-    }
+    private sealed record PeopleDraws(string Assignee, bool Reassigned, string NewAssignee, double ReassignFraction, string Reviewer, bool BotReviews);
 
     private PeopleDraws DrawPeople()
     {
@@ -355,152 +388,7 @@ internal sealed class ProjectGenerator
         return new PeopleDraws(accounts[assigneeIndex], reassigned, accounts[otherIndex], fraction, reviewer, bot);
     }
 
-    private sealed record Move(DateTimeOffset At, TrackerStatusRef From, TrackerStatusRef To, string Author);
-
-    /// <summary>The times of one issue. <c>WorkStart</c> is the first move to <c>In Progress</c> (null when the work never started).</summary>
-    private sealed record Schedule(DateTimeOffset CreatedAt, IReadOnlyList<Move> Moves, DateTimeOffset? WorkStart, DateTimeOffset? Reassignment, DateTimeOffset? Completion);
-
-    /// <summary>The whole path of a completed issue for a given start of work; a pure function of its arguments.</summary>
-    private Schedule BuildCompletedPath(IssuePlan plan, PathDraws path, PeopleDraws people, int active, DateTimeOffset start)
-    {
-        var (first, second) = path.Split(active, allowed: plan.Category != FakeIssueCategory.BelowMinThreshold);
-        var moves = new List<Move>();
-        var previous = FakeStatuses.ToDo;
-
-        void MoveTo(DateTimeOffset at, TrackerStatusRef to, string author)
-        {
-            moves.Add(new Move(at, previous, to, author));
-            previous = to;
-        }
-
-        MoveTo(start, FakeStatuses.InProgress, people.Assignee);
-        var firstEnd = _clock.AddWorkingMinutes(start, first);
-
-        // The reassignment happens strictly inside the first stay in work.
-        DateTimeOffset? reassignment = null;
-        var span = (int)(firstEnd - start).TotalMinutes;
-        if (people.Reassigned && span >= 2)
-        {
-            reassignment = start.AddMinutes(1 + (int)(people.ReassignFraction * (span - 1)));
-        }
-
-        var holder = reassignment is null ? people.Assignee : people.NewAssignee;
-        DateTimeOffset workEnd;
-        if (second > 0)
-        {
-            MoveTo(firstEnd, FakeStatuses.Blocked, holder);
-            var resumed = firstEnd.AddMinutes(path.BlockMinutes);
-            MoveTo(resumed, FakeStatuses.InProgress, holder);
-            workEnd = _clock.AddWorkingMinutes(resumed, second);
-        }
-        else
-        {
-            workEnd = firstEnd;
-        }
-
-        MoveTo(workEnd, FakeStatuses.CodeReview, holder);
-        var next = workEnd.AddMinutes(path.ReviewMinutes);
-        var checkStatus = plan.Historical ? FakeStatuses.InTesting : path.QaDraw < 0.5 ? FakeStatuses.Qa : null;
-        if (checkStatus is not null)
-        {
-            MoveTo(next, checkStatus, people.QaAuthor);
-            next = next.AddMinutes(path.QaMinutes);
-        }
-
-        MoveTo(next, FakeStatuses.Done, people.Reviewer);
-
-        if (plan.Reopened)
-        {
-            var reopenedAt = next.AddMinutes(path.ReopenGapMinutes);
-            MoveTo(reopenedAt, FakeStatuses.InProgress, people.Reviewer);
-            var reopenedEnd = _clock.AddWorkingMinutes(reopenedAt, path.ReopenWorkMinutes(active));
-            MoveTo(reopenedEnd, FakeStatuses.CodeReview, holder);
-            MoveTo(reopenedEnd.AddMinutes(path.ReopenReviewMinutes), FakeStatuses.Done, people.Reviewer);
-        }
-
-        return new Schedule(start.AddMinutes(-path.GapMinutes), moves, start, reassignment, moves[^1].At);
-    }
-
-    private Schedule ScheduleCompleted(IssuePlan plan, PathDraws path, PeopleDraws people, int active, double position)
-    {
-        var windowMinutes = (int)(FakeDatasetSpec.AnchorDate - FakeDatasetSpec.WindowStart).TotalMinutes;
-        var target = FakeDatasetSpec.WindowStart.AddMinutes((int)Math.Floor(position * windowMinutes));
-
-        // The path takes about the same real time wherever it starts, so measure it once and aim the start so that the work ends at the target.
-        var probe = BuildCompletedPath(plan, path, people, active, SnapToWorkingFive(FakeDatasetSpec.WindowStart));
-        var length = probe.Completion!.Value - probe.WorkStart!.Value;
-
-        var start = SnapToWorkingFive(target - length);
-        var schedule = BuildCompletedPath(plan, path, people, active, start);
-
-        // Completion must fall into the window; the start moves a day at a time (deterministically) until it does.
-        for (var attempt = 0; attempt < 1000; attempt++)
-        {
-            if (schedule.Completion >= FakeDatasetSpec.AnchorDate)
-            {
-                start = EarlierWorkingStart(start);
-            }
-            else if (schedule.Completion < FakeDatasetSpec.WindowStart)
-            {
-                start = SnapToWorkingFive(start.AddDays(1));
-            }
-            else
-            {
-                return schedule;
-            }
-
-            schedule = BuildCompletedPath(plan, path, people, active, start);
-        }
-
-        throw new InvalidOperationException(
-            $"The generated path could not be placed in the completion window: {plan.Category}, active {active} min, target {target:O}, start {start:O}, completion {schedule.Completion:O}, length {length}.");
-    }
-
-    /// <summary>To Do straight to Done: the issue is closed without any work.</summary>
-    private static Schedule ScheduleWithoutWork(PathDraws path, PeopleDraws people, double position)
-    {
-        var windowMinutes = (int)(FakeDatasetSpec.AnchorDate - FakeDatasetSpec.WindowStart).TotalMinutes;
-        var done = FakeDatasetSpec.WindowStart.AddMinutes((int)Math.Floor(position * windowMinutes));
-        var moves = new List<Move> { new(done, FakeStatuses.ToDo, FakeStatuses.Done, people.Reviewer) };
-
-        return new Schedule(done.AddMinutes(-path.GapMinutes), moves, null, null, done);
-    }
-
-    /// <summary>An issue that is not finished: still in To Do, or in work since some time in the last 30 days.</summary>
-    private Schedule ScheduleOpen(IssuePlan plan, PathDraws path, PeopleDraws people, double draw)
-    {
-        if (!plan.OpenInProgress)
-        {
-            var created = FakeDatasetSpec.AnchorDate.AddMinutes(-DayMinutes - (int)Math.Floor(draw * 39 * DayMinutes));
-            return new Schedule(created, [], null, null, null);
-        }
-
-        var start = SnapToWorkingFive(FakeDatasetSpec.AnchorDate.AddDays(-30).AddMinutes((int)Math.Floor(draw * 29 * DayMinutes)));
-        var moves = new List<Move> { new(start, FakeStatuses.ToDo, FakeStatuses.InProgress, people.Assignee) };
-        return new Schedule(start.AddMinutes(-path.GapMinutes), moves, start, null, null);
-    }
-
     // ---- Helpers
-
-    /// <summary>The first working minute at or after the instant that is a multiple of five (minutes of the hour).</summary>
-    private DateTimeOffset SnapToWorkingFive(DateTimeOffset instant)
-    {
-        const long five = 5 * TimeSpan.TicksPerMinute;
-        var ticks = ((instant.UtcTicks + five - 1) / five) * five;
-        return _clock.NextWorkingMinute(new DateTimeOffset(ticks, TimeSpan.Zero));
-    }
-
-    /// <summary>A start of work at least a day earlier; snapping moves forward, so a day back over a weekend must go further to really move.</summary>
-    private DateTimeOffset EarlierWorkingStart(DateTimeOffset start)
-    {
-        var candidate = start.AddDays(-1);
-        while (SnapToWorkingFive(candidate) >= start)
-        {
-            candidate = candidate.AddDays(-1);
-        }
-
-        return SnapToWorkingFive(candidate);
-    }
 
     private static decimal NextOnScale(decimal points)
     {
@@ -513,8 +401,4 @@ internal sealed class ProjectGenerator
     private static DateTimeOffset Utc(DateTimeOffset value) => value.ToUniversalTime();
 
     private static DateTimeOffset Min(DateTimeOffset a, DateTimeOffset b) => a <= b ? a : b;
-
-    private static TrackerStatusRef StatusById(string id)
-        => new[] { FakeStatuses.ToDo, FakeStatuses.InProgress, FakeStatuses.CodeReview, FakeStatuses.Qa, FakeStatuses.Blocked, FakeStatuses.Done, FakeStatuses.InTesting }
-            .Single(status => status.ExternalId == id);
 }

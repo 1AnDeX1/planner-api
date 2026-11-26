@@ -93,7 +93,6 @@ public class OpenApiDocumentTests
     [InlineData("/api/v1/projects/{projectId}/members", "post", "addMember")]
     [InlineData("/api/v1/projects/{projectId}/members/{userId}", "put", "changeMemberRole")]
     [InlineData("/api/v1/projects/{projectId}/members/{userId}", "delete", "removeMember")]
-    [InlineData("/api/v1/projects/{id}/complexity-mapping", "put", "updateComplexityMapping")]
     [InlineData("/api/v1/projects/{id}/forecast-parameters", "get", "getForecastParameters")]
     [InlineData("/api/v1/projects/{id}/forecast-parameters", "patch", "updateForecastParameters")]
     [InlineData("/api/v1/projects/{id}", "delete", "deleteProject")]
@@ -108,7 +107,6 @@ public class OpenApiDocumentTests
 
     [Theory]
     [InlineData("/api/v1/projects/{projectId}/members", "post", "201", true)]
-    [InlineData("/api/v1/projects/{id}/complexity-mapping", "put", "200", true)]
     [InlineData("/api/v1/projects/{id}/forecast-parameters", "get", "200", false)]
     [InlineData("/api/v1/projects/{id}/forecast-parameters", "patch", "200", true)]
     [InlineData("/api/v1/projects/{projectId}/audit", "get", "200", false)]
@@ -134,12 +132,31 @@ public class OpenApiDocumentTests
         delete.GetProperty("responses").TryGetProperty("204", out _).ShouldBeTrue();
         schemas.GetProperty("MemberDto").GetProperty("properties").EnumerateObject().Select(p => p.Name)
             .ShouldBe(["userId", "displayName", "email", "role", "addedAt"], ignoreOrder: true);
-        schemas.GetProperty("ForecastParametersUpdateDto").GetProperty("properties").TryGetProperty("activeInCurrentEngine", out _).ShouldBeTrue();
+        schemas.GetProperty("ForecastParametersUpdateDto").GetProperty("properties").TryGetProperty("alphaText", out _).ShouldBeTrue();
         schemas.GetProperty("ForecastParametersSettingsDto").GetProperty("properties").EnumerateObject().Select(p => p.Name)
-            .ShouldBe(["engine", "parameters", "defaults", "activeInCurrentEngine", "bounds"]);
+            .ShouldBe(["engine", "parameters", "defaults", "bounds", "textMode", "defaultTextMode", "availableTextModes", "textIndex"]);
         schemas.GetProperty("ParameterBoundsDto").GetProperty("properties").EnumerateObject().Select(p => p.Name)
-            .ShouldBe(["min", "max", "minExclusive", "maxExclusive", "nullable", "mustBeLessThan", "mustNotExceed"]);
-        schemas.GetProperty("ComplexityMappingUpdateDto").GetProperty("properties").TryGetProperty("version", out _).ShouldBeTrue();
+            .ShouldBe(["min", "max", "minExclusive", "maxExclusive", "mustBeLessThan"]);
+        schemas.TryGetProperty("ComplexityMappingUpdateDto", out _).ShouldBeFalse("plan 14: the complexity mapping cannot be changed any more");
+    }
+
+    [Fact]
+    public void Contract_ForecastInputOptions_HasTheTypesComponentsAndLabels()
+    {
+        var root = Document.Value.RootElement;
+        var operation = root.GetProperty("paths").GetProperty("/api/v1/projects/{projectId}/forecast-input-options").GetProperty("get");
+        operation.GetProperty("operationId").GetString().ShouldBe("getForecastInputOptions");
+        operation.GetProperty("responses").TryGetProperty("200", out _).ShouldBeTrue();
+        operation.GetProperty("responses").TryGetProperty("404", out _).ShouldBeTrue();
+        operation.GetProperty("responses").TryGetProperty("403", out _).ShouldBeFalse("any member may call it");
+
+        var schemas = root.GetProperty("components").GetProperty("schemas");
+        schemas.GetProperty("ForecastInputOptionsDto").GetProperty("properties").EnumerateObject().Select(p => p.Name)
+            .ShouldBe(["types", "components", "labels"], ignoreOrder: true);
+        schemas.GetProperty("ForecastInputTypeDto").GetProperty("properties").EnumerateObject().Select(p => p.Name)
+            .ShouldBe(["name", "eligibleCount", "forecastable"], ignoreOrder: true);
+        schemas.GetProperty("ForecastInputValueDto").GetProperty("properties").EnumerateObject().Select(p => p.Name)
+            .ShouldBe(["name", "count"], ignoreOrder: true);
     }
 
     [Fact]
@@ -165,11 +182,11 @@ public class OpenApiDocumentTests
     [Fact]
     public void Contract_NumbersAreNumbersNotStrings()
     {
-        var kappa = Document.Value.RootElement.GetProperty("components").GetProperty("schemas")
-            .GetProperty("ForecastParameters").GetProperty("properties").GetProperty("kappa");
+        var alpha = Document.Value.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("ForecastParameters").GetProperty("properties").GetProperty("alphaText");
 
-        kappa.GetProperty("type").ToString().ShouldBe("number");
-        kappa.TryGetProperty("pattern", out _).ShouldBeFalse();
+        alpha.GetProperty("type").ToString().ShouldBe("number");
+        alpha.TryGetProperty("pattern", out _).ShouldBeFalse();
     }
 
     [Fact]

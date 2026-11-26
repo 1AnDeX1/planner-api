@@ -8,13 +8,22 @@ namespace Planner.WebApi.Extensions.Hardening;
 /// Refuses a request whose declared body is larger than the limit of its endpoint (<c>413</c>, code <c>request.too_large</c>) and tells
 /// the server the limit for bodies that declare no length (chunked): reading past it then throws, and the exception handler answers 413 too.
 /// </summary>
-public sealed class RequestBodyLimitMiddleware(RequestDelegate next, IOptions<HttpOptions> options)
+public sealed class RequestBodyLimitMiddleware
 {
     public const string TooLargeCode = "request.too_large";
 
+    private readonly RequestDelegate _next;
+    private readonly IOptions<HttpOptions> _options;
+
+    public RequestBodyLimitMiddleware(RequestDelegate next, IOptions<HttpOptions> options)
+    {
+        _next = next;
+        _options = options;
+    }
+
     public async Task InvokeAsync(HttpContext context)
     {
-        var kilobytes = context.GetEndpoint()?.Metadata.GetMetadata<RequestBodyLimitAttribute>()?.Kilobytes ?? options.Value.MaxRequestBodyKb;
+        var kilobytes = context.GetEndpoint()?.Metadata.GetMetadata<RequestBodyLimitAttribute>()?.Kilobytes ?? _options.Value.MaxRequestBodyKb;
         var limit = Math.Max(1, kilobytes) * 1024L;
 
         if (context.Request.ContentLength > limit)
@@ -29,7 +38,7 @@ public sealed class RequestBodyLimitMiddleware(RequestDelegate next, IOptions<Ht
             feature.MaxRequestBodySize = limit;
         }
 
-        await next(context);
+        await _next(context);
     }
 
     public static Task WriteTooLargeAsync(HttpContext context)

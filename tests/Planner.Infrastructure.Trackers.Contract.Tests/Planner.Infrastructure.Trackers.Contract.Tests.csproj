@@ -7,8 +7,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
-    <PackageReference Include="Microsoft.Extensions.Logging" />
     <PackageReference Include="Shouldly" />
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
@@ -25,6 +23,11 @@
     <ProjectReference Include="..\..\src\Planner.Infrastructure.Trackers.Fake\Planner.Infrastructure.Trackers.Fake.csproj" />
     <ProjectReference Include="..\..\src\Planner.Infrastructure.Trackers.Jira\Planner.Infrastructure.Trackers.Jira.csproj" />
     <ProjectReference Include="..\Planner.Infrastructure.Trackers.Jira.TestSupport\Planner.Infrastructure.Trackers.Jira.TestSupport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- WireMock.Net (through the Jira test support) brings an old Microsoft.AspNetCore.WebUtilities (NU1902); the shared framework supplies the current one. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
 </Project>

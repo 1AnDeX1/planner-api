@@ -33,22 +33,37 @@ public sealed class AddMemberValidator : AbstractValidator<AddMemberCommand>
 /// (an unknown address answers <c>member.user_not_found</c>, which tells a team lead whether an address is registered; ADR 0010).
 /// The audit entry names the user by id, never by address.
 /// </summary>
-public sealed class AddMemberHandler(
-    IProjectAccess access,
-    IProjectRepository projects,
-    IIdentityService identity,
-    IAuditLog audit,
-    TimeProvider timeProvider) : ICommandHandler<AddMemberCommand, MemberDto>
+public sealed class AddMemberHandler : ICommandHandler<AddMemberCommand, MemberDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectRepository _projects;
+    private readonly IIdentityService _identity;
+    private readonly IAuditLog _audit;
+    private readonly TimeProvider _timeProvider;
+
+    public AddMemberHandler(
+        IProjectAccess access,
+        IProjectRepository projects,
+        IIdentityService identity,
+        IAuditLog audit,
+        TimeProvider timeProvider)
+    {
+        _access = access;
+        _projects = projects;
+        _identity = identity;
+        _audit = audit;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<MemberDto>> HandleAsync(AddMemberCommand command, CancellationToken ct)
     {
-        var teamLead = await access.RequireTeamLeadAsync(command.ProjectId, ct);
+        var teamLead = await _access.RequireTeamLeadAsync(command.ProjectId, ct);
         if (teamLead.IsFailure)
         {
             return teamLead.Error!;
         }
 
-        var project = await projects.GetAsync(command.ProjectId, ct);
+        var project = await _projects.GetAsync(command.ProjectId, ct);
         if (project is null)
         {
             return Error.NotFound("project.not_found");
@@ -59,7 +74,7 @@ public sealed class AddMemberHandler(
             return Error.Validation("validation.failed", new Dictionary<string, string[]> { ["role"] = ["invalid"] });
         }
 
-        var user = await identity.FindByEmailAsync(command.Email!.Trim().ToLowerInvariant(), ct);
+        var user = await _identity.FindByEmailAsync(command.Email!.Trim().ToLowerInvariant(), ct);
         if (user is null || !user.IsActive)
         {
             return Error.NotFound(MemberErrors.UserNotFoundCode);
@@ -70,8 +85,8 @@ public sealed class AddMemberHandler(
             return Error.Conflict(MemberErrors.AlreadyExistsCode);
         }
 
-        project.AddMember(user.Id, role, teamLead.Value.UserId, timeProvider.GetUtcNow());
-        audit.Record(new AuditRecord(
+        project.AddMember(user.Id, role, teamLead.Value.UserId, _timeProvider.GetUtcNow());
+        _audit.Record(new AuditRecord(
             AuditActions.MemberAdded,
             project.Id,
             "user",

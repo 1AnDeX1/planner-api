@@ -8,21 +8,28 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary>Plan 09, test 12: disconnecting a project deletes everything stored for it, and nothing else.</summary>
 [Collection(AdminTestGroup.Name)]
-public class DeleteProjectApiTests(AdminFixture fixture)
+public class DeleteProjectApiTests
 {
+    private readonly AdminFixture _fixture;
+
+    public DeleteProjectApiTests(AdminFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [DockerFact]
     public async Task DeleteProject_RemovesEveryRowOfTheProject_AndNothingOfAnyoneElse()
     {
-        var factory = fixture.Factory;
+        var factory = _fixture.Factory;
         var world = await AdminSupport.ImportedAsync(factory, "SMALL");
         var untouched = await AdminSupport.ImportedAsync(factory, "SMALL");
         var dev = await AdminSupport.AddMemberAsync(world, "developer");
 
         // A forecast with analogs (the history of SMALL is too thin: the nearest issues are stored) and a few runs.
         (await AdminSupport.CreateForecastAsync(world, dev.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.Created);
-        (await world.SendAsync(HttpMethod.Put, "/complexity-mapping", new { rules = new[] { new { from = 0, to = 13, level = 5 } } })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nCl = 12 })).StatusCode.ShouldBe(HttpStatusCode.OK);
 
         var before = await AdminSupport.RowCountsAsync(factory, world.ProjectId);
         var untouchedBefore = await AdminSupport.RowCountsAsync(factory, untouched.ProjectId);
@@ -102,7 +109,7 @@ public class DeleteProjectApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task DeleteProject_AStrangerCannotDelete_AndTheProjectStays()
     {
-        var factory = fixture.Factory;
+        var factory = _fixture.Factory;
         var world = await SyncWorld.SetUpAsync(factory, "SMALL");
         var stranger = await world.Client.RegisterAsync();
 

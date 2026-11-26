@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Planner.Application.Abstractions.Forecasting;
 using Planner.Application.Abstractions.Jobs;
 using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Abstractions.Trackers.Models;
@@ -39,27 +40,21 @@ public sealed class MutableFakeDataSource : IFakeDataSource
     public TrackerIssue Find(string projectKey, string issueKey)
         => _projects.Single(project => project.Key == projectKey).Issues.Single(issue => issue.Key == issueKey);
 
-    /// <summary>Moves a completed issue back to "In Progress" at <paramref name="at"/>.</summary>
+    /// <summary>Takes a completed issue back to work at <paramref name="at"/> (not done any more).</summary>
     public void Reopen(string projectKey, string issueKey, DateTimeOffset at)
-        => Replace(projectKey, issueKey, issue => issue with
-        {
-            CurrentStatus = new TrackerStatusRef("2", "In Progress"),
-            CurrentStatusCategory = TrackerCategory.InProgress,
-            Resolution = null,
-            UpdatedAt = at,
-            Changes = [.. issue.Changes, new TrackerChange(at, "status", TrackerFields.Status, "6", "Done", "2", "In Progress", "acc-1")],
-        });
+        => Replace(projectKey, issueKey, issue => issue with { IsDone = false, CompletedAt = null, Resolution = null, UpdatedAt = at });
 
-    /// <summary>Moves an open issue to "Done" at <paramref name="at"/>: the status chain stays whole and the issue counts as updated then.</summary>
+    /// <summary>Completes an open issue at <paramref name="at"/>: it counts as updated then.</summary>
     public void Complete(string projectKey, string issueKey, DateTimeOffset at)
-        => Replace(projectKey, issueKey, issue => issue with
-        {
-            CurrentStatus = new TrackerStatusRef("6", "Done"),
-            CurrentStatusCategory = TrackerCategory.Done,
-            Resolution = "Done",
-            UpdatedAt = at,
-            Changes = [.. issue.Changes, new TrackerChange(at, "status", TrackerFields.Status, issue.CurrentStatus.ExternalId, issue.CurrentStatus.Name, "6", "Done", "acc-1")],
-        });
+        => Replace(projectKey, issueKey, issue => issue with { IsDone = true, CompletedAt = at, Resolution = "Done", UpdatedAt = at });
+
+    /// <summary>Sets (or clears) the logged time of an issue; it counts as updated at <paramref name="at"/>.</summary>
+    public void WithTimeSpent(string projectKey, string issueKey, int? minutes, DateTimeOffset at)
+        => Replace(projectKey, issueKey, issue => issue with { TimeSpentMinutes = minutes, UpdatedAt = at });
+
+    /// <summary>Sets (or clears) the original estimate of an issue; it counts as updated at <paramref name="at"/>.</summary>
+    public void WithEstimate(string projectKey, string issueKey, int? minutes, DateTimeOffset at)
+        => Replace(projectKey, issueKey, issue => issue with { OriginalEstimateMinutes = minutes, UpdatedAt = at });
 
     public void Remove(string projectKey, string issueKey)
         => Edit(projectKey, issues => [.. issues.Where(issue => issue.Key != issueKey)]);
@@ -70,12 +65,10 @@ public sealed class MutableFakeDataSource : IFakeDataSource
     public void Replace(string projectKey, string issueKey, Func<TrackerIssue, TrackerIssue> change)
         => Edit(projectKey, issues => [.. issues.Select(issue => issue.Key == issueKey ? change(issue) : issue)]);
 
-    /// <summary>A completed issue with the plain path To Do, In Progress, Done, last updated at <paramref name="updatedAt"/>.</summary>
-    public static TrackerIssue Completed(string projectKey, int number, DateTimeOffset updatedAt)
+    /// <summary>A completed issue (done an hour before <paramref name="updatedAt"/>) with a worklog of 120 minutes and an estimate of 90.</summary>
+    public static TrackerIssue Completed(string projectKey, int number, DateTimeOffset updatedAt, int? timeSpentMinutes = 120, int? estimateMinutes = 90)
     {
         var created = updatedAt.AddDays(-3);
-        var started = created.AddDays(1);
-        var done = updatedAt.AddHours(-1);
 
         return new TrackerIssue(
             ExternalId: (30000 + number).ToString(CultureInfo.InvariantCulture),
@@ -89,23 +82,19 @@ public sealed class MutableFakeDataSource : IFakeDataSource
             Labels: ["test"],
             CreatedAt: created,
             UpdatedAt: updatedAt,
+            IsDone: true,
+            CompletedAt: updatedAt.AddHours(-1),
+            CompletionBeforeCreated: false,
             Resolution: "Done",
-            OriginalEstimateMinutes: null,
-            TimeSpentMinutes: null,
+            OriginalEstimateMinutes: estimateMinutes,
+            TimeSpentMinutes: timeSpentMinutes,
             StoryPoints: null,
-            CurrentStatus: new TrackerStatusRef("6", "Done"),
-            CurrentStatusCategory: TrackerCategory.Done,
             Snapshot: new CreationSnapshot("Task", ["api"], ["test"], $"Task number {number}", "A hand-made issue."),
             SnapshotQuality: SnapshotQuality.Reliable,
-            InitialStatus: new TrackerStatusRef("1", "To Do"),
             InitialAssigneeId: null,
             InitialStoryPoints: null,
             BotAccountIds: ["bot-automation"],
-            Changes:
-            [
-                new TrackerChange(started, "status", TrackerFields.Status, "1", "To Do", "2", "In Progress", "acc-1"),
-                new TrackerChange(done, "status", TrackerFields.Status, "2", "In Progress", "6", "Done", "acc-1"),
-            ]);
+            Changes: []);
     }
 
     private void Edit(string projectKey, Func<IReadOnlyList<TrackerIssue>, IReadOnlyList<TrackerIssue>> change)
@@ -113,11 +102,16 @@ public sealed class MutableFakeDataSource : IFakeDataSource
 }
 
 /// <summary>Counts every call to the tracker: a recomputation must not make any.</summary>
-public sealed class CountingTrackerAdapter(FakeTrackerAdapter inner) : ITrackerAdapter
+public sealed class CountingTrackerAdapter : ITrackerAdapter
 {
+    public CountingTrackerAdapter(FakeTrackerAdapter inner)
+    {
+        Inner = inner;
+    }
+
     private int _calls;
 
-    public FakeTrackerAdapter Inner { get; } = inner;
+    public FakeTrackerAdapter Inner { get; }
 
     public int Calls => Volatile.Read(ref _calls);
 
@@ -139,11 +133,6 @@ public sealed class CountingTrackerAdapter(FakeTrackerAdapter inner) : ITrackerA
         return Inner.ListProjectsAsync(connection, ct);
     }
 
-    public Task<Result<IReadOnlyList<TrackerStatus>>> ListStatusesAsync(ConnectionInfo connection, string projectKey, CancellationToken ct)
-    {
-        Count();
-        return Inner.ListStatusesAsync(connection, projectKey, ct);
-    }
 
     public Task<Result<TrackerIdPage>> ListCompletedIssueIdsAsync(
         ConnectionInfo connection, string projectKey, DateTimeOffset? updatedSince, string? pageToken, CancellationToken ct)
@@ -183,8 +172,15 @@ public sealed class CountingTrackerAdapter(FakeTrackerAdapter inner) : ITrackerA
 /// that starts a run returns after the run has ended. Manual: jobs wait until <see cref="RunPendingAsync"/>, which is how a test
 /// sees a run that is still active.
 /// </summary>
-public sealed class TestJobScheduler(Func<IServiceScopeFactory> scopes) : IJobScheduler
+public sealed class TestJobScheduler : IJobScheduler
 {
+    private readonly Func<IServiceScopeFactory> _scopes;
+
+    public TestJobScheduler(Func<IServiceScopeFactory> scopes)
+    {
+        _scopes = scopes;
+    }
+
     private readonly object _gate = new();
     private readonly List<Guid> _pending = [];
     private int _counter;
@@ -236,8 +232,33 @@ public sealed class TestJobScheduler(Func<IServiceScopeFactory> scopes) : IJobSc
 
     private async Task RunAsync(Guid syncRunId)
     {
-        await using var scope = scopes().CreateAsyncScope();
+        await using var scope = _scopes().CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<SyncJob>().RunAsync(syncRunId, CancellationToken.None);
+    }
+}
+
+/// <summary>Remembers the projects whose cluster model was asked to be built in the background; the test runs the job itself (nothing goes to Hangfire).</summary>
+public sealed class RecordingModelWarmer : IForecastModelWarmer
+{
+    private readonly List<Guid> _requested = [];
+
+    public IReadOnlyList<Guid> Requested
+    {
+        get
+        {
+            lock (_requested)
+            {
+                return [.. _requested];
+            }
+        }
+    }
+
+    public void Request(Guid projectId)
+    {
+        lock (_requested)
+        {
+            _requested.Add(projectId);
+        }
     }
 }
 
@@ -260,6 +281,8 @@ public class SyncApiFactory : DatabaseApiFactory
     public CountingTrackerAdapter Adapter { get; }
 
     public TestJobScheduler Scheduler { get; }
+
+    public RecordingModelWarmer Warmer { get; } = new();
 
     protected virtual IReadOnlyDictionary<string, string?> ExtraSettings => new Dictionary<string, string?>();
 
@@ -295,6 +318,9 @@ public class SyncApiFactory : DatabaseApiFactory
 
             services.RemoveAll<IJobScheduler>();
             services.AddSingleton<IJobScheduler>(Scheduler);
+
+            services.RemoveAll<IForecastModelWarmer>();
+            services.AddSingleton<IForecastModelWarmer>(Warmer);
         });
     }
 
@@ -331,11 +357,6 @@ public sealed class HangfireApiFactory : DatabaseApiFactory
     }
 }
 
-/// <summary>The raw history is not kept.</summary>
-public sealed class NoRawHistoryApiFactory : SyncApiFactory
-{
-    protected override IReadOnlyDictionary<string, string?> ExtraSettings => new Dictionary<string, string?> { ["Sync:StoreRawHistory"] = "false" };
-}
 
 /// <summary>A user with a connection to the demo tracker and one linked project: the setting of every scenario.</summary>
 internal sealed class SyncWorld
@@ -465,7 +486,7 @@ internal static class Truth
     {
         FakeIssueCategory.ExcludedResolution => IneligibleReason.ExcludedResolution,
         FakeIssueCategory.BelowMinThreshold => IneligibleReason.BelowMinThreshold,
-        FakeIssueCategory.NoInWorkTime => IneligibleReason.NoInWorkTime,
+        FakeIssueCategory.NoTarget => IneligibleReason.NoTarget,
         FakeIssueCategory.SnapshotInconsistent => IneligibleReason.SnapshotInconsistent,
         _ => null,
     };

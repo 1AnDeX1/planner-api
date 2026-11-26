@@ -28,9 +28,13 @@ public sealed class IssueFeatures
         string description,
         IReadOnlyList<string> tokens,
         decimal? storyPoints,
+        StoryPointsOrigin storyPointsOrigin,
         int? complexity,
         int complexityMappingVersion,
-        DateTimeOffset builtAt)
+        DateTimeOffset builtAt,
+        IReadOnlyList<string>? concepts = null,
+        string? conceptsVersion = null,
+        DateTimeOffset? conceptsBuiltAt = null)
     {
         FeatureVersion = featureVersion;
         IssueType = issueType;
@@ -40,9 +44,13 @@ public sealed class IssueFeatures
         Description = description;
         Tokens = tokens;
         StoryPoints = storyPoints;
+        StoryPointsOrigin = storyPointsOrigin;
         Complexity = complexity;
         ComplexityMappingVersion = complexityMappingVersion;
         BuiltAt = builtAt.ToUniversalTime();
+        Concepts = concepts;
+        ConceptsVersion = conceptsVersion;
+        ConceptsBuiltAt = conceptsBuiltAt?.ToUniversalTime();
     }
 
     public int FeatureVersion { get; private set; }
@@ -63,8 +71,11 @@ public sealed class IssueFeatures
     /// <summary>Output of <see cref="Tokenizer"/> for the summary and the description; repeats are kept.</summary>
     public IReadOnlyList<string> Tokens { get; private set; } = [];
 
-    /// <summary>The story points when work started; null when unknown.</summary>
+    /// <summary>The story points of the snapshot: the value at creation, else the first one set afterwards; null when unknown.</summary>
     public decimal? StoryPoints { get; private set; }
+
+    /// <summary>Where <see cref="StoryPoints"/> come from; chronological checks use the complexity only when this is <see cref="StoryPointsOrigin.Creation"/>.</summary>
+    public StoryPointsOrigin StoryPointsOrigin { get; private set; }
 
     /// <summary>Complexity 1..10 by the project's mapping; null when unknown.</summary>
     public int? Complexity { get; private set; }
@@ -74,23 +85,31 @@ public sealed class IssueFeatures
 
     public DateTimeOffset BuiltAt { get; private set; }
 
-    /// <summary>The same snapshot with other story points and the complexity that goes with them.</summary>
-    public IssueFeatures WithStoryPoints(decimal? storyPoints, ComplexityMapping mapping, int mappingVersion)
+    /// <summary>
+    /// The normalized concepts of the text (up to eight), extracted by a language model for the comparison mode <c>claude</c>; null until they
+    /// are extracted. An empty list means the model found none (so it is not asked again). They belong to the text: a snapshot with another
+    /// summary or description does not inherit them (see <see cref="CarryConceptsFrom"/>).
+    /// </summary>
+    public IReadOnlyList<string>? Concepts { get; private set; }
+
+    /// <summary>The version of the prompt and of the normalization <see cref="Concepts"/> come from.</summary>
+    public string? ConceptsVersion { get; private set; }
+
+    public DateTimeOffset? ConceptsBuiltAt { get; private set; }
+
+    /// <summary>The same snapshot with the concepts of an earlier one of the same text, so that rebuilding a snapshot does not lose them.</summary>
+    internal IssueFeatures CarryConceptsFrom(IssueFeatures? previous)
     {
-        Guard.NotNull(mapping);
+        if (previous?.ConceptsVersion is null
+            || !string.Equals(previous.Summary, Summary, StringComparison.Ordinal)
+            || !string.Equals(previous.Description, Description, StringComparison.Ordinal))
+        {
+            return this;
+        }
 
         return new IssueFeatures(
-            FeatureVersion,
-            IssueType,
-            Components,
-            Labels,
-            Summary,
-            Description,
-            Tokens,
-            storyPoints,
-            mapping.Map(storyPoints),
-            mappingVersion,
-            BuiltAt);
+            FeatureVersion, IssueType, Components, Labels, Summary, Description, Tokens, StoryPoints, StoryPointsOrigin, Complexity,
+            ComplexityMappingVersion, BuiltAt, previous.Concepts, previous.ConceptsVersion, previous.ConceptsBuiltAt);
     }
 
     /// <summary>The same snapshot with the complexity recomputed from the stored story points.</summary>
@@ -107,8 +126,12 @@ public sealed class IssueFeatures
             Description,
             Tokens,
             StoryPoints,
+            StoryPointsOrigin,
             mapping.Map(StoryPoints),
             mappingVersion,
-            BuiltAt);
+            BuiltAt,
+            Concepts,
+            ConceptsVersion,
+            ConceptsBuiltAt);
     }
 }

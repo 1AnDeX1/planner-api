@@ -4,11 +4,18 @@ using Planner.Domain.Predictions;
 
 namespace Planner.Infrastructure.Persistence.Repositories;
 
-public sealed class PredictionRepository(AppDbContext db) : IPredictionRepository
+public sealed class PredictionRepository : IPredictionRepository
 {
+    private readonly AppDbContext _db;
+
+    public PredictionRepository(AppDbContext db)
+    {
+        _db = db;
+    }
+
     public async Task<Prediction?> GetOwnedAsync(Guid projectId, Guid predictionId, Guid userId, bool track, CancellationToken ct)
     {
-        IQueryable<Prediction> query = db.Predictions.Include(p => p.Analogs);
+        IQueryable<Prediction> query = _db.Predictions.Include(p => p.Analogs);
         if (!track)
         {
             query = query.AsNoTracking();
@@ -20,7 +27,7 @@ public sealed class PredictionRepository(AppDbContext db) : IPredictionRepositor
             ct);
     }
 
-    public void Add(Prediction prediction) => db.Predictions.Add(prediction);
+    public void Add(Prediction prediction) => _db.Predictions.Add(prediction);
 
     public async Task ReplaceAnalogsAsync(Guid predictionId, IReadOnlyCollection<PredictionAnalog> analogs, CancellationToken ct)
     {
@@ -30,11 +37,11 @@ public sealed class PredictionRepository(AppDbContext db) : IPredictionRepositor
         // ones, which have the same keys, as added, and refuse to track two rows with one key. So the old rows are forgotten first
         // (without change detection, which would trip on the same thing), deleted by a statement of their own, and the new ones are
         // inserted with the rest of the changes.
-        var detection = db.ChangeTracker.AutoDetectChangesEnabled;
-        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        var detection = _db.ChangeTracker.AutoDetectChangesEnabled;
+        _db.ChangeTracker.AutoDetectChangesEnabled = false;
         try
         {
-            foreach (var entry in db.ChangeTracker.Entries<PredictionAnalog>().Where(e => e.Entity.PredictionId == predictionId).ToList())
+            foreach (var entry in _db.ChangeTracker.Entries<PredictionAnalog>().Where(e => e.Entity.PredictionId == predictionId).ToList())
             {
                 if (!replacement.Contains(entry.Entity))
                 {
@@ -42,19 +49,19 @@ public sealed class PredictionRepository(AppDbContext db) : IPredictionRepositor
                 }
             }
 
-            await db.Set<PredictionAnalog>().Where(a => a.PredictionId == predictionId).ExecuteDeleteAsync(ct);
+            await _db.Set<PredictionAnalog>().Where(a => a.PredictionId == predictionId).ExecuteDeleteAsync(ct);
 
             foreach (var analog in analogs)
             {
-                if (db.Entry(analog).State == EntityState.Detached)
+                if (_db.Entry(analog).State == EntityState.Detached)
                 {
-                    db.Add(analog);
+                    _db.Add(analog);
                 }
             }
         }
         finally
         {
-            db.ChangeTracker.AutoDetectChangesEnabled = detection;
+            _db.ChangeTracker.AutoDetectChangesEnabled = detection;
         }
     }
 }

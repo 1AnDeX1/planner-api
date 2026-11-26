@@ -14,6 +14,7 @@ using Planner.Application.Features.Members;
 using Planner.Application.Features.TrackerLinks;
 using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Integrations;
+using Planner.Domain.Issues;
 
 namespace Planner.Infrastructure.Persistence.Seed;
 
@@ -63,25 +64,38 @@ public sealed record DemoFeedbackReport(int Created, int Abstained, int AlreadyT
 /// A failure is a failure of the start (like <c>Seed:Demo</c>): the message names the place of the plan, never a person or a text.
 /// Nothing is logged but numbers.
 /// </remarks>
-public sealed partial class DemoFeedbackSeeder(
-    IServiceScopeFactory scopes,
-    TimeProvider timeProvider,
-    IOptions<DemoSeedOptions> options,
-    ILogger<DemoFeedbackSeeder> logger)
+public sealed partial class DemoFeedbackSeeder
 {
     public const string ProjectKey = "DEMO";
 
     /// <summary>The most refusals of the engine the seed puts up with (a refusal is a forecast too, and stays as a row).</summary>
     public const int MaxAbstained = 2;
 
+    private readonly IServiceScopeFactory _scopes;
+    private readonly TimeProvider _timeProvider;
+    private readonly IOptions<DemoSeedOptions> _options;
+    private readonly ILogger<DemoFeedbackSeeder> _logger;
+
+    public DemoFeedbackSeeder(
+        IServiceScopeFactory scopes,
+        TimeProvider timeProvider,
+        IOptions<DemoSeedOptions> options,
+        ILogger<DemoFeedbackSeeder> logger)
+    {
+        _scopes = scopes;
+        _timeProvider = timeProvider;
+        _options = options;
+        _logger = logger;
+    }
+
     private sealed record World(Guid LeadId, Guid DeveloperId, Guid ConnectionId, Guid ProjectId, int GroupSize);
 
     public async Task<DemoFeedbackReport> RunAsync(CancellationToken ct)
     {
-        var started = timeProvider.GetTimestamp();
-        var clock = timeProvider as DemoClock
+        var started = _timeProvider.GetTimestamp();
+        var clock = _timeProvider as DemoClock
                     ?? throw new InvalidOperationException("The clock of the application is not the demo clock: Seed:DemoFeedback has to be set before the application is built.");
-        var settings = options.Value;
+        var settings = _options.Value;
 
         var world = await LoadWorldAsync(settings, ct);
         var candidates = await LoadCandidatesAsync(world.ProjectId, ct);
@@ -137,8 +151,8 @@ public sealed partial class DemoFeedbackSeeder(
 
         await VerifyAsync(clock, world, plan, ct);
 
-        var report = new DemoFeedbackReport(created, abstained, alreadyThere, removed, authorsCreated, timeProvider.GetElapsedTime(started).TotalMilliseconds);
-        LogFinished(logger, report.Created, report.Abstained, report.AlreadyThere, report.RemovedByReset, report.AuthorsCreated, (long)report.Milliseconds);
+        var report = new DemoFeedbackReport(created, abstained, alreadyThere, removed, authorsCreated, _timeProvider.GetElapsedTime(started).TotalMilliseconds);
+        LogFinished(_logger, report.Created, report.Abstained, report.AlreadyThere, report.RemovedByReset, report.AuthorsCreated, (long)report.Milliseconds);
         return report;
     }
 
@@ -164,7 +178,7 @@ public sealed partial class DemoFeedbackSeeder(
     {
         const string firstStep = " Run the application once with Seed:Demo=true first.";
 
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var leadId = await FindUserAsync(db, settings.LeadEmail, ct)
@@ -202,11 +216,11 @@ public sealed partial class DemoFeedbackSeeder(
 
     private async Task<List<DemoCandidate>> LoadCandidatesAsync(Guid projectId, CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var rows = await db.Issues.AsNoTracking()
-            .Where(issue => issue.ProjectId == projectId && issue.IsEligible && !issue.DeletedInTracker && issue.CompletedAt != null && issue.ActiveMinutes != null)
+            .Where(issue => issue.ProjectId == projectId && issue.IsEligible && !issue.DeletedInTracker && issue.CompletedAt != null && issue.TargetMinutes != null && issue.TargetSource == TargetSource.Worklog)
             .Select(issue => new
             {
                 issue.Id,
@@ -221,7 +235,8 @@ public sealed partial class DemoFeedbackSeeder(
             })
             .ToListAsync(ct);
 
-        // The input of a forecast is what the issue was when it was made (its features), cut to what the use case accepts.
+        // The input of a forecast is what the issue was when it was made (its features), cut to what the use case accepts. The complexity is used
+        // only when its story points are those of the creation: a value set later would leak (ADR 0014).
         return [.. rows.Select(row => new DemoCandidate(
             row.Id,
             row.ExternalKey,
@@ -230,7 +245,7 @@ public sealed partial class DemoFeedbackSeeder(
             Cut(row.Features?.IssueType, CreateForecastValidator.MaxIssueTypeLength),
             Items(row.Features?.Components),
             Items(row.Features?.Labels),
-            row.Features?.Complexity,
+            row.Features is { StoryPointsOrigin: StoryPointsOrigin.Creation } ? row.Features.Complexity : null,
             row.OriginalEstimateMinutes,
             row.CreatedAt,
             row.CompletedAt,
@@ -249,7 +264,7 @@ public sealed partial class DemoFeedbackSeeder(
         var createdUsers = 0;
         foreach (var author in authors.Where(author => author.Index >= 2))
         {
-            await using var scope = scopes.CreateAsyncScope();
+            await using var scope = _scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             if (await FindUserAsync(db, author.Email, ct) is null)
             {
@@ -267,7 +282,7 @@ public sealed partial class DemoFeedbackSeeder(
 
         foreach (var author in authors.Where(author => author.Index >= 2))
         {
-            await using var scope = scopes.CreateAsyncScope();
+            await using var scope = _scopes.CreateAsyncScope();
             var sp = scope.ServiceProvider;
             var db = sp.GetRequiredService<AppDbContext>();
             var userId = (await FindUserAsync(db, author.Email, ct))!.Value;
@@ -292,7 +307,7 @@ public sealed partial class DemoFeedbackSeeder(
 
     private async Task<Dictionary<int, Guid>> ResolveAuthorIdsAsync(IReadOnlyList<DemoAuthor> authors, CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var ids = new Dictionary<int, Guid>();
@@ -308,7 +323,7 @@ public sealed partial class DemoFeedbackSeeder(
     // The accounts of the demo tracker the authors are matched to (acc-1 for the first, ...). An author without such an account has none to prefer.
     private async Task<Dictionary<string, Guid>> ResolvePeopleAsync(Guid connectionId, IReadOnlyList<DemoAuthor> authors, CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var accounts = authors.Select(author => author.AccountId).ToArray();
@@ -327,7 +342,7 @@ public sealed partial class DemoFeedbackSeeder(
     // after every completion of the data, so this never reaches one (docs/analytics.md, "Demo data").
     private async Task<Existing> LoadExistingAsync(Guid projectId, IEnumerable<Guid> authorIds, IReadOnlyList<DemoCandidate> candidates, CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var ids = authorIds.ToArray();
@@ -343,13 +358,13 @@ public sealed partial class DemoFeedbackSeeder(
                 prediction.CreatedAt,
                 prediction.Status,
                 prediction.LinkedExternalKey,
-                prediction.ActualActiveMinutes,
+                prediction.ActualEffortMinutes,
             })
             .ToListAsync(ct);
 
         var usable = candidates.Select(candidate => candidate.Key).ToHashSet(StringComparer.Ordinal);
         var ok = new Dictionary<(Guid, DemoMonth), int>();
-        foreach (var row in rows.Where(row => row.Status == ForecastStatus.Ok && row.ActualActiveMinutes is not null && row.LinkedExternalKey is { } key && usable.Contains(key)))
+        foreach (var row in rows.Where(row => row.Status == ForecastStatus.Ok && row.ActualEffortMinutes is not null && row.LinkedExternalKey is { } key && usable.Contains(key)))
         {
             var cell = (row.Author, DemoMonth.Of(row.CreatedAt));
             ok[cell] = ok.GetValueOrDefault(cell) + 1;
@@ -371,7 +386,7 @@ public sealed partial class DemoFeedbackSeeder(
     private async Task<int> ResetAsync(World world, IReadOnlyList<DemoAuthor> authors, bool linkAccounts, CancellationToken ct)
     {
         int removed;
-        await using (var scope = scopes.CreateAsyncScope())
+        await using (var scope = _scopes.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var emails = authors.Select(author => author.Email.ToUpperInvariant()).ToArray();
@@ -403,7 +418,7 @@ public sealed partial class DemoFeedbackSeeder(
     {
         foreach (var author in authors)
         {
-            await using var scope = scopes.CreateAsyncScope();
+            await using var scope = _scopes.CreateAsyncScope();
             var sp = scope.ServiceProvider;
             var db = sp.GetRequiredService<AppDbContext>();
             if (await FindUserAsync(db, author.Email, ct) is not { } userId)
@@ -429,7 +444,7 @@ public sealed partial class DemoFeedbackSeeder(
     private async Task<bool> MakeForecastAsync(DemoClock clock, World world, Guid authorId, DemoCandidate candidate, DemoCell cell, CancellationToken ct)
     {
         ForecastDto created;
-        await using (var scope = scopes.CreateAsyncScope())
+        await using (var scope = _scopes.CreateAsyncScope())
         {
             var sp = scope.ServiceProvider;
             using var acting = sp.GetRequiredService<IBackgroundActor>().Impersonate(authorId);
@@ -443,7 +458,6 @@ public sealed partial class DemoFeedbackSeeder(
                         candidate.IssueType,
                         candidate.Components,
                         candidate.Labels,
-                        candidate.Complexity,
                         DemoFeedbackSelection.EstimateFor(candidate)),
                     ct),
                 cell.ToString());
@@ -463,7 +477,7 @@ public sealed partial class DemoFeedbackSeeder(
         }
 
         ForecastDto linked;
-        await using (var scope = scopes.CreateAsyncScope())
+        await using (var scope = _scopes.CreateAsyncScope())
         {
             var sp = scope.ServiceProvider;
             using var acting = sp.GetRequiredService<IBackgroundActor>().Impersonate(authorId);
@@ -500,7 +514,7 @@ public sealed partial class DemoFeedbackSeeder(
                 continue;
             }
 
-            await using var scope = scopes.CreateAsyncScope();
+            await using var scope = _scopes.CreateAsyncScope();
             var sp = scope.ServiceProvider;
             using var acting = sp.GetRequiredService<IBackgroundActor>().Impersonate(authorIds[author.Index]);
 
@@ -519,7 +533,7 @@ public sealed partial class DemoFeedbackSeeder(
                     throw new InvalidOperationException($"The tracker account of demo author {author.Index + 1} could not be confirmed: {put.Error.Code}.");
                 }
 
-                LogAccountTaken(logger, author.Index + 1);
+                LogAccountTaken(_logger, author.Index + 1);
             }
         }
     }
@@ -530,7 +544,7 @@ public sealed partial class DemoFeedbackSeeder(
     // depend on the day the seed runs). A mismatch between the plan and what the pages say is a failure, not a quietly empty page.
     private async Task VerifyAsync(DemoClock clock, World world, DemoFeedbackPlan plan, CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var sp = scope.ServiceProvider;
         using var acting = sp.GetRequiredService<IBackgroundActor>().Impersonate(world.LeadId);
 
@@ -572,7 +586,7 @@ public sealed partial class DemoFeedbackSeeder(
             throw new InvalidOperationException("The profile of accuracy of the team lead has too few forecasts to be shown.");
         }
 
-        LogVerified(logger, shown, hidden.Length, profile.Forecasts.Count ?? 0);
+        LogVerified(_logger, shown, hidden.Length, profile.Forecasts.Count ?? 0);
     }
 
     private static T Unwrap<T>(Result<T> result, string where)

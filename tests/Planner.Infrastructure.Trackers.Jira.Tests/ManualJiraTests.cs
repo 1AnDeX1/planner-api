@@ -62,7 +62,7 @@ public class ManualJiraTests
     private static void Say(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 
     [ManualJiraFact]
-    public async Task Smoke_ConnectionProjectsStatusesIdsAndIssues_PrintOnlyAggregates()
+    public async Task Smoke_ConnectionProjectsIdsAndIssues_PrintOnlyAggregates()
     {
         var connection = ManualJiraSettings.Connection!;
         var projectKey = ManualJiraSettings.ProjectKey!;
@@ -77,9 +77,6 @@ public class ManualJiraTests
         projects.IsSuccess.ShouldBeTrue(projects.Error?.Code);
         Say($"projects: {projects.Value.Count}; the configured one is listed: {projects.Value.Any(project => project.Key == projectKey)}");
 
-        var statuses = await adapter.ListStatusesAsync(connection, projectKey, Ct);
-        statuses.IsSuccess.ShouldBeTrue(statuses.Error?.Code);
-        Say("statuses: " + statuses.Value.Count + " (" + string.Join(", ", statuses.Value.GroupBy(status => status.Category).OrderBy(group => group.Key).Select(group => $"{group.Key}: {group.Count()}")) + ")");
 
         var ids = new List<string>();
         string? token = null;
@@ -114,36 +111,19 @@ public class ManualJiraTests
     private static void Report(IReadOnlyList<TrackerIssue> issues)
     {
         var quality = string.Join(", ", issues.GroupBy(issue => issue.SnapshotQuality).OrderBy(group => group.Key).Select(group => $"{group.Key}: {group.Count()}"));
-        var chains = issues.Count(StatusChainIsConsistent);
         var fields = string.Join(", ", issues.SelectMany(issue => issue.Changes).GroupBy(change => change.Field).OrderBy(group => group.Key, StringComparer.Ordinal).Select(group => $"{group.Key}: {group.Count()}"));
 
         Say($"issues read: {issues.Count}");
         Say($"snapshot quality: {quality}");
-        Say($"status chain consistent: {chains} of {issues.Count}");
         Say($"story points field evidently found: {issues.Any(issue => issue.StoryPoints is not null || issue.InitialStoryPoints is not null)}; issues with story points: {issues.Count(issue => issue.StoryPoints is not null)}");
         Say($"issues with a bot among their edits: {issues.Count(issue => issue.BotAccountIds.Count > 0)}");
         Say($"issues with at least one assignee change: {issues.Count(issue => issue.Changes.Any(change => change.Field == TrackerFields.Assignee))}");
         Say($"changes by field: {fields}");
         Say($"issues with a description: {issues.Count(issue => issue.DescriptionPlain.Length > 0)}; with components: {issues.Count(issue => issue.Components.Count > 0)}; with labels: {issues.Count(issue => issue.Labels.Count > 0)}; with an estimate: {issues.Count(issue => issue.OriginalEstimateMinutes is not null)}");
-        Say($"completed by category: {issues.Count(issue => issue.CurrentStatusCategory == TrackerCategory.Done)} of {issues.Count}");
+        Say($"done by category: {issues.Count(issue => issue.IsDone)} of {issues.Count}; with a completion date: {issues.Count(issue => issue.CompletedAt is not null)}; date before creation: {issues.Count(issue => issue.CompletionBeforeCreated)}; with a worklog: {issues.Count(issue => issue.TimeSpentMinutes is > 0)}; estimate only: {issues.Count(issue => issue.TimeSpentMinutes is null or 0 && issue.OriginalEstimateMinutes is > 0)}; neither: {issues.Count(issue => issue.TimeSpentMinutes is null or 0 && issue.OriginalEstimateMinutes is null or 0)}");
         Say($"changes in UTC and in order: {issues.All(issue => issue.Changes.All(change => change.At.Offset == TimeSpan.Zero) && issue.Changes.Select(change => change.At).SequenceEqual(issue.Changes.Select(change => change.At).Order()))}");
 
         issues.Count.ShouldBeGreaterThan(0);
     }
 
-    private static bool StatusChainIsConsistent(TrackerIssue issue)
-    {
-        var expected = issue.InitialStatus.ExternalId;
-        foreach (var move in issue.Changes.Where(change => change.Field == TrackerFields.Status))
-        {
-            if (move.FromId != expected)
-            {
-                return false;
-            }
-
-            expected = move.ToId ?? string.Empty;
-        }
-
-        return expected == issue.CurrentStatus.ExternalId;
-    }
 }

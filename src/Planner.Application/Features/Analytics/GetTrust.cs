@@ -1,4 +1,5 @@
 using FluentValidation;
+using Planner.Application.Abstractions.Forecasting;
 using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Abstractions.Security;
 using Planner.Application.Common;
@@ -40,7 +41,8 @@ public sealed record TrustDto(
     TrustGroupDto Overall,
     bool OverallExcludesHiddenGroups,
     int HiddenGroupCount,
-    IReadOnlyList<TrustMonthDto> Months);
+    IReadOnlyList<TrustMonthDto> Months,
+    HistoricalCoverageDto HistoricalCoverage);
 
 /// <param name="Months">How many calendar months back, the current one included: 1 to 24; 6 when not given.</param>
 public sealed record GetTrustQuery(Guid ProjectId, int? Months) : IQuery<TrustDto>;
@@ -60,26 +62,46 @@ public sealed class GetTrustValidator : AbstractValidator<GetTrustQuery>
 /// The same page for every member. A group of forecasts is shown only when it comes from at least <c>max(3, kMinGroup)</c> different
 /// authors; otherwise everything numeric in it is withheld. The raw counts arrive from the query and stop here.
 /// </summary>
-public sealed class GetTrustHandler(
-    IProjectAccess access,
-    IProjectQueries projects,
-    IAccuracyQueries queries,
-    TimeProvider timeProvider) : IQueryHandler<GetTrustQuery, TrustDto>
+public sealed class GetTrustHandler : IQueryHandler<GetTrustQuery, TrustDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectQueries _projects;
+    private readonly IAccuracyQueries _queries;
+    private readonly TimeProvider _timeProvider;
+    private readonly IHistoryProvider _history;
+    private readonly HistoricalCoverageCalculator _coverage;
+
+    public GetTrustHandler(
+        IProjectAccess access,
+        IProjectQueries projects,
+        IAccuracyQueries queries,
+        TimeProvider timeProvider,
+        IHistoryProvider history,
+        HistoricalCoverageCalculator coverage)
+    {
+        _history = history;
+        _coverage = coverage;
+        _access = access;
+        _projects = projects;
+        _queries = queries;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<TrustDto>> HandleAsync(GetTrustQuery query, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(query.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(query.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
         }
 
         var months = query.Months ?? GetTrustValidator.DefaultMonths;
-        var minAuthors = AnalyticsRules.GroupSize((await projects.GetForecastParametersAsync(query.ProjectId, ct)).KMinGroup);
+        var parameters = await _projects.GetForecastParametersAsync(query.ProjectId, ct);
+        var minAuthors = AnalyticsRules.GroupSize(parameters.KMinGroup);
 
-        var now = timeProvider.GetUtcNow();
+        var now = _timeProvider.GetUtcNow();
         var from = FirstDayOfWindow(now, months);
-        var rows = await queries.GetTrustGroupsAsync(query.ProjectId, from, now, minAuthors, ct);
+        var rows = await _queries.GetTrustGroupsAsync(query.ProjectId, from, now, minAuthors, ct);
 
         // The query has already left the months below the bar out of the whole-window row; a row that still comes from too few authors
         // is hidden like any other group.
@@ -92,13 +114,14 @@ public sealed class GetTrustHandler(
         var hiddenCount = monthly.Count(month => month.Hidden);
 
         return new TrustDto(
-            SimpleForecastEngine.NominalCoverage,
+            ClusterForecastEngine.NominalCoverage,
             minAuthors,
             months,
             ToGroup(overall, minAuthors),
             hiddenCount > 0,
             hiddenCount,
-            monthly);
+            monthly,
+            await _coverage.CalculateAsync(await _history.GetAsync(query.ProjectId, ct), parameters, now, ct));
     }
 
     /// <summary>The first instant of the oldest month of the window (UTC), the current month counting as the first of <paramref name="months"/>.</summary>

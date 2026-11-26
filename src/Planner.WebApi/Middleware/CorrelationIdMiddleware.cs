@@ -5,7 +5,7 @@ namespace Planner.WebApi.Middleware;
 /// <summary>
 /// Reads or generates <c>X-Correlation-Id</c>, echoes it in the response and adds it to every log event of the request.
 /// </summary>
-public sealed class CorrelationIdMiddleware(RequestDelegate next)
+public sealed class CorrelationIdMiddleware
 {
     public const string HeaderName = "X-Correlation-Id";
     public const string LogPropertyName = "CorrelationId";
@@ -14,6 +14,13 @@ public sealed class CorrelationIdMiddleware(RequestDelegate next)
     public const string ItemKey = "Planner.CorrelationId";
 
     private const int MaxLength = 64;
+
+    private readonly RequestDelegate _next;
+
+    public CorrelationIdMiddleware(RequestDelegate next)
+    {
+        _next = next;
+    }
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -37,7 +44,7 @@ public sealed class CorrelationIdMiddleware(RequestDelegate next)
 
         using (LogContext.PushProperty(LogPropertyName, correlationId))
         {
-            await next(context);
+            await _next(context);
         }
     }
 

@@ -9,8 +9,15 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary>Plan 09, test 11: the journal of administrative actions, and what it never shows.</summary>
 [Collection(AdminTestGroup.Name)]
-public class AuditApiTests(AdminFixture fixture)
+public class AuditApiTests
 {
+    private readonly AdminFixture _fixture;
+
+    public AuditApiTests(AdminFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly string[] PrivatePrefixes = ["prediction.", "analog.", "tracker_link."];
@@ -18,15 +25,14 @@ public class AuditApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task Audit_ListsTheAdministrativeActionsNewestFirst_AndHidesWhatIsPrivate()
     {
-        var factory = fixture.Factory;
+        var factory = _fixture.Factory;
         var world = await AdminSupport.ImportedAsync(factory, "SMALL");
         var other = await SyncWorld.SetUpAsync(factory, "SMALL");
 
         var dev = await AdminSupport.AddMemberAsync(world, "developer");
-        (await world.SendAsync(HttpMethod.Put, "/complexity-mapping", new { rules = new[] { new { from = 0, to = 3, level = 2 }, new { from = 5, to = 13, level = 8 } } }))
-            .StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nMin = 5 })).StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nMin = 5 })).StatusCode.ShouldBe(HttpStatusCode.OK); // nothing changed: no entry
+        (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nCl = 12 })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nMin = 6 })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nMin = 6 })).StatusCode.ShouldBe(HttpStatusCode.OK); // nothing changed: no entry
 
         // The forecasts of the people are private: a forecast, and its recalculation with an analog left out.
         Guid forecastId;
@@ -63,7 +69,7 @@ public class AuditApiTests(AdminFixture fixture)
 
             // ... and not in the journal; what is there is in reverse order of time.
             items.Select(item => item.GetProperty("action").GetString()).ShouldBe(
-                ["parameters.changed", "complexity_mapping.changed", "member.added", "sync.requested", "project.created"]);
+                ["parameters.changed", "parameters.changed", "member.added", "sync.requested", "project.created"]);
             items.Select(item => item.GetProperty("at").GetDateTimeOffset()).ShouldBe(items.Select(item => item.GetProperty("at").GetDateTimeOffset()).OrderDescending());
             list.RootElement.GetProperty("totalCount").GetInt32().ShouldBe(5);
             items.ShouldAllBe(item => !PrivatePrefixes.Any(prefix => item.GetProperty("action").GetString()!.StartsWith(prefix, StringComparison.Ordinal)));
@@ -75,15 +81,13 @@ public class AuditApiTests(AdminFixture fixture)
 
             var parameters = items[0].GetProperty("details").GetProperty("changes").EnumerateArray().Single();
             parameters.GetProperty("key").GetString().ShouldBe("nMin");
-            parameters.GetProperty("from").GetInt32().ShouldBe(20);
-            parameters.GetProperty("to").GetInt32().ShouldBe(5);
+            parameters.GetProperty("from").GetInt32().ShouldBe(5);
+            parameters.GetProperty("to").GetInt32().ShouldBe(6);
 
-            var complexity = items[1].GetProperty("details");
-            complexity.GetProperty("before").GetProperty("source").GetString().ShouldBe("auto");
-            complexity.GetProperty("after").GetProperty("source").GetString().ShouldBe("manual");
-            complexity.GetProperty("after").GetProperty("ruleCount").GetInt32().ShouldBe(2);
-            // jsonb does not keep the order of the keys; the point is that nothing but the two summaries is there (no rules).
-            complexity.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ShouldBe(["after", "before"]);
+            var clusters = items[1].GetProperty("details").GetProperty("changes").EnumerateArray().Single();
+            clusters.GetProperty("key").GetString().ShouldBe("nCl");
+            clusters.GetProperty("from").GetInt32().ShouldBe(10);
+            clusters.GetProperty("to").GetInt32().ShouldBe(12);
 
             items[2].GetProperty("targetType").GetString().ShouldBe("user");
             items[2].GetProperty("targetId").GetString().ShouldBe(dev.UserId.ToString());
@@ -122,7 +126,7 @@ public class AuditApiTests(AdminFixture fixture)
         using (var from = await world.GetJsonAsync($"/audit?from={Uri.EscapeDataString(memberAddedAt)}"))
         {
             from.RootElement.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("action").GetString())
-                .ShouldBe(["parameters.changed", "complexity_mapping.changed", "member.added"]);
+                .ShouldBe(["parameters.changed", "parameters.changed", "member.added"]);
         }
 
         using (var to = await world.GetJsonAsync($"/audit?to={Uri.EscapeDataString(memberAddedAt)}"))
@@ -150,13 +154,13 @@ public class AuditApiTests(AdminFixture fixture)
     [DockerFact]
     public async Task Audit_AnEntryOfADeletedUser_HasNoActor()
     {
-        var factory = fixture.Factory;
+        var factory = _fixture.Factory;
         var world = await SyncWorld.SetUpAsync(factory, "SMALL");
         var dev = await AdminSupport.AddMemberAsync(world, "developer");
         (await world.SendAsync(HttpMethod.Put, $"/members/{dev.UserId}", new { role = "teamLead" })).StatusCode.ShouldBe(HttpStatusCode.OK);
 
         // The second team lead makes a change, and then the user is deleted (the log keeps the id, the user is gone).
-        (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { k = 7 }, dev.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await world.SendAsync(HttpMethod.Patch, "/forecast-parameters", new { nCl = 7 }, dev.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.OK);
         await factory.QueryAsync(async db =>
         {
             await db.Database.ExecuteSqlAsync($"DELETE FROM identity.asp_net_users WHERE id = {dev.UserId}", Ct);

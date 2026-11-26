@@ -4,14 +4,13 @@ using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Abstractions.Security;
 using Planner.Application.Common;
 using Planner.Domain.Auditing;
-using Planner.Domain.Forecasting.Engines;
 using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Issues;
 using Planner.Domain.Predictions;
 
 namespace Planner.Application.Features.Forecasts;
 
-/// <summary>A forecast for a new issue. Only <paramref name="Title"/> is required.</summary>
+/// <summary>A forecast for a new issue. <paramref name="Title"/> and <paramref name="IssueType"/> are required: the type is a hard filter.</summary>
 public sealed record CreateForecastCommand(
     Guid ProjectId,
     string? Title,
@@ -19,7 +18,6 @@ public sealed record CreateForecastCommand(
     string? IssueType,
     IReadOnlyList<string>? Components,
     IReadOnlyList<string>? Labels,
-    int? Complexity,
     int? UserEstimateMinutes) : ICommand<ForecastDto>;
 
 public sealed class CreateForecastValidator : AbstractValidator<CreateForecastCommand>
@@ -29,8 +27,6 @@ public sealed class CreateForecastValidator : AbstractValidator<CreateForecastCo
     public const int MaxIssueTypeLength = 100;
     public const int MaxItems = 20;
     public const int MaxItemLength = 100;
-    public const int MinComplexity = 1;
-    public const int MaxComplexity = 10;
     public const int MaxEstimateMinutes = 600_000;
 
     public CreateForecastValidator()
@@ -41,14 +37,16 @@ public sealed class CreateForecastValidator : AbstractValidator<CreateForecastCo
             .MaximumLength(MaxTitleLength).WithErrorCode("too_long");
 
         RuleFor(x => x.Description).MaximumLength(MaxDescriptionLength).WithErrorCode("too_long");
-        RuleFor(x => x.IssueType).MaximumLength(MaxIssueTypeLength).WithErrorCode("too_long");
+        RuleFor(x => x.IssueType)
+            .Cascade(CascadeMode.Stop)
+            .NotEmpty().WithErrorCode("required")
+            .MaximumLength(MaxIssueTypeLength).WithErrorCode("too_long");
 
         RuleFor(x => x.Components).Must(HaveFewItems).WithErrorCode("too_many");
         RuleFor(x => x.Components).Must(HaveShortItems).WithErrorCode("item_too_long");
         RuleFor(x => x.Labels).Must(HaveFewItems).WithErrorCode("too_many");
         RuleFor(x => x.Labels).Must(HaveShortItems).WithErrorCode("item_too_long");
 
-        RuleFor(x => x.Complexity).InclusiveBetween(MinComplexity, MaxComplexity).WithErrorCode("out_of_range");
         RuleFor(x => x.UserEstimateMinutes).InclusiveBetween(1, MaxEstimateMinutes).WithErrorCode("out_of_range");
     }
 
@@ -62,19 +60,40 @@ public sealed class CreateForecastValidator : AbstractValidator<CreateForecastCo
 /// Makes a forecast with the current history and the project's parameters and saves it with its analogs. A refusal of the engine is
 /// a successful answer. The audit log gets the outcome and never the text of the issue.
 /// </summary>
-public sealed class CreateForecastHandler(
-    IProjectAccess access,
-    IProjectQueries projects,
-    IHistoryProvider history,
-    IForecastEngine engine,
-    IPredictionRepository predictions,
-    ForecastDtoMapper mapper,
-    IAuditLog audit,
-    TimeProvider timeProvider) : ICommandHandler<CreateForecastCommand, ForecastDto>
+public sealed class CreateForecastHandler : ICommandHandler<CreateForecastCommand, ForecastDto>
 {
+    private readonly IProjectAccess _access;
+    private readonly IProjectQueries _projects;
+    private readonly IHistoryProvider _history;
+    private readonly ForecastCalculator _calculator;
+    private readonly IPredictionRepository _predictions;
+    private readonly ForecastDtoMapper _mapper;
+    private readonly IAuditLog _audit;
+    private readonly TimeProvider _timeProvider;
+
+    public CreateForecastHandler(
+        IProjectAccess access,
+        IProjectQueries projects,
+        IHistoryProvider history,
+        ForecastCalculator calculator,
+        IPredictionRepository predictions,
+        ForecastDtoMapper mapper,
+        IAuditLog audit,
+        TimeProvider timeProvider)
+    {
+        _access = access;
+        _projects = projects;
+        _history = history;
+        _calculator = calculator;
+        _predictions = predictions;
+        _mapper = mapper;
+        _audit = audit;
+        _timeProvider = timeProvider;
+    }
+
     public async Task<Result<ForecastDto>> HandleAsync(CreateForecastCommand command, CancellationToken ct)
     {
-        var member = await access.RequireMemberAsync(command.ProjectId, ct);
+        var member = await _access.RequireMemberAsync(command.ProjectId, ct);
         if (member.IsFailure)
         {
             return member.Error!;
@@ -86,14 +105,23 @@ public sealed class CreateForecastHandler(
             FeatureNormalizer.NormalizeType(command.IssueType),
             ForecastSupport.Sorted(FeatureNormalizer.NormalizeSet(command.Components)),
             ForecastSupport.Sorted(FeatureNormalizer.NormalizeSet(command.Labels)),
-            command.Complexity,
             command.UserEstimateMinutes);
 
-        var now = Prediction.ToStoredPrecision(timeProvider.GetUtcNow());
-        var parameters = await projects.GetForecastParametersAsync(command.ProjectId, ct);
-        var snapshot = await history.GetAsync(command.ProjectId, ct);
+        var now = Prediction.ToStoredPrecision(_timeProvider.GetUtcNow());
+        var parameters = await _projects.GetForecastParametersAsync(command.ProjectId, ct);
+        var snapshot = await _history.GetAsync(command.ProjectId, ct);
 
-        var result = engine.Run(ForecastSupport.RequestFor(input, now), snapshot, parameters);
+        var result = await _calculator.CalculateAsync(
+            snapshot,
+            input,
+            parameters,
+            now,
+            excluded: new HashSet<Guid>(),
+            forced: new HashSet<Guid>(),
+            storedConcepts: null,
+            mayAskTheService: true,
+            storedFallback: null,
+            ct);
 
         var prediction = Prediction.Create(
             command.ProjectId,
@@ -105,16 +133,16 @@ public sealed class CreateForecastHandler(
             result,
             new Dictionary<Guid, ExclusionInfo>(),
             now);
-        predictions.Add(prediction);
+        _predictions.Add(prediction);
 
-        audit.Record(new AuditRecord(
+        _audit.Record(new AuditRecord(
             AuditActions.PredictionCreated,
             command.ProjectId,
             "prediction",
             prediction.Id.ToString(),
             Details(result)));
 
-        return await mapper.MapAsync(prediction, ct);
+        return await _mapper.MapAsync(prediction, ct);
     }
 
     // The outcome only: never the title, the description or the input (the domain refuses such keys).

@@ -2,8 +2,8 @@ namespace Planner.Domain.Issues;
 
 /// <summary>What <see cref="EligibilityPolicy"/> looks at.</summary>
 public sealed record IssueFacts(
+    bool IsDone,
     DateTimeOffset? CompletedAt,
-    bool HasTimeline,
-    int ActiveMinutes,
+    int? TargetMinutes,
     string? Resolution,
     SnapshotQuality SnapshotQuality);

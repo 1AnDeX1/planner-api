@@ -119,7 +119,7 @@ internal static class DemoFeedbackSql
         => factory.QueryAsync(db => db.Database.SqlQuery<PredictionRow>(
                 $"""
                  SELECT id AS id, created_by_user_id AS author, status AS status, as_of AS as_of, created_at AS created_at,
-                        p15_minutes AS p15, p50_minutes AS p50, p85_minutes AS p85, actual_active_minutes AS actual,
+                        p15_minutes AS p15, p50_minutes AS p50, p85_minutes AS p85, actual_effort_minutes AS actual,
                         linked_external_key AS linked_key, linked_issue_id AS linked_issue_id, title AS title
                  FROM planner.prediction WHERE project_id = {projectId} ORDER BY created_at, id
                  """)
@@ -183,6 +183,9 @@ public sealed class DemoFeedbackFixture : IAsyncLifetime
             _ = plain.CreateClient();
             ImportStart = importing.Elapsed;
             _template = plain.DatabaseConnectionString;
+
+            // These tests describe the seed for groups of three people (the default before plan 14, now 5); a test that wants another size sets it itself.
+            await DemoFeedbackSql.ExecuteAsync(_template, "UPDATE planner.project SET forecast_parameters = jsonb_set(forecast_parameters, '{kMinGroup}', '3') WHERE external_key = 'DEMO'");
 
             _keysPath = Path.Combine(Path.GetTempPath(), "planner-api-tests-keys-shared-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_keysPath);
@@ -302,7 +305,9 @@ internal static class TrustAtDay
             sp.GetRequiredService<IProjectAccess>(),
             sp.GetRequiredService<IProjectQueries>(),
             sp.GetRequiredService<IAccuracyQueries>(),
-            clock);
+            clock,
+            sp.GetRequiredService<Planner.Application.Abstractions.Forecasting.IHistoryProvider>(),
+            sp.GetRequiredService<Planner.Application.Features.Analytics.HistoricalCoverageCalculator>());
 
         var answer = await handler.HandleAsync(new GetTrustQuery(projectId, months), TestContext.Current.CancellationToken);
         answer.IsSuccess.ShouldBeTrue(answer.Error?.Code);

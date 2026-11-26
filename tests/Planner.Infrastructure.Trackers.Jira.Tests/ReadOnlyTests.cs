@@ -27,7 +27,6 @@ public class ReadOnlyTests
 
         await adapter.TestConnectionAsync(connection, Ct);
         await adapter.ListProjectsAsync(connection, Ct);
-        await adapter.ListStatusesAsync(connection, "SMALL", Ct);
         var page = await adapter.ListCompletedIssueIdsAsync(connection, "SMALL", DateTimeOffset.UnixEpoch, null, Ct);
         await adapter.GetIssuesWithHistoryAsync(connection, "SMALL", page.Value.Ids, Ct);
         await adapter.GetIssueByKeyAsync(connection, "SMALL", small.Issues[0].Key, Ct);
@@ -35,7 +34,8 @@ public class ReadOnlyTests
 
         var requests = server.Server.LogEntries.Select(entry => (Method: entry.RequestMessage!.Method.ToUpperInvariant(), entry.RequestMessage.Path)).ToList();
 
-        requests.Count.ShouldBeGreaterThan(10);
+        requests.Count.ShouldBeGreaterThan(8);
+        requests.ShouldNotContain(request => request.Path.Contains("worklog", StringComparison.OrdinalIgnoreCase), "the records of the worklog (and their authors) are never read");
         requests.Select(request => request.Method).Distinct().Order().ShouldBe(["GET", "POST"]);
         requests.Where(request => request.Method == "POST").Select(request => request.Path).Distinct().Order().ShouldBe(ReadingPosts.Order());
     }

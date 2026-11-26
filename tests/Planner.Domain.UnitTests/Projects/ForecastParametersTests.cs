@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Planner.Domain.Common;
+using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Projects;
 
 namespace Planner.Domain.UnitTests.Projects;
@@ -15,208 +16,59 @@ public class ForecastParametersTests
     [Fact]
     public void Default_MatchesDocumentedValues()
     {
-        Default.TauDays.ShouldBe(365);
-        Default.Kappa.ShouldBe(5);
-        Default.K.ShouldBe(10);
-        Default.Omega.ShouldBe(new Omega(1, 1, 1, 1, 2));
-        Default.NMin.ShouldBe(20);
-        Default.WMax.ShouldBe(20);
-        Default.NominalCoverage.ShouldBe(0.70);
-        Default.KMinGroup.ShouldBe(3);
-        Default.Ridge.ShouldBe(1e-9);
+        Default.AlphaText.ShouldBe(0.6);
+        Default.AlphaLabels.ShouldBe(0.2);
+        Default.AlphaArea.ShouldBe(0.2);
+        Default.NMin.ShouldBe(5);
+        Default.SMin.ShouldBe(0.2);
+        Default.WMax.ShouldBe(10);
+        Default.EpsBorder.ShouldBe(0.05);
+        Default.NCl.ShouldBe(10);
+        Default.AnalogsShown.ShouldBe(10);
+        Default.RiskMediumFrom.ShouldBe(0.3);
+        Default.RiskHighFrom.ShouldBe(0.6);
+        Default.TrustHighN.ShouldBe(15);
+        Default.TrustHighRatio.ShouldBe(3);
+        Default.TrustMediumN.ShouldBe(8);
+        Default.TrustMediumRatio.ShouldBe(5);
+        Default.TextMode.ShouldBe(TextMode.Words);
+        Default.Seed.ShouldBe(42);
+        Default.KMinGroup.ShouldBe(5);
     }
 
-    public static TheoryData<string, ForecastParameters> OutOfRange() => new()
-    {
-        { "tauDays", Default with { TauDays = 6 } },
-        { "tauDays", Default with { TauDays = 3651 } },
-        { "kappa", Default with { Kappa = 0.4 } },
-        { "kappa", Default with { Kappa = 50.1 } },
-        { "k", Default with { K = 2 } },
-        { "k", Default with { K = 51 } },
-        { "omega.type", Default with { Omega = Default.Omega with { Type = 0 } } },
-        { "omega.type", Default with { Omega = Default.Omega with { Type = 10.5 } } },
-        { "omega.labels", Default with { Omega = Default.Omega with { Labels = -1 } } },
-        { "omega.components", Default with { Omega = Default.Omega with { Components = 11 } } },
-        { "omega.complexity", Default with { Omega = Default.Omega with { Complexity = 10.1 } } },
-        { "omega.text", Default with { Omega = Default.Omega with { Text = -0.1 } } },
-        { "kernelMinBandwidth", Default with { KernelMinBandwidth = 0 } },
-        { "kernelMinBandwidth", Default with { KernelMinBandwidth = 1.1 } },
-        { "nEffMin", Default with { NEffMin = 1 } },
-        { "nEffMin", Default with { NEffMin = 11 } },
-        { "nMin", Default with { NMin = 4 } },
-        { "nMin", Default with { NMin = 501 } },
-        { "wMax", Default with { WMax = 1 } },
-        { "wMax", Default with { WMax = 101 } },
-        { "nominalCoverage", Default with { NominalCoverage = 0.49 } },
-        { "nominalCoverage", Default with { NominalCoverage = 0.96 } },
-        { "calibrationWindow", Default with { CalibrationWindow = 9 } },
-        { "calibrationWindow", Default with { CalibrationWindow = 1001 } },
-        { "calibrationMin", Default with { CalibrationMin = 4 } },
-        { "trustHighFrom", Default with { TrustHighFrom = 1 } },
-        { "trustMediumFrom", Default with { TrustMediumFrom = 0 } },
-        { "riskMediumFrom", Default with { RiskMediumFrom = 1 } },
-        { "riskHighFrom", Default with { RiskHighFrom = 0 } },
-        { "rhoDefault", Default with { RhoDefault = 1 } },
-        { "rhoDefault", Default with { RhoDefault = -0.1 } },
-        { "rhoMinGroups", Default with { RhoMinGroups = 1 } },
-        { "rhoMinGroups", Default with { RhoMinGroups = 51 } },
-        { "rhoWindow", Default with { RhoWindow = 19 } },
-        { "rhoWindow", Default with { RhoWindow = 1001 } },
-        { "mcRuns", Default with { McRuns = 999 } },
-        { "mcRuns", Default with { McRuns = 100001 } },
-        { "lambda", Default with { Lambda = -0.1 } },
-        { "lambda", Default with { Lambda = 1.1 } },
-        { "kMinGroup", Default with { KMinGroup = 2 } },
-        { "kMinGroup", Default with { KMinGroup = 21 } },
-        { "minTypeCount", Default with { MinTypeCount = 0 } },
-        { "minTypeCount", Default with { MinTypeCount = 51 } },
-        { "ridge", Default with { Ridge = 1e-13 } },
-        { "ridge", Default with { Ridge = 1e-2 } },
-        { "kappa", Default with { Kappa = double.NaN } },
-    };
-
-    [Theory]
-    [MemberData(nameof(OutOfRange))]
-    public void Validate_ValueOutsideBounds_ReportsOutOfRange(string field, ForecastParameters parameters)
-        => parameters.Validate().ShouldContain(new Violation(field, "out_of_range"));
-
-    [Fact]
-    public void Validate_TauDaysNull_MeansInfinityAndIsValid()
-        => (Default with { TauDays = null }).Validate().ShouldBeEmpty();
-
-    [Fact]
-    public void Validate_BoundaryValues_AreValid()
-    {
-        var boundary = Default with
-        {
-            TauDays = 7,
-            Kappa = 0.5,
-            K = 3,
-            Omega = new Omega(10, 0, 0, 0, 10),
-            NEffMin = 2,
-            NMin = 5,
-            WMax = 100,
-            NominalCoverage = 0.95,
-            CalibrationWindow = 10,
-            CalibrationMin = 10,
-            RhoDefault = 0,
-            McRuns = 100000,
-            Lambda = 1,
-            KMinGroup = 20,
-            MinTypeCount = 1,
-            Ridge = 1e-12,
-        };
-
-        boundary.Validate().ShouldBeEmpty();
-    }
-
-    [Fact]
-    public void Validate_AllOmegaWeightsZero_IsInvalid()
-    {
-        var violations = (Default with { Omega = new Omega(0, 0, 0, 0, 0) }).Validate();
-
-        violations.ShouldContain(new Violation("omega", "invalid"));
-        violations.ShouldContain(new Violation("omega.type", "out_of_range"));
-    }
-
-    [Fact]
-    public void Validate_TrustMediumNotBelowHigh_ReportsMustBeLessThanHighOnTheMediumField()
-    {
-        (Default with { TrustMediumFrom = 0.6, TrustHighFrom = 0.6 }).Validate()
-            .ShouldBe([new Violation("trustMediumFrom", "must_be_less_than_high")]);
-        (Default with { TrustMediumFrom = 0.7, TrustHighFrom = 0.6 }).Validate()
-            .ShouldBe([new Violation("trustMediumFrom", "must_be_less_than_high")]);
-    }
-
-    [Fact]
-    public void Validate_RiskMediumNotBelowHigh_ReportsMustBeLessThanHighOnTheMediumField()
-    {
-        (Default with { RiskMediumFrom = 0.7, RiskHighFrom = 0.6 }).Validate()
-            .ShouldBe([new Violation("riskMediumFrom", "must_be_less_than_high")]);
-        (Default with { RiskMediumFrom = 0.6, RiskHighFrom = 0.6 }).Validate()
-            .ShouldBe([new Violation("riskMediumFrom", "must_be_less_than_high")]);
-    }
-
-    [Fact]
-    public void Validate_MediumJustBelowHigh_IsValid()
-    {
-        (Default with { TrustMediumFrom = 0.59, TrustHighFrom = 0.6 }).Validate().ShouldBeEmpty();
-        (Default with { RiskMediumFrom = 0.01, RiskHighFrom = 0.02 }).Validate().ShouldBeEmpty();
-    }
-
-    [Fact]
-    public void Validate_CalibrationMinAboveWindow_ReportsMustNotExceedWindow()
-    {
-        (Default with { CalibrationMin = 61 }).Validate()
-            .ShouldBe([new Violation("calibrationMin", "must_not_exceed_window")]);
-        (Default with { CalibrationWindow = 30, CalibrationMin = 31 }).Validate()
-            .ShouldBe([new Violation("calibrationMin", "must_not_exceed_window")]);
-    }
-
-    [Fact]
-    public void Validate_CalibrationMinEqualToWindow_IsValid()
-    {
-        (Default with { CalibrationWindow = 40, CalibrationMin = 40 }).Validate().ShouldBeEmpty();
-        (Default with { CalibrationWindow = 1000, CalibrationMin = 1000 }).Validate().ShouldBeEmpty();
-    }
-
-    [Fact]
-    public void Validate_BadWindowAndMin_AreReportedOnceEach_WithoutTheCrossFieldRule()
-    {
-        // The window is out of range itself: the min is not compared with a meaningless window.
-        var violations = (Default with { CalibrationWindow = 9, CalibrationMin = 20 }).Validate();
-
-        violations.ShouldBe([new Violation("calibrationWindow", "out_of_range")]);
-    }
-
-    /// <summary>For every key: the value just inside each bound is valid and the value just outside is not.</summary>
+    /// <summary>For every numeric key: the value just inside each bound is valid and the value just outside is not.</summary>
     public static TheoryData<string, ForecastParameters, ForecastParameters> BoundaryTable() => new()
     {
-        { "tauDays", Default with { TauDays = 7 }, Default with { TauDays = 6 } },
-        { "tauDays", Default with { TauDays = 3650 }, Default with { TauDays = 3651 } },
-        { "kappa", Default with { Kappa = 0.5 }, Default with { Kappa = 0.49 } },
-        { "kappa", Default with { Kappa = 50 }, Default with { Kappa = 50.01 } },
-        { "k", Default with { K = 3 }, Default with { K = 2 } },
-        { "k", Default with { K = 50 }, Default with { K = 51 } },
-        { "omega.text", Default with { Omega = Default.Omega with { Text = 0 } }, Default with { Omega = Default.Omega with { Text = -0.01 } } },
-        { "omega.text", Default with { Omega = Default.Omega with { Text = 10 } }, Default with { Omega = Default.Omega with { Text = 10.01 } } },
-        { "omega.type", Default with { Omega = Default.Omega with { Type = 0.01 } }, Default with { Omega = Default.Omega with { Type = 0 } } },
-        { "omega.type", Default with { Omega = Default.Omega with { Type = 10 } }, Default with { Omega = Default.Omega with { Type = 10.01 } } },
-        { "kernelMinBandwidth", Default with { KernelMinBandwidth = 1e-9 }, Default with { KernelMinBandwidth = 0 } },
-        { "kernelMinBandwidth", Default with { KernelMinBandwidth = 1 }, Default with { KernelMinBandwidth = 1.0001 } },
-        { "nEffMin", Default with { NEffMin = 2 }, Default with { NEffMin = 1 } },
-        { "nEffMin", Default with { NEffMin = 10 }, Default with { NEffMin = 11 } },
-        { "nMin", Default with { NMin = 5 }, Default with { NMin = 4 } },
+        // The weights are valid one by one at their bounds (the sum rule is a separate test): the others are set to keep the sum at 1.
+        { "alphaText", Default with { AlphaText = 1, AlphaLabels = 0, AlphaArea = 0 }, Default with { AlphaText = 1.01, AlphaLabels = 0, AlphaArea = 0 } },
+        { "alphaLabels", Default with { AlphaText = 0, AlphaLabels = 1, AlphaArea = 0 }, Default with { AlphaText = 0, AlphaLabels = -0.01, AlphaArea = 1.01 } },
+        { "alphaArea", Default with { AlphaText = 0, AlphaLabels = 0, AlphaArea = 1 }, Default with { AlphaText = 1.01, AlphaLabels = 0, AlphaArea = -0.01 } },
+        { "nMin", Default with { NMin = 3 }, Default with { NMin = 2 } },
         { "nMin", Default with { NMin = 500 }, Default with { NMin = 501 } },
+        { "sMin", Default with { SMin = 0 }, Default with { SMin = -0.01 } },
+        { "sMin", Default with { SMin = 1 }, Default with { SMin = 1.01 } },
         { "wMax", Default with { WMax = 2 }, Default with { WMax = 1 } },
-        { "wMax", Default with { WMax = 100 }, Default with { WMax = 101 } },
-        { "nominalCoverage", Default with { NominalCoverage = 0.5 }, Default with { NominalCoverage = 0.4999 } },
-        { "nominalCoverage", Default with { NominalCoverage = 0.95 }, Default with { NominalCoverage = 0.9501 } },
-        { "calibrationWindow", Default with { CalibrationWindow = 10, CalibrationMin = 10 }, Default with { CalibrationWindow = 9 } },
-        { "calibrationWindow", Default with { CalibrationWindow = 1000 }, Default with { CalibrationWindow = 1001 } },
-        { "calibrationMin", Default with { CalibrationMin = 5 }, Default with { CalibrationMin = 4 } },
-        { "trustHighFrom", Default with { TrustHighFrom = 0.99 }, Default with { TrustHighFrom = 1 } },
-        { "trustHighFrom", Default with { TrustHighFrom = 0.31 }, Default with { TrustHighFrom = 0 } },
-        { "trustMediumFrom", Default with { TrustMediumFrom = 0.01 }, Default with { TrustMediumFrom = 0 } },
+        { "wMax", Default with { WMax = 1000 }, Default with { WMax = 1001 } },
+        { "epsBorder", Default with { EpsBorder = 0 }, Default with { EpsBorder = -0.01 } },
+        { "epsBorder", Default with { EpsBorder = 0.5 }, Default with { EpsBorder = 0.51 } },
+        { "nCl", Default with { NCl = 4 }, Default with { NCl = 3 } },
+        { "nCl", Default with { NCl = 1000 }, Default with { NCl = 1001 } },
+        { "analogsShown", Default with { AnalogsShown = 1 }, Default with { AnalogsShown = 0 } },
+        { "analogsShown", Default with { AnalogsShown = 50 }, Default with { AnalogsShown = 51 } },
         { "riskMediumFrom", Default with { RiskMediumFrom = 0.01 }, Default with { RiskMediumFrom = 0 } },
         { "riskHighFrom", Default with { RiskHighFrom = 0.99 }, Default with { RiskHighFrom = 1 } },
-        { "rhoDefault", Default with { RhoDefault = 0 }, Default with { RhoDefault = -0.0001 } },
-        { "rhoDefault", Default with { RhoDefault = 0.9999 }, Default with { RhoDefault = 1 } },
-        { "rhoMinGroups", Default with { RhoMinGroups = 2 }, Default with { RhoMinGroups = 1 } },
-        { "rhoMinGroups", Default with { RhoMinGroups = 50 }, Default with { RhoMinGroups = 51 } },
-        { "rhoWindow", Default with { RhoWindow = 20 }, Default with { RhoWindow = 19 } },
-        { "rhoWindow", Default with { RhoWindow = 1000 }, Default with { RhoWindow = 1001 } },
-        { "mcRuns", Default with { McRuns = 1000 }, Default with { McRuns = 999 } },
-        { "mcRuns", Default with { McRuns = 100000 }, Default with { McRuns = 100001 } },
-        { "lambda", Default with { Lambda = 0 }, Default with { Lambda = -0.01 } },
-        { "lambda", Default with { Lambda = 1 }, Default with { Lambda = 1.01 } },
+        { "trustHighN", Default with { TrustHighN = 1 }, Default with { TrustHighN = 0 } },
+        { "trustHighN", Default with { TrustHighN = 1000 }, Default with { TrustHighN = 1001 } },
+        { "trustHighRatio", Default with { TrustHighRatio = 1 }, Default with { TrustHighRatio = 0.99 } },
+        { "trustHighRatio", Default with { TrustHighRatio = 100 }, Default with { TrustHighRatio = 100.01 } },
+        { "trustMediumN", Default with { TrustMediumN = 1 }, Default with { TrustMediumN = 0 } },
+        { "trustMediumN", Default with { TrustMediumN = 1000 }, Default with { TrustMediumN = 1001 } },
+        { "trustMediumRatio", Default with { TrustMediumRatio = 1 }, Default with { TrustMediumRatio = 0.99 } },
+        { "trustMediumRatio", Default with { TrustMediumRatio = 100 }, Default with { TrustMediumRatio = 100.01 } },
+        { "seed", Default with { Seed = 9007199254740991 }, Default with { Seed = 9007199254740992 } },
+        { "seed", Default with { Seed = -9007199254740991 }, Default with { Seed = -9007199254740992 } },
         { "kMinGroup", Default with { KMinGroup = 3 }, Default with { KMinGroup = 2 } },
         { "kMinGroup", Default with { KMinGroup = 20 }, Default with { KMinGroup = 21 } },
-        { "minTypeCount", Default with { MinTypeCount = 1 }, Default with { MinTypeCount = 0 } },
-        { "minTypeCount", Default with { MinTypeCount = 50 }, Default with { MinTypeCount = 51 } },
-        { "ridge", Default with { Ridge = 1e-12 }, Default with { Ridge = 9e-13 } },
-        { "ridge", Default with { Ridge = 1e-3 }, Default with { Ridge = 1.1e-3 } },
     };
 
     [Theory]
@@ -228,25 +80,43 @@ public class ForecastParametersTests
     }
 
     [Fact]
-    public void Validate_NullOmega_IsRequired()
-        => (Default with { Omega = null! }).Validate().ShouldContain(new Violation("omega", "required"));
+    public void Validate_NaN_IsOutOfRange()
+        => (Default with { SMin = double.NaN }).Validate().ShouldContain(new Violation("sMin", "out_of_range"));
 
     [Fact]
-    public void Validate_OnlyTypeNonZero_IsValid()
-        => (Default with { Omega = new Omega(1, 0, 0, 0, 0) }).Validate().ShouldBeEmpty();
+    public void Validate_WeightsMustSumToOne_WithinTheTolerance()
+    {
+        (Default with { AlphaText = 0.5 }).Validate().ShouldBe([new Violation("alphaText", "must_sum_to_one")]);
+        (Default with { AlphaText = 0.6 + 5e-7 }).Validate().ShouldBeEmpty();
+        (Default with { AlphaText = 0.6 + 2e-6 }).Validate().ShouldBe([new Violation("alphaText", "must_sum_to_one")]);
+    }
 
     [Fact]
-    public void Validate_TypeZeroWithOtherWeights_RejectsOnlyType()
-        => (Default with { Omega = new Omega(0, 1, 1, 1, 2) }).Validate()
-            .ShouldBe([new Violation("omega.type", "out_of_range")]);
+    public void Validate_AWeightOutOfRange_IsReportedOnceWithoutTheSumRule()
+        => (Default with { AlphaText = 1.5 }).Validate().ShouldBe([new Violation("alphaText", "out_of_range")]);
 
-    [Theory]
-    [InlineData(null, true)]
-    [InlineData(7, true)]
-    [InlineData(365, true)]
-    [InlineData(6, false)]
-    public void Validate_TauDays_NullMeansInfinity_SevenIsTheLowestFiniteValue(int? tauDays, bool valid)
-        => (Default with { TauDays = tauDays }).Validate().Count.ShouldBe(valid ? 0 : 1);
+    [Fact]
+    public void Validate_RiskMediumNotBelowHigh_ReportsMustBeLessThanHighOnTheMediumField()
+    {
+        (Default with { RiskMediumFrom = 0.7, RiskHighFrom = 0.6 }).Validate()
+            .ShouldBe([new Violation("riskMediumFrom", "must_be_less_than_high")]);
+        (Default with { RiskMediumFrom = 0.6, RiskHighFrom = 0.6 }).Validate()
+            .ShouldBe([new Violation("riskMediumFrom", "must_be_less_than_high")]);
+        (Default with { RiskMediumFrom = 0.01, RiskHighFrom = 0.02 }).Validate().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Validate_UndefinedTextMode_IsRejected()
+        => (Default with { TextMode = (TextMode)7 }).Validate().ShouldContain(new Violation("textMode", "out_of_range"));
+
+    [Fact]
+    public void Validate_TheSeedIsAnyIntegerADoubleHoldsExactly()
+    {
+        (Default with { Seed = 0 }).Validate().ShouldBeEmpty();
+        (Default with { Seed = -1 }).Validate().ShouldBeEmpty();
+        (Default with { Seed = long.MaxValue }).Validate().ShouldContain(new Violation("seed", "out_of_range"));
+        (Default with { Seed = -1 }).SeedToBits().ShouldBe(ulong.MaxValue);
+    }
 
     [Fact]
     public void AuditActions_ContainProjectDeleted_AndTheCodeIsStable()
@@ -268,10 +138,10 @@ public class ForecastParametersTests
         var hashes = new[]
         {
             Default.Hash(),
-            (Default with { K = 11 }).Hash(),
-            (Default with { TauDays = null }).Hash(),
-            (Default with { Omega = Default.Omega with { Text = 3 } }).Hash(),
-            (Default with { Ridge = 1e-8 }).Hash(),
+            (Default with { NCl = 11 }).Hash(),
+            (Default with { Seed = 43 }).Hash(),
+            (Default with { TextMode = TextMode.Claude }).Hash(),
+            (Default with { AlphaText = 0.7, AlphaLabels = 0.1 }).Hash(),
         };
 
         hashes.Distinct().Count().ShouldBe(hashes.Length);
@@ -286,21 +156,12 @@ public class ForecastParametersTests
         using var document = JsonDocument.Parse(json);
         document.RootElement.EnumerateObject().Select(p => p.Name).ShouldBe(
         [
-            "tauDays", "kappa", "k", "omega", "kernelMinBandwidth", "nEffMin", "nMin", "wMax", "nominalCoverage",
-            "calibrationWindow", "calibrationMin", "trustHighFrom", "trustMediumFrom", "riskMediumFrom", "riskHighFrom",
-            "rhoDefault", "rhoMinGroups", "rhoWindow", "mcRuns", "lambda", "kMinGroup", "minTypeCount", "ridge",
+            "alphaText", "alphaLabels", "alphaArea", "nMin", "sMin", "wMax", "epsBorder", "nCl", "analogsShown",
+            "riskMediumFrom", "riskHighFrom", "trustHighN", "trustHighRatio", "trustMediumN", "trustMediumRatio",
+            "textMode", "seed", "kMinGroup",
         ]);
-        document.RootElement.GetProperty("omega").EnumerateObject().Select(p => p.Name)
-            .ShouldBe(["type", "labels", "components", "complexity", "text"]);
-        document.RootElement.GetProperty("tauDays").GetInt32().ShouldBe(365);
+        document.RootElement.GetProperty("textMode").GetString().ShouldBe("words");
+        document.RootElement.GetProperty("seed").GetInt64().ShouldBe(42);
         json.ShouldNotContain(" ");
-    }
-
-    [Fact]
-    public void CanonicalJson_NullTauDays_IsWrittenAsNull()
-    {
-        using var document = JsonDocument.Parse((Default with { TauDays = null }).CanonicalJson());
-
-        document.RootElement.GetProperty("tauDays").ValueKind.ShouldBe(JsonValueKind.Null);
     }
 }

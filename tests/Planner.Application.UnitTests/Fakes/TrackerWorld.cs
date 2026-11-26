@@ -95,27 +95,14 @@ internal sealed class TrackerWorld
         return connection;
     }
 
-    /// <summary>A stored project with the standard six statuses; <paramref name="author"/> becomes its team lead.</summary>
+    /// <summary>A stored project; <paramref name="author"/> becomes its team lead.</summary>
     public Project AddProject(TrackerConnection connection, Guid? author = null, string key = "DEMO")
     {
         var project = Project.Create(connection.Id, "10001", key, "Demo Shop", author ?? UserId, Time.GetUtcNow());
-        foreach (var status in Adapter.StatusesResult.Value)
-        {
-            project.UpsertStatus(
-                status.ExternalId,
-                status.Name,
-                status.Category,
-                status.Position,
-                status.InWorkflow,
-                StatusRoleSuggester.Suggest(status.Category, status.Name),
-                Time.GetUtcNow());
-        }
 
         Projects.Add(project);
         return project;
     }
-
-    public ProjectStatus Status(Project project, string name) => project.Statuses.Single(status => status.Name == name);
 
     public CreateConnectionHandler CreateConnection()
         => new(CurrentUser, Adapters, Connections, Protector, Time);
@@ -135,11 +122,6 @@ internal sealed class TrackerWorld
     public CreateProjectHandler CreateProject()
         => new(CurrentUser, Connections, Adapters, Infos, Projects, Audit, Dtos, Time);
 
-    public UpdateStatusMappingHandler UpdateStatusMapping()
-        => new(Access, Projects, Audit, UnitOfWork, Recompute, Time);
-
-    public UpdateCalendarHandler UpdateCalendar()
-        => new(Access, Projects, Connections, Audit, UnitOfWork, Recompute, Dtos, Time);
 
     public ListMembersHandler ListMembers()
         => new(Access, ProjectQueries, Identity);
@@ -153,14 +135,19 @@ internal sealed class TrackerWorld
     public RemoveMemberHandler RemoveMember()
         => new(Access, Projects, Audit);
 
-    public UpdateComplexityMappingHandler UpdateComplexityMapping()
-        => new(Access, Projects, Audit, UnitOfWork, Recompute, Time);
+    public FakeConceptExtractor Concepts { get; } = new();
+
+    public FakeConceptIndexScheduler ConceptScheduler { get; } = new();
+
+    public FakeForecastModelWarmer ModelWarmer { get; } = new();
+
+    public FakeConceptIndexStore ConceptIndex { get; } = new();
 
     public UpdateForecastParametersHandler UpdateForecastParameters()
-        => new(Access, Projects, Audit, Time);
+        => new(Access, Projects, Audit, Time, Concepts, ConceptScheduler, ModelWarmer, UnitOfWork);
 
     public GetForecastParametersHandler GetForecastParameters(ForecastingOptions? options = null)
-        => new(Access, ProjectQueries, Microsoft.Extensions.Options.Options.Create(options ?? new ForecastingOptions()));
+        => new(Access, ProjectQueries, Microsoft.Extensions.Options.Options.Create(options ?? new ForecastingOptions()), Concepts, ConceptIndex);
 
     public ListAuditEntriesHandler ListAuditEntries()
         => new(Access, AuditQueries);

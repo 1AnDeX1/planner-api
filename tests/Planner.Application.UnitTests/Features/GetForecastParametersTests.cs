@@ -1,15 +1,17 @@
 using System.Globalization;
 using System.Text.Json;
+using Planner.Application.Abstractions.Forecasting;
 using Planner.Application.Features.Meta;
 using Planner.Application.Features.Projects;
 using Planner.Application.UnitTests.Fakes;
+using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Projects;
 
 namespace Planner.Application.UnitTests.Features;
 
 /// <summary>
-/// <c>GET /projects/{id}/forecast-parameters</c>: the values, defaults, engine and bounds a settings screen shows. Who may call it is covered
-/// with the other administrative functions in <see cref="ProjectAdministrationTests"/>.
+/// <c>GET /projects/{id}/forecast-parameters</c>: the values, defaults, engine and bounds a settings screen shows, and the text mode with the
+/// state of the index of concepts. Who may call it is covered with the other administrative functions in <see cref="ProjectAdministrationTests"/>.
 /// </summary>
 public class GetForecastParametersTests
 {
@@ -34,11 +36,7 @@ public class GetForecastParametersTests
         return result.Value;
     }
 
-    /// <summary>The body of a PATCH that sets <paramref name="key"/> (<c>omega.text</c> goes inside <c>omega</c>) to a literal JSON value.</summary>
-    private static string PatchBody(string key, string literal)
-        => key.StartsWith("omega.", StringComparison.Ordinal)
-            ? "{\"omega\":{\"" + key["omega.".Length..] + "\":" + literal + "}}"
-            : "{\"" + key + "\":" + literal + "}";
+    private static string PatchBody(string key, string literal) => "{\"" + key + "\":" + literal + "}";
 
     /// <summary>The errors on <paramref name="key"/> of a PATCH that sets it to <paramref name="literal"/> on a fresh project with the defaults.</summary>
     private static async Task<string[]> PatchErrorsAsync(string key, string literal)
@@ -55,17 +53,11 @@ public class GetForecastParametersTests
         return (await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch(PatchBody(key, literal))), Ct)).IsSuccess;
     }
 
-    /// <summary>Whether the property of <see cref="ForecastParameters"/> behind the key is an integer (a PATCH takes only whole numbers for it).</summary>
+    /// <summary>Whether the property of <see cref="ForecastParameters"/> behind the key is a whole number (a PATCH takes only whole numbers for it).</summary>
     private static bool IsInteger(string key)
     {
-        if (key.StartsWith("omega.", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
         var property = typeof(ForecastParameters).GetProperty(char.ToUpperInvariant(key[0]) + key[1..])!;
-        var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
-        return type == typeof(int);
+        return property.PropertyType == typeof(int) || property.PropertyType == typeof(long);
     }
 
     private static string Literal(double value, bool integer)
@@ -92,16 +84,16 @@ public class GetForecastParametersTests
         var dto = await ReadAsync(world, project);
 
         var keys = ForecastParameterRules.All.Select(rule => rule.Key).ToArray();
-        dto.Engine.ShouldBe("simple");
+        dto.Engine.ShouldBe("cluster");
         dto.Parameters.Keys.ShouldBe(keys);
         dto.Defaults.Keys.ShouldBe(keys);
-        dto.ActiveInCurrentEngine.Keys.ShouldBe(keys);
         dto.Bounds.Keys.ShouldBe(keys);
         dto.Parameters.ShouldBe(dto.Defaults);
-        dto.Parameters["tauDays"].ShouldBe(365);
-        dto.Parameters["k"].ShouldBe(10);
-        dto.Parameters["omega.text"].ShouldBe(2);
-        dto.Parameters["ridge"].ShouldBe(1e-9);
+        dto.Parameters["nMin"].ShouldBe(5);
+        dto.Parameters["alphaText"].ShouldBe(0.6);
+        dto.Parameters["seed"].ShouldBe(42);
+        dto.TextMode.ShouldBe("words");
+        dto.DefaultTextMode.ShouldBe("words");
     }
 
     [Fact]
@@ -109,19 +101,17 @@ public class GetForecastParametersTests
     {
         var (world, project) = LedProject();
         (await world.UpdateForecastParameters().HandleAsync(
-            new UpdateForecastParametersCommand(project.Id, Patch("""{"k":5,"tauDays":null,"omega":{"text":3},"calibrationMin":30}""")), Ct)).IsSuccess.ShouldBeTrue();
+            new UpdateForecastParametersCommand(project.Id, Patch("""{"nMin":8,"sMin":0.3,"seed":7}""")), Ct)).IsSuccess.ShouldBeTrue();
 
         var dto = await ReadAsync(world, project);
 
-        dto.Parameters["k"].ShouldBe(5);
-        dto.Parameters["tauDays"].ShouldBeNull("no decay is null, not 0");
-        dto.Parameters["omega.text"].ShouldBe(3);
-        dto.Parameters["omega.type"].ShouldBe(1);
-        dto.Parameters["calibrationMin"].ShouldBe(30);
-        dto.Defaults["k"].ShouldBe(10);
-        dto.Defaults["tauDays"].ShouldBe(365);
-        dto.Defaults["omega.text"].ShouldBe(2);
-        dto.Defaults["calibrationMin"].ShouldBe(20);
+        dto.Parameters["nMin"].ShouldBe(8);
+        dto.Parameters["sMin"].ShouldBe(0.3);
+        dto.Parameters["seed"].ShouldBe(7);
+        dto.Parameters["alphaText"].ShouldBe(0.6);
+        dto.Defaults["nMin"].ShouldBe(5);
+        dto.Defaults["sMin"].ShouldBe(0.2);
+        dto.Defaults["seed"].ShouldBe(42);
     }
 
     [Fact]
@@ -133,38 +123,91 @@ public class GetForecastParametersTests
     }
 
     [Fact]
-    public async Task Get_ActiveInCurrentEngine_IsPerKey_AndOmegaCoversItsWeights()
-    {
-        var (world, project) = LedProject();
-
-        var dto = await ReadAsync(world, project);
-
-        dto.ActiveInCurrentEngine.Where(pair => pair.Value).Select(pair => pair.Key).ShouldBe(
-            ["k", "omega.type", "omega.labels", "omega.components", "omega.complexity", "omega.text", "nMin", "wMax", "riskMediumFrom", "riskHighFrom"],
-            ignoreOrder: true);
-        dto.ActiveInCurrentEngine["kappa"].ShouldBeFalse();
-        dto.ActiveInCurrentEngine["tauDays"].ShouldBeFalse();
-
-        // The list PATCH answers with names the same keys (omega as a whole).
-        var patched = (await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("{}")), Ct)).Value;
-        patched.ActiveInCurrentEngine.ShouldBe(
-            dto.ActiveInCurrentEngine.Where(pair => pair.Value).Select(pair => pair.Key.Split('.')[0]).Distinct(),
-            ignoreOrder: true);
-    }
-
-    [Fact]
     public async Task Get_Bounds_AreTheDocumentedOnes()
     {
         var (world, project) = LedProject();
 
         var bounds = (await ReadAsync(world, project)).Bounds;
 
-        bounds["k"].ShouldBe(new ParameterBoundsDto(3, 50, false, false, false, null, null));
-        bounds["tauDays"].ShouldBe(new ParameterBoundsDto(7, 3650, false, false, true, null, null));
-        bounds["omega.type"].ShouldBe(new ParameterBoundsDto(0, 10, true, false, false, null, null));
-        bounds["trustMediumFrom"].ShouldBe(new ParameterBoundsDto(0, 1, true, true, false, "trustHighFrom", null));
-        bounds["calibrationMin"].ShouldBe(new ParameterBoundsDto(5, 1000, false, false, false, null, "calibrationWindow"));
+        bounds["nMin"].ShouldBe(new ParameterBoundsDto(3, 500, false, false, null));
+        bounds["sMin"].ShouldBe(new ParameterBoundsDto(0, 1, false, false, null));
+        bounds["epsBorder"].ShouldBe(new ParameterBoundsDto(0, 0.5, false, false, null));
+        bounds["riskMediumFrom"].ShouldBe(new ParameterBoundsDto(0, 1, true, true, "riskHighFrom"));
+        bounds["seed"].ShouldBe(new ParameterBoundsDto(-9007199254740991, 9007199254740991, false, false, null));
     }
+
+    // ---- the text mode and the index of concepts
+
+    [Fact]
+    public async Task Get_TextMode_AvailableModes_FollowTheKey_AndTheIndexShowsTheCounts()
+    {
+        var (world, project) = LedProject();
+        world.ConceptIndex.Counts = new ConceptIndexCounts(250, 640);
+
+        var withoutKey = await ReadAsync(world, project);
+        withoutKey.AvailableTextModes.ShouldBe(["words"]);
+        withoutKey.TextIndex.ShouldBe(new TextIndexDto("words", 250, 640));
+
+        world.Concepts.IsConfigured = true;
+        (await ReadAsync(world, project)).AvailableTextModes.ShouldBe(["words", "claude"]);
+    }
+
+    [Fact]
+    public async Task Patch_TextModeClaudeWithoutAKey_IsRefused_AndNothingChanges()
+    {
+        var (world, project) = LedProject();
+
+        var result = await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"textMode":"claude"}""")), Ct);
+
+        result.Error!.Code.ShouldBe("project.text_mode_unavailable");
+        result.Error.FieldErrors!["textMode"].ShouldBe(["unavailable"]);
+        project.ForecastParameters.TextMode.ShouldBe(TextMode.Words);
+        world.ConceptScheduler.Requested.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Patch_AChange_AsksForTheModelToBeBuilt_ASameValueOrARejectionDoesNot()
+    {
+        var (world, project) = LedProject();
+
+        (await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"nCl":12}""")), Ct)).IsSuccess.ShouldBeTrue();
+        world.ModelWarmer.Requested.ShouldBe([project.Id]);
+
+        (await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"nCl":12}""")), Ct)).IsSuccess.ShouldBeTrue();
+        (await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"nCl":1}""")), Ct)).IsFailure.ShouldBeTrue();
+        world.ModelWarmer.Requested.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Patch_TextModeClaudeWithAKey_SwitchesAndStartsTheExtraction()
+    {
+        var (world, project) = LedProject();
+        world.Concepts.IsConfigured = true;
+
+        var result = await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"textMode":"claude"}""")), Ct);
+
+        result.IsSuccess.ShouldBeTrue(result.Error?.Code);
+        result.Value.TextMode.ShouldBe(TextMode.Claude);
+        project.ForecastParameters.TextMode.ShouldBe(TextMode.Claude);
+        world.ConceptScheduler.Requested.ShouldBe([project.Id]);
+
+        // Saying it again changes nothing and starts nothing.
+        await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"textMode":"claude"}""")), Ct);
+        world.ConceptScheduler.Requested.Count.ShouldBe(1);
+
+        // Going back to words is always possible, with or without a key.
+        world.Concepts.IsConfigured = false;
+        (await world.UpdateForecastParameters().HandleAsync(new UpdateForecastParametersCommand(project.Id, Patch("""{"textMode":"words"}""")), Ct)).IsSuccess.ShouldBeTrue();
+        project.ForecastParameters.TextMode.ShouldBe(TextMode.Words);
+    }
+
+    [Theory]
+    [InlineData("\"Claude\"")]
+    [InlineData("\"other\"")]
+    [InlineData("1")]
+    [InlineData("null")]
+    public async Task Patch_TextMode_OnlyTheTwoNamesExactly(string literal)
+        => (await PatchErrorsAsync("textMode", literal)).ShouldBe(["invalid"]);
 
     // ---- the same rules as PATCH
 
@@ -181,20 +224,19 @@ public class GetForecastParametersTests
         var atMin = bounds.MinExclusive ? Math.BitIncrement(bounds.Min) : bounds.Min;
         var atMax = bounds.MaxExclusive ? Math.BitDecrement(bounds.Max) : bounds.Max;
 
-        // Outside: refused on the key itself. (The upper side of a key with `mustNotExceed` is the relation's, with its own code.)
+        // Outside: refused on the key itself.
         (await PatchErrorsAsync(key, Literal(belowMin, integer))).ShouldContain("out_of_range", $"{key} below {bounds.Min}");
-        (await PatchErrorsAsync(key, Literal(aboveMax, integer))).ShouldContain(
-            bounds.MustNotExceed is null ? "out_of_range" : "must_not_exceed_window",
-            $"{key} above {bounds.Max}");
+        (await PatchErrorsAsync(key, Literal(aboveMax, integer))).ShouldContain("out_of_range", $"{key} above {bounds.Max}");
 
         // On the edge that belongs to the interval, and just inside the one that does not: not refused as out of range.
         (await PatchErrorsAsync(key, Literal(atMin, integer))).ShouldNotContain("out_of_range", $"{key} at {atMin}");
         (await PatchErrorsAsync(key, Literal(atMax, integer))).ShouldNotContain("out_of_range", $"{key} at {atMax}");
 
-        // A key that no other key is compared with is simply accepted at both edges.
+        // A key that no other key is compared with is simply accepted at both edges (the weights and the risk thresholds are related).
         var related = ForecastParameterRules.All
-            .SelectMany(rule => new[] { rule.MustBeLessThan, rule.MustNotExceed }.OfType<string>().Select(other => (rule.Key, other)))
+            .SelectMany(rule => new[] { rule.MustBeLessThan }.OfType<string>().Select(other => (rule.Key, other)))
             .SelectMany(pair => new[] { pair.Key, pair.other })
+            .Concat(["alphaText", "alphaLabels", "alphaArea"])
             .ToHashSet();
         if (!related.Contains(key))
         {
@@ -204,26 +246,15 @@ public class GetForecastParametersTests
     }
 
     [Fact]
-    public async Task Get_Nullable_IsTheKeysPatchAcceptsNullFor()
+    public async Task Get_NoKeyMayBeNull()
     {
         var (world, project) = LedProject();
         var bounds = (await ReadAsync(world, project)).Bounds;
 
-        foreach (var (key, bound) in bounds)
+        foreach (var key in bounds.Keys)
         {
-            var errors = await PatchErrorsAsync(key, "null");
-
-            if (bound.Nullable)
-            {
-                (await PatchIsAcceptedAsync(key, "null")).ShouldBeTrue($"{key} may be null");
-            }
-            else
-            {
-                errors.ShouldBe(["invalid"], $"{key} may not be null");
-            }
+            (await PatchErrorsAsync(key, "null")).ShouldBe(["invalid"], $"{key} may not be null");
         }
-
-        bounds.Where(pair => pair.Value.Nullable).Select(pair => pair.Key).ShouldBe(["tauDays"]);
     }
 
     [Fact]
@@ -233,15 +264,36 @@ public class GetForecastParametersTests
         var bounds = (await ReadAsync(world, project)).Bounds;
 
         bounds.Where(pair => pair.Value.MustBeLessThan is not null).Select(pair => (pair.Key, pair.Value.MustBeLessThan)).ShouldBe(
-            [("trustMediumFrom", "trustHighFrom"), ("riskMediumFrom", "riskHighFrom")]);
-        bounds.Where(pair => pair.Value.MustNotExceed is not null).Select(pair => (pair.Key, pair.Value.MustNotExceed)).ShouldBe(
-            [("calibrationMin", "calibrationWindow")]);
+            [("riskMediumFrom", "riskHighFrom")]);
 
-        // Equal values break a "less than"; the same value is fine for a "must not exceed".
-        (await PatchErrorsAsync("trustMediumFrom", "0.6")).ShouldBe(["must_be_less_than_high"]);
+        // Equal values break a "less than"; the weights must add up to one.
         (await PatchErrorsAsync("riskMediumFrom", "0.6")).ShouldBe(["must_be_less_than_high"]);
-        (await PatchErrorsAsync("calibrationMin", "60")).ShouldBeEmpty();
-        (await PatchErrorsAsync("calibrationMin", "61")).ShouldBe(["must_not_exceed_window"]);
+        (await PatchErrorsAsync("alphaText", "0.5")).ShouldBe(["must_sum_to_one"]);
+    }
+
+    [Fact]
+    public async Task Patch_WeightsChangedTogether_AreValidWhenTheyAddUpToOne()
+    {
+        var (world, project) = LedProject();
+
+        var result = await world.UpdateForecastParameters().HandleAsync(
+            new UpdateForecastParametersCommand(project.Id, Patch("""{"alphaText":0.5,"alphaLabels":0.3}""")), Ct);
+
+        result.IsSuccess.ShouldBeTrue(result.Error?.Code);
+        project.ForecastParameters.AlphaText.ShouldBe(0.5);
+        project.ForecastParameters.AlphaLabels.ShouldBe(0.3);
+    }
+
+    [Fact]
+    public async Task Patch_TheKeysOfTheEarlierEngine_AreUnknown()
+    {
+        var (world, project) = LedProject();
+
+        var result = await world.UpdateForecastParameters().HandleAsync(
+            new UpdateForecastParametersCommand(project.Id, Patch("""{"k":5,"tauDays":null,"omega":{"text":3},"kappa":2}""")), Ct);
+
+        result.Error!.FieldErrors!.Keys.OrderBy(key => key, StringComparer.Ordinal).ShouldBe(["k", "kappa", "omega", "tauDays"]);
+        result.Error.FieldErrors.Values.ShouldAllBe(codes => codes.SequenceEqual(new[] { "unknown" }));
     }
 
     // ---- nothing is written
@@ -251,14 +303,14 @@ public class GetForecastParametersTests
     {
         var (world, project) = LedProject();
         var parameters = project.ForecastParameters;
-        var versions = (project.MappingVersion, project.ComplexityMappingVersion, project.IndexVersion, project.UpdatedAt);
+        var versions = (project.ComplexityMappingVersion, project.IndexVersion, project.UpdatedAt);
         world.Time.Advance(TimeSpan.FromHours(1));
 
         await ReadAsync(world, project);
         await ReadAsync(world, project);
 
         project.ForecastParameters.ShouldBe(parameters);
-        (project.MappingVersion, project.ComplexityMappingVersion, project.IndexVersion, project.UpdatedAt).ShouldBe(versions);
+        (project.ComplexityMappingVersion, project.IndexVersion, project.UpdatedAt).ShouldBe(versions);
         world.Audit.Records.ShouldBeEmpty();
     }
 

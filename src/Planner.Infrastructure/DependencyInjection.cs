@@ -19,6 +19,7 @@ using Planner.Application.Features.Projects;
 using Planner.Application.Features.Sync;
 using Planner.Infrastructure.BackgroundJobs;
 using Planner.Infrastructure.Forecasting;
+using Planner.Infrastructure.Forecasting.Anthropic;
 using Planner.Infrastructure.Identity;
 using Planner.Infrastructure.Persistence;
 using Planner.Infrastructure.Persistence.Queries;
@@ -67,7 +68,6 @@ public static class DependencyInjection
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<ITrackerConnectionRepository, TrackerConnectionRepository>();
         services.AddScoped<IIssueRepository, IssueRepository>();
-        services.AddScoped<IIssueRawHistoryStore, IssueRawHistoryStore>();
         services.AddScoped<ISyncRunRepository, SyncRunRepository>();
         services.AddScoped<ITrackerPersonRepository, TrackerPersonRepository>();
         services.AddScoped<IPredictionRepository, PredictionRepository>();
@@ -83,6 +83,7 @@ public static class DependencyInjection
         services.AddScoped<IPredictionQueries, PredictionQueries>();
         services.AddScoped<IIssueQueries, IssueQueries>();
         services.AddScoped<IPredictionFeedback, PredictionFeedback>();
+        services.AddScoped<IConceptIndexStore, ConceptIndexStore>();
         services.AddScoped<IAccuracyQueries, AccuracyQueries>();
         services.AddScoped<ITrackerLinkQueries, TrackerLinkQueries>();
         services.AddScoped<IProjectAccess, ProjectAccess>();
@@ -115,6 +116,22 @@ public static class DependencyInjection
         services.AddMemoryCache();
         services.AddSingleton<CachedHistoryProvider>();
         services.AddSingleton<IHistoryProvider>(provider => provider.GetRequiredService<CachedHistoryProvider>());
+
+        // The model of clusters built from that history (plan 14): lazily, once per (project, version, parameters, text mode).
+        services.AddSingleton<CachedForecastModelProvider>();
+        services.AddSingleton<IForecastModelProvider>(provider => provider.GetRequiredService<CachedForecastModelProvider>());
+
+        // The concepts of the mode claude (plan 14, stage C): the service is reached through a typed HttpClient with no SDK. The key is read only
+        // from the environment or user secrets (Anthropic__ApiKey); without it the mode is not available.
+        services.AddOptions<AnthropicOptions>().Bind(configuration.GetSection(AnthropicOptions.SectionName));
+        services.AddHttpClient<ITextConceptExtractor, ClaudeConceptExtractor>((provider, client) =>
+        {
+            var options = provider.GetRequiredService<IOptions<AnthropicOptions>>().Value;
+            client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/");
+
+            // The time of a request is limited by the extractor itself (on the injected clock), not by the client.
+            client.Timeout = Timeout.InfiniteTimeSpan;
+        });
         services.AddBackgroundJobs();
 
         // Identity core only: users, passwords, lockout. No roles, no SignInManager, no Identity cookies.

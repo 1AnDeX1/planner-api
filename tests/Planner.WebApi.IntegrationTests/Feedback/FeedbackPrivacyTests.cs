@@ -20,12 +20,19 @@ internal sealed class AuditRow
 /// log are searched for what must not be there: accounts, names of people, e-mail addresses, the text of a forecast.
 /// </summary>
 [Collection(FeedbackTestGroup.Name)]
-public class FeedbackPrivacyTests(FeedbackFixture fixture)
+public class FeedbackPrivacyTests
 {
     private const string PrivateTitle = "Zebra-Private export of the quokka archive";
 
     private static readonly string[] ForbiddenProperties =
         ["primaryPersonId", "personId", "externalAccountId", "accountId", "trackerPersonId", "assignee", "assigneeId", "email", "createdBy", "createdByUserId", "authorId"];
+
+    private readonly FeedbackFixture _fixture;
+
+    public FeedbackPrivacyTests(FeedbackFixture fixture)
+    {
+        _fixture = fixture;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -34,9 +41,9 @@ public class FeedbackPrivacyTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task NoAnswerNoLogAndNoAuditRecordOfPlan10_ShowsAnAccountANameOrAnAddress()
     {
-        var w = await fixture.NewWorldAsync(2);
+        var w = await _fixture.NewWorldAsync(2);
         var (first, second) = (w.Developers[0], w.Developers[1]);
-        var mark = fixture.Factory.Logs.Mark();
+        var mark = _fixture.Factory.Logs.Mark();
         var answers = new List<(string What, string Body)>();
 
         async Task<string> Record(string what, HttpResponseMessage response, HttpStatusCode expected)
@@ -80,7 +87,8 @@ public class FeedbackPrivacyTests(FeedbackFixture fixture)
             using var json = JsonDocument.Parse(body);
             AdminSupport.PropertyNames(json.RootElement).Intersect(ForbiddenProperties, StringComparer.OrdinalIgnoreCase)
                 .ShouldBeEmpty($"{what} must not carry a property that names a person");
-            body.ShouldNotContain("acc-", customMessage: what);
+            // A generated id can end a segment with "acc", so the account ids are looked for as whole words (acc-1 ... acc-6).
+            System.Text.RegularExpressions.Regex.IsMatch(body, @"\bacc-\d\b").ShouldBeFalse(what);
             body.ShouldNotContain("bot-automation", customMessage: what);
             foreach (var name in RosterNames)
             {
@@ -94,7 +102,7 @@ public class FeedbackPrivacyTests(FeedbackFixture fixture)
         }
 
         // The logs of the host: no name found by the search, not even the text typed, and no account.
-        fixture.Factory.Logs.EventsSince(mark).ShouldNotContainSecrets(
+        _fixture.Factory.Logs.EventsSince(mark).ShouldNotContainSecrets(
             ("a name from the directory of the tracker", "Olena Kovalenko"),
             ("another name from the directory", "Taras Bondar"),
             ("the text of the search", "Olena"),
@@ -104,7 +112,7 @@ public class FeedbackPrivacyTests(FeedbackFixture fixture)
             ("an e-mail address", first.Email));
 
         // The audit log: the key and the project, nothing of the forecast, no name, no account.
-        var rows = await fixture.Factory.QueryAsync(db => db.Database.SqlQuery<AuditRow>(
+        var rows = await _fixture.Factory.QueryAsync(db => db.Database.SqlQuery<AuditRow>(
                 $"""
                 SELECT action AS action, details::text AS details FROM planner.audit_log
                 WHERE project_id = {w.ProjectId}
@@ -121,7 +129,7 @@ public class FeedbackPrivacyTests(FeedbackFixture fixture)
             var details = row.Details ?? string.Empty;
             details.ShouldNotContain(PrivateTitle, customMessage: row.Action);
             details.ShouldNotContain("quokka", customMessage: row.Action);
-            details.ShouldNotContain("acc-", customMessage: row.Action);
+            System.Text.RegularExpressions.Regex.IsMatch(details, @"\bacc-\d\b").ShouldBeFalse(row.Action);
             details.ShouldNotContain("@", customMessage: row.Action);
             foreach (var name in RosterNames)
             {

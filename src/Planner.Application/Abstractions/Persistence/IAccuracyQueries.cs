@@ -1,10 +1,10 @@
 namespace Planner.Application.Abstractions.Persistence;
 
 /// <summary>The estimates of the issues one person worked on: how many, the median of actual/estimate, how many were within the factor.</summary>
-public sealed record EstimateSample(int IssueCount, double? MedianActualToEstimate, int WithinFactorCount);
+public sealed record EstimateSample(int IssueCount, double? MedianActualToEstimate, int WithinFactorCount, int OverrunCount);
 
 /// <summary>The forecasts of one author that have a known actual time.</summary>
-public sealed record ForecastSample(int Count, int WithinRangeCount, double? MedianActualToP50);
+public sealed record ForecastSample(int Count, int WithinRangeCount, double? MedianActualToP50, int UnavailableCount = 0);
 
 /// <summary>
 /// One group of the trust page, with the raw counts. The use case hides the group when too few authors stand behind it; these counts
@@ -13,7 +13,7 @@ public sealed record ForecastSample(int Count, int WithinRangeCount, double? Med
 public sealed record TrustGroupRow(string? Month, int ForecastCount, int AuthorCount, int WithinRangeCount, double? MedianActualToP50);
 
 /// <summary>One group of the team analytics, with the raw counts. The use case hides it when too few people stand behind it.</summary>
-public sealed record EstimationGroupRow(string Value, int IssueCount, int PersonCount, double? MedianActualToEstimate, int WithinFactorCount);
+public sealed record EstimationGroupRow(string Value, int IssueCount, int PersonCount, double? MedianActualToEstimate, int WithinFactorCount, int OverrunCount);
 
 public enum EstimationGrouping
 {
@@ -47,4 +47,7 @@ public interface IAccuracyQueries
 
     /// <summary>Usable, not deleted issues with an estimate, grouped by type or by component (an issue counts in each of its components).</summary>
     Task<IReadOnlyList<EstimationGroupRow>> GetEstimationGroupsAsync(Guid projectId, EstimationGrouping grouping, decimal factor, CancellationToken ct);
+
+    /// <summary>All the usable issues with an estimate and a logged time as one row (the team level); <c>Value</c> is empty.</summary>
+    Task<EstimationGroupRow> GetTeamEstimatesAsync(Guid projectId, decimal factor, CancellationToken ct);
 }

@@ -16,11 +16,7 @@ namespace Planner.Infrastructure.Trackers.Jira;
 /// Reads issues with their whole history (plan 08, 8.5): the current state with <c>issue/bulkfetch</c>, the history with
 /// <c>changelog/bulkfetch</c> (never <c>expand=changelog</c>: that history is cut off), and builds the normalized issues.
 /// </summary>
-internal sealed partial class JiraIssueReader(
-    JiraHttpClient http,
-    JiraSiteCache cache,
-    IOptions<JiraOptions> options,
-    ILogger<JiraIssueReader> logger)
+internal sealed partial class JiraIssueReader
 {
     private const string BulkFetchPath = "/rest/api/3/issue/bulkfetch";
     private const string ChangelogBulkFetchPath = "/rest/api/3/changelog/bulkfetch";
@@ -30,30 +26,47 @@ internal sealed partial class JiraIssueReader(
     // A paging that has not ended after this many pages is a loop of the server, not a long history.
     private const int MaxPages = 10_000;
 
+    private readonly JiraHttpClient _http;
+    private readonly JiraSiteCache _cache;
+    private readonly IOptions<JiraOptions> _options;
+    private readonly ILogger<JiraIssueReader> _logger;
+
+    public JiraIssueReader(
+        JiraHttpClient http,
+        JiraSiteCache cache,
+        IOptions<JiraOptions> options,
+        ILogger<JiraIssueReader> logger)
+    {
+        _http = http;
+        _cache = cache;
+        _options = options;
+        _logger = logger;
+    }
+
     /// <summary>The Story Points field of the site: from the configuration, else found by name (cached for six hours); <c>null</c> if the site has none.</summary>
     public async Task<Result<StoryPointsField?>> ResolveStoryPointsAsync(ConnectionInfo connection, CancellationToken ct)
     {
-        if (cache.TryGetStoryPoints(connection, out var cached))
+        if (_cache.TryGetStoryPoints(connection, out var cached))
         {
             return cached;
         }
 
-        var configured = options.Value.StoryPointsFieldId;
+        var configured = _options.Value.StoryPointsFieldId;
         if (!string.IsNullOrWhiteSpace(configured))
         {
-            var field = JiraFieldResolver.Resolve([], configured, logger);
-            cache.SetStoryPoints(connection, field);
+            var field = JiraFieldResolver.Resolve([], configured, _logger);
+            _cache.SetStoryPoints(connection, field);
             return field;
         }
 
-        var fields = await http.GetAsync<List<JiraFieldDefinition>>(connection, FieldsPath, authenticated: true, ct).ConfigureAwait(false);
+        var fields = await _http.GetAsync<List<JiraFieldDefinition>>(connection, FieldsPath, authenticated: true, ct).ConfigureAwait(false);
         if (fields.IsFailure)
         {
             return Result.Failure<StoryPointsField?>(fields.Error!);
         }
 
-        var resolved = JiraFieldResolver.Resolve(fields.Value, null, logger);
-        cache.SetStoryPoints(connection, resolved);
+        var resolved = JiraFieldResolver.Resolve(fields.Value, null, _logger);
+        _cache.SetStoryPoints(connection, resolved);
         return resolved;
     }
 
@@ -78,7 +91,7 @@ internal sealed partial class JiraIssueReader(
         var storyPoints = field.Value;
         var loaded = new List<(JiraIssue Issue, NormalizedChangelog Changelog)>();
 
-        foreach (var batch in wanted.Chunk(options.Value.IssueBatchSize))
+        foreach (var batch in wanted.Chunk(_options.Value.IssueBatchSize))
         {
             var issues = await FetchIssuesAsync(connection, batch, storyPoints, ct).ConfigureAwait(false);
             if (issues.IsFailure)
@@ -150,19 +163,19 @@ internal sealed partial class JiraIssueReader(
             var stillFailing = ErrorIds(retry.Value.IssueErrors).Count;
             if (stillFailing > 0)
             {
-                LogSkippedIssues(logger, stillFailing);
+                LogSkippedIssues(_logger, stillFailing);
             }
         }
         else if (first.Value.IssueErrors is { Count: > 0 } unnamed)
         {
-            LogSkippedIssues(logger, unnamed.Count);
+            LogSkippedIssues(_logger, unnamed.Count);
         }
 
         return issues.DistinctBy(issue => issue.Id, StringComparer.Ordinal).ToList();
     }
 
     private Task<Result<JiraBulkFetchResponse>> BulkFetchAsync(ConnectionInfo connection, string[] idsOrKeys, StoryPointsField? storyPoints, CancellationToken ct)
-        => http.PostAsync<JiraBulkFetchResponse>(
+        => _http.PostAsync<JiraBulkFetchResponse>(
             connection,
             BulkFetchPath,
             new { issueIdsOrKeys = idsOrKeys, fields = JiraFieldMap.IssueFields(storyPoints) },
@@ -179,7 +192,7 @@ internal sealed partial class JiraIssueReader(
 
         for (var page = 0; page < MaxPages; page++)
         {
-            var response = await http.PostAsync<JiraChangelogBulkResponse>(
+            var response = await _http.PostAsync<JiraChangelogBulkResponse>(
                 connection,
                 ChangelogBulkFetchPath,
                 new { issueIdsOrKeys = issueIds, fieldIds, nextPageToken = token },
@@ -238,7 +251,7 @@ internal sealed partial class JiraIssueReader(
             for (var page = 0; page < MaxPages; page++)
             {
                 var path = $"/rest/api/3/issue/{Uri.EscapeDataString(issueId)}/changelog?startAt={startAt.ToString(CultureInfo.InvariantCulture)}&maxResults={FallbackPageSize.ToString(CultureInfo.InvariantCulture)}";
-                var response = await http.GetAsync<JiraChangelogPage>(connection, path, authenticated: true, ct).ConfigureAwait(false);
+                var response = await _http.GetAsync<JiraChangelogPage>(connection, path, authenticated: true, ct).ConfigureAwait(false);
 
                 if (response.IsFailure)
                 {

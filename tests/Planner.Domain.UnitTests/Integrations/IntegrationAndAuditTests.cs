@@ -214,6 +214,8 @@ public class IntegrationAndAuditTests
     {
         AuditActions.All.ShouldNotContain("sprint_forecast.created");
         AuditActions.All.Distinct().Count().ShouldBe(AuditActions.All.Count);
-        AuditActions.All.Count.ShouldBe(20);
+        AuditActions.All.Count.ShouldBe(18);
+        AuditActions.All.ShouldNotContain("status_mapping.changed");
+        AuditActions.All.ShouldNotContain("calendar.changed");
     }
 }

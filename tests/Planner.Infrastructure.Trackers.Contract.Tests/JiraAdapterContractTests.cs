@@ -37,7 +37,7 @@ public class JiraAdapterContractTests : TrackerAdapterContractTests
     protected override string KnownProjectKey => "DEMO";
 
     protected override string KnownOpenIssueId
-        => Server.JiraIdOf(DemoIssues().First(issue => issue.CurrentStatusCategory != TrackerCategory.Done).Key);
+        => Server.JiraIdOf(DemoIssues().First(issue => !issue.IsDone).Key);
 
     protected override string KnownIssueKey => DemoIssues()[0].Key;
 
@@ -70,22 +70,6 @@ public class JiraAdapterContractTests : TrackerAdapterContractTests
         var result = await CreateAdapter().TestConnectionAsync(ValidConnection, Ct);
 
         result.Value.ShouldBe(new ConnectionCheck("11111111-2222-3333-4444-555555555555", "Jira Mock Site"));
-    }
-
-    [Fact]
-    public async Task ListStatuses_ReturnsTheSixStatusesOfTheDemoWorkflow_AsJiraCategories()
-    {
-        var result = await CreateAdapter().ListStatusesAsync(ValidConnection, "DEMO", Ct);
-
-        result.Value.Select(status => (status.ExternalId, status.Name, status.Category, status.Position, status.InWorkflow)).ShouldBe(
-        [
-            ("1", "To Do", TrackerCategory.ToDo, (int?)1, true),
-            ("2", "In Progress", TrackerCategory.InProgress, 2, true),
-            ("3", "Code Review", TrackerCategory.InProgress, 3, true),
-            ("4", "QA", TrackerCategory.InProgress, 4, true),
-            ("5", "Blocked", TrackerCategory.InProgress, 5, true),
-            ("6", "Done", TrackerCategory.Done, 6, true),
-        ]);
     }
 
     [Fact]
@@ -148,9 +132,9 @@ public class JiraAdapterContractTests : TrackerAdapterContractTests
             fromJira.TimeSpentMinutes.ShouldBe(expected.TimeSpentMinutes, fromJira.Key);
             fromJira.StoryPoints.ShouldBe(expected.StoryPoints, fromJira.Key);
             fromJira.InitialStoryPoints.ShouldBe(expected.InitialStoryPoints, fromJira.Key);
-            fromJira.CurrentStatus.ShouldBe(expected.CurrentStatus, fromJira.Key);
-            fromJira.CurrentStatusCategory.ShouldBe(expected.CurrentStatusCategory, fromJira.Key);
-            fromJira.InitialStatus.ShouldBe(expected.InitialStatus, fromJira.Key);
+            fromJira.IsDone.ShouldBe(expected.IsDone, fromJira.Key);
+            fromJira.CompletedAt.ShouldBe(expected.CompletedAt, fromJira.Key);
+            fromJira.CompletionBeforeCreated.ShouldBeFalse(fromJira.Key);
             fromJira.InitialAssigneeId.ShouldBe(expected.InitialAssigneeId, fromJira.Key);
             fromJira.BotAccountIds.Order().ShouldBe(expected.BotAccountIds.Order(), fromJira.Key);
             fromJira.Snapshot.IssueType.ShouldBe(expected.Snapshot.IssueType, fromJira.Key);
@@ -180,9 +164,9 @@ public class JiraAdapterContractTests : TrackerAdapterContractTests
         }
     }
 
-    /// <summary>The changes both trackers have: status, assignee, story points (the id of the field differs, the moment and the values do not).</summary>
+    /// <summary>The changes both trackers have: assignee, story points (not the no-op edit by the bot that shows it to Jira's reader) (the id of the field differs, the moment and the values do not).</summary>
     private static IReadOnlyList<(DateTimeOffset At, string Field, string? FromId, string? From, string? ToId, string? To, string? AuthorId)> Followed(TrackerIssue issue)
         => [.. issue.Changes
-            .Where(change => change.Field is TrackerFields.Status or TrackerFields.Assignee or TrackerFields.StoryPoints)
+            .Where(change => change.Field is TrackerFields.Assignee or TrackerFields.StoryPoints && !(change.AuthorId is not null && issue.BotAccountIds.Contains(change.AuthorId)))
             .Select(change => (change.At, change.Field, change.FromId, change.From, change.ToId, change.To, change.AuthorId))];
 }

@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.Extensions.Options;
+using Planner.Application.Abstractions.Forecasting;
 using Planner.Application.Abstractions.Trackers;
 using Planner.Application.Common;
 using Planner.Application.Features.Auth;
@@ -16,23 +17,39 @@ public sealed record MetaDto(
     CalibrationInfo Calibration,
     bool RegistrationEnabled,
     ForecastParameters ForecastParameterDefaults,
+    IReadOnlyList<string> AvailableTextModes,
     IReadOnlyList<TrackerDescriptor> Trackers);
 
 public sealed record GetMetaQuery : IQuery<MetaDto>;
 
-public sealed class GetMetaHandler(
-    IOptions<AuthOptions> auth,
-    IOptions<ForecastingOptions> forecasting,
-    ITrackerCatalog trackers) : IQueryHandler<GetMetaQuery, MetaDto>
+public sealed class GetMetaHandler : IQueryHandler<GetMetaQuery, MetaDto>
 {
+    private readonly IOptions<AuthOptions> _auth;
+    private readonly IOptions<ForecastingOptions> _forecasting;
+    private readonly ITrackerCatalog _trackers;
+    private readonly ITextConceptExtractor _concepts;
+
+    public GetMetaHandler(
+        IOptions<AuthOptions> auth,
+        IOptions<ForecastingOptions> forecasting,
+        ITrackerCatalog trackers,
+        ITextConceptExtractor concepts)
+    {
+        _auth = auth;
+        _forecasting = forecasting;
+        _trackers = trackers;
+        _concepts = concepts;
+    }
+
     public Task<Result<MetaDto>> HandleAsync(GetMetaQuery query, CancellationToken ct)
         => Task.FromResult<Result<MetaDto>>(new MetaDto(
             ApplicationVersion(),
-            forecasting.Value.Engine,
+            _forecasting.Value.Engine,
             new CalibrationInfo(Enabled: false),
-            auth.Value.AllowRegistration,
+            _auth.Value.AllowRegistration,
             ForecastParameters.Default,
-            trackers.List()));
+            _concepts.IsConfigured ? ["words", "claude"] : ["words"],
+            _trackers.List()));
 
     /// <summary>The product version from the build (<c>&lt;Version&gt;</c> in Directory.Build.props), without build metadata.</summary>
     private static string ApplicationVersion()

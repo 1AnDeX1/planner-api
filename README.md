@@ -89,7 +89,7 @@ for `dotnet run` use `dotnet user-secrets set Seed:Password <password> --project
 with `Seed__Demo=true` in Production. A second start changes nothing.
 
 Optionally, `Seed__DemoFeedback=true` (compose: `SEED_DEMO_FEEDBACK=true` in `.env`; rebuild with `docker compose up -d --build api`) also fills
-`DEMO` with 46 forecasts of five authors that have an actual time, so that "can I trust it" and "my accuracy" show data (one month of the trust
+`DEMO` with 44 forecasts of five authors that have an actual time, so that "can I trust it" and "my accuracy" show data (one month of the trust
 page is hidden on purpose, by the rule of small groups). `Seed__DemoFeedbackReset=true` makes them again, `Seed__DemoFeedbackLinkAccounts=true`
 also confirms a tracker account for each author. Off by default, refused in Production; how to use it, what it leaves behind and what to do if
 it stops the start: [docs/operations.md](docs/operations.md#demo-feedback-seed-optional), the design: [ADR 0013](docs/adr/0013-demo-feedback-seed.md).
@@ -167,12 +167,12 @@ curl -H "Authorization: Bearer <accessToken>" http://localhost:5080/api/v1/me
 ```
 
 ```bash
-# 5. the statuses with the roles suggested for active time (In Progress = inWork; Code Review, QA, Blocked = waiting; To Do, Done = notCounted)
-curl -H "Authorization: Bearer <accessToken>" http://localhost:5080/api/v1/projects/<projectId>/statuses
+# 5. how complete the data is: the target time of every usable issue comes from its logged time, else its estimate
+curl -H "Authorization: Bearer <accessToken>" http://localhost:5080/api/v1/projects/<projectId>/data-quality
 ```
 
-A team lead then confirms or changes the roles (`PUT /projects/{id}/status-mapping`, a partial list is fine, at least one status must stay
-`inWork`) and the working calendar (`PUT /projects/{id}/calendar`). Failures of a tracker are never 401 or 403: a rejected token is
+The system takes no statuses and no working calendar from the tracker: the time of an issue is its logged time (worklog), else its original
+estimate ([ADR 0014](docs/adr/0014-target-time-from-worklog.md)). Failures of a tracker are never 401 or 403: a rejected token is
 `400 tracker.credentials_rejected`, an outage `502 tracker.unavailable` ([docs/error-codes.md](docs/error-codes.md)).
 
 ## Test

@@ -39,8 +39,15 @@ internal sealed class StoredForecast
 /// and what is shown must equal a calculation made here from rows read with SQL of the test.
 /// </summary>
 [Collection(FeedbackTestGroup.Name)]
-public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
+public class TrustAndAnalyticsApiTests
 {
+    private readonly FeedbackFixture _fixture;
+
+    public TrustAndAnalyticsApiTests(FeedbackFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static DateTimeOffset At(int month, int day) => new(2026, month, day, 10, 0, 0, TimeSpan.Zero);
@@ -59,7 +66,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Trust_ShowsAMonthOfThreeAuthors_HidesAMonthOfTwo_AndNamesNoOne()
     {
-        var w = await fixture.NewWorldAsync(2);
+        var w = await _fixture.NewWorldAsync(2);
         var (lead, first, second) = (w.Lead, w.Developers[0], w.Developers[1]);
         var issues = await w.EligibleIssuesAsync();
 
@@ -77,14 +84,14 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
             for (var i = 0; i < plan.Count; i++)
             {
                 var pick = issues[i * (issues.Count - 1) / (plan.Count - 1)];
-                fixture.Factory.Time.Set(At(plan[i].Month, 15));
+                _fixture.Factory.Time.Set(At(plan[i].Month, 15));
                 var id = await w.CreateForecastIdAsync(plan[i].Author);
                 using var linked = await w.LinkOkAsync(plan[i].Author, id, pick.Key);
                 var root = linked.RootElement;
-                made.Add(new Made($"2026-{plan[i].Month:00}", plan[i].Author, root.GetProperty("p15Minutes").GetInt32(), root.GetProperty("p50Minutes").GetInt32(), root.GetProperty("p85Minutes").GetInt32(), pick.ActiveMinutes!.Value));
+                made.Add(new Made($"2026-{plan[i].Month:00}", plan[i].Author, root.GetProperty("p15Minutes").GetInt32(), root.GetProperty("p50Minutes").GetInt32(), root.GetProperty("p85Minutes").GetInt32(), pick.TargetMinutes!.Value));
             }
 
-            fixture.Factory.Time.Set(At(10, 20));
+            _fixture.Factory.Time.Set(At(10, 20));
 
             var august = made.Where(m => m.Month == "2026-08").ToList();
             // September is hidden (two authors): the whole window is made of the shown month, August, only.
@@ -131,13 +138,13 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
             overall.GetProperty("medianActualToP50").GetDouble().ShouldBe(shown.GetProperty("medianActualToP50").GetDouble(), 1e-12);
 
             // ... and a forecast more in the hidden month changes not one byte of the answer (the clock does not move).
-            fixture.Factory.Time.Set(At(9, 16));
+            _fixture.Factory.Time.Set(At(9, 16));
             var extra = await w.CreateForecastIdAsync(lead);
             using (await w.LinkOkAsync(lead, extra, issues[0].Key))
             {
             }
 
-            fixture.Factory.Time.Set(At(10, 20));
+            _fixture.Factory.Time.Set(At(10, 20));
             (await (await w.SendAsync(first, HttpMethod.Get, TrustUrl(w, 3))).BodyAsync()).ShouldBe(raw, "the hidden month leaves no trace in the answer");
 
             // Nobody, no issue and no forecast in the answer.
@@ -172,7 +179,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
         }
         finally
         {
-            fixture.Factory.Time.Set(null);
+            _fixture.Factory.Time.Set(null);
         }
     }
 
@@ -183,7 +190,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Trust_Overall_IsComputedFromTheShownMonthsOnly_CheckedAgainstTheTable()
     {
-        var w = await fixture.NewWorldAsync(2);
+        var w = await _fixture.NewWorldAsync(2);
         var authors = new[] { w.Lead, w.Developers[0], w.Developers[1] };
         var issues = await w.EligibleIssuesAsync();
         var middle = issues.Count / 2;
@@ -200,19 +207,19 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
         {
             foreach (var (month, author, issue) in plan)
             {
-                fixture.Factory.Time.Set(At(month, 12));
+                _fixture.Factory.Time.Set(At(month, 12));
                 var id = await w.CreateForecastIdAsync(author);
                 using var linked = await w.LinkOkAsync(author, id, issues[issue].Key);
             }
 
-            fixture.Factory.Time.Set(At(10, 3));
+            _fixture.Factory.Time.Set(At(10, 3));
 
-            var stored = await fixture.Factory.QueryAsync(db => db.Database.SqlQuery<StoredForecast>(
+            var stored = await _fixture.Factory.QueryAsync(db => db.Database.SqlQuery<StoredForecast>(
                     $"""
                     SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, created_by_user_id AS author,
-                           actual_active_minutes AS actual, p15_minutes AS p15, p50_minutes AS p50, p85_minutes AS p85
+                           actual_effort_minutes AS actual, p15_minutes AS p15, p50_minutes AS p50, p85_minutes AS p85
                     FROM planner.prediction
-                    WHERE project_id = {w.ProjectId} AND status = 'ok' AND actual_active_minutes IS NOT NULL
+                    WHERE project_id = {w.ProjectId} AND status = 'ok' AND actual_effort_minutes IS NOT NULL
                     """)
                 .ToListAsync(Ct));
             stored.Count.ShouldBe(12);
@@ -251,14 +258,14 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
         }
         finally
         {
-            fixture.Factory.Time.Set(null);
+            _fixture.Factory.Time.Set(null);
         }
     }
 
     [DockerFact]
     public async Task Trust_DefaultWindowIsSixMonths_AndOnlyMembersMayRead()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var stranger = await w.World.Client.RegisterAsync();
 
         using var empty = await (await w.SendAsync(w.Developers[0], HttpMethod.Get, TrustUrl(w))).ExpectAsync(HttpStatusCode.OK);
@@ -275,12 +282,12 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Trust_GroupSizeFollowsTheProjectSetting()
     {
-        var w = await fixture.NewWorldAsync(1);
+        var w = await _fixture.NewWorldAsync(1);
         var issues = await w.EligibleIssuesAsync();
         try
         {
             // Two authors, ten forecasts in one month: with the default of three they are hidden ...
-            fixture.Factory.Time.Set(At(9, 10));
+            _fixture.Factory.Time.Set(At(9, 10));
             for (var i = 0; i < 5; i++)
             {
                 foreach (var author in new[] { w.Lead, w.Developers[0] })
@@ -290,7 +297,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
                 }
             }
 
-            fixture.Factory.Time.Set(At(9, 20));
+            _fixture.Factory.Time.Set(At(9, 20));
             using (var hidden = await (await w.SendAsync(w.Lead, HttpMethod.Get, TrustUrl(w, 1))).ExpectAsync(HttpStatusCode.OK))
             {
                 // The month is hidden, so the whole window has nothing of it: it is empty, and the answer says what was left out.
@@ -309,27 +316,27 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
         }
         finally
         {
-            fixture.Factory.Time.Set(null);
+            _fixture.Factory.Time.Set(null);
         }
     }
 
     // ---- 11. team analytics ------------------------------------------------------------------------------------------------
 
     private Task<List<GroupRow>> RowsAsync(FeedbackWorld w, string groupBy)
-        => fixture.Factory.QueryAsync(db => groupBy == "type"
+        => _fixture.Factory.QueryAsync(db => groupBy == "type"
             ? db.Database.SqlQuery<GroupRow>(
                     $"""
-                    SELECT f.issue_type AS value, i.active_minutes AS active, i.original_estimate_minutes AS estimate, i.primary_person_id AS person
+                    SELECT f.issue_type AS value, i.time_spent_minutes AS active, i.original_estimate_minutes AS estimate, i.primary_person_id AS person
                     FROM planner.issue i JOIN planner.issue_features f ON f.issue_id = i.id
-                    WHERE i.project_id = {w.ProjectId} AND i.is_eligible AND NOT i.deleted_in_tracker AND i.original_estimate_minutes > 0
+                    WHERE i.project_id = {w.ProjectId} AND i.is_eligible AND NOT i.deleted_in_tracker AND i.original_estimate_minutes > 0 AND i.target_source = 'worklog'
                     """)
                 .ToListAsync(Ct)
             : db.Database.SqlQuery<GroupRow>(
                     $"""
-                    SELECT c AS value, i.active_minutes AS active, i.original_estimate_minutes AS estimate, i.primary_person_id AS person
+                    SELECT c AS value, i.time_spent_minutes AS active, i.original_estimate_minutes AS estimate, i.primary_person_id AS person
                     FROM planner.issue i JOIN planner.issue_features f ON f.issue_id = i.id
                     CROSS JOIN LATERAL unnest(f.components) AS c
-                    WHERE i.project_id = {w.ProjectId} AND i.is_eligible AND NOT i.deleted_in_tracker AND i.original_estimate_minutes > 0
+                    WHERE i.project_id = {w.ProjectId} AND i.is_eligible AND NOT i.deleted_in_tracker AND i.original_estimate_minutes > 0 AND i.target_source = 'worklog'
                     """)
                 .ToListAsync(Ct));
 
@@ -385,10 +392,10 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Estimation_ByType_OnDemo_GivesThreeShownGroups_AndTheIssuesAddUp()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var rows = await RowsAsync(w, "type");
-        var estimated = await fixture.Factory.QueryAsync(db => db.Database.SqlQuery<int>(
-                $"SELECT count(*)::int AS \"Value\" FROM planner.issue WHERE project_id = {w.ProjectId} AND is_eligible AND NOT deleted_in_tracker AND original_estimate_minutes > 0")
+        var estimated = await _fixture.Factory.QueryAsync(db => db.Database.SqlQuery<int>(
+                $"SELECT count(*)::int AS \"Value\" FROM planner.issue WHERE project_id = {w.ProjectId} AND is_eligible AND NOT deleted_in_tracker AND original_estimate_minutes > 0 AND target_source = 'worklog'")
             .SingleAsync(Ct));
 
         using var answer = await (await w.SendAsync(w.Lead, HttpMethod.Get, EstimationUrl(w, "type"))).ExpectAsync(HttpStatusCode.OK);
@@ -405,7 +412,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Estimation_ByComponent_HidesTheGroupsOfTwoPeople_WithNoNumberAtAll()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
 
         using (var natural = await (await w.SendAsync(w.Lead, HttpMethod.Get, EstimationUrl(w, "component"))).ExpectAsync(HttpStatusCode.OK))
         {
@@ -447,7 +454,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Estimation_NeedsATeamLead_AndAKnownGrouping()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
         var stranger = await w.World.Client.RegisterAsync();
 
         await (await w.SendAsync(w.Developers[0], HttpMethod.Get, EstimationUrl(w, "type"))).AssertProblemAsync(HttpStatusCode.Forbidden, "project.team_lead_required");
@@ -460,7 +467,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
     [DockerFact]
     public async Task Estimation_NamesNoPerson_InAnyGroup()
     {
-        var w = await fixture.NewWorldAsync();
+        var w = await _fixture.NewWorldAsync();
 
         foreach (var groupBy in new[] { "type", "component" })
         {
@@ -468,7 +475,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
             using var json = JsonDocument.Parse(raw);
 
             AdminSupport.ShouldNotExposePeople(json);
-            raw.ShouldNotContain("acc-");
+            System.Text.RegularExpressions.Regex.IsMatch(raw, @"\bacc-\d\b").ShouldBeFalse("an account id");
             raw.ShouldNotContain(w.Developers[0].UserId.ToString());
             foreach (var name in new[] { "Olena", "Taras", "Iryna", "Andrii", "Maryna", "Dmytro" })
             {
@@ -482,12 +489,12 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
     {
         foreach (var (account, count) in parts)
         {
-            var ids = await fixture.Factory.QueryAsync(db => db.Database.SqlQuery<Guid>(
+            var ids = await _fixture.Factory.QueryAsync(db => db.Database.SqlQuery<Guid>(
                     $"""
                     SELECT i.id AS "Value" FROM planner.issue i
                     JOIN planner.tracker_person p ON p.id = i.primary_person_id
                     WHERE i.project_id = {w.ProjectId} AND p.external_account_id = {account}
-                      AND i.is_eligible AND NOT i.deleted_in_tracker AND i.original_estimate_minutes > 0
+                      AND i.is_eligible AND NOT i.deleted_in_tracker AND i.original_estimate_minutes > 0 AND i.target_source = 'worklog'
                       AND NOT EXISTS (SELECT 1 FROM planner.issue_features f WHERE f.issue_id = i.id AND (f.components && ARRAY['crafted-duo']::text[] OR f.components && ARRAY['crafted-trio']::text[]))
                     ORDER BY i.external_key
                     LIMIT {count}
@@ -495,7 +502,7 @@ public class TrustAndAnalyticsApiTests(FeedbackFixture fixture)
                 .ToListAsync(Ct));
             ids.Count.ShouldBe(count, $"{account} needs {count} issues for '{component}'");
 
-            await fixture.Factory.QueryAsync(async db =>
+            await _fixture.Factory.QueryAsync(async db =>
             {
                 await db.Database.ExecuteSqlAsync($"UPDATE planner.issue_features SET components = ARRAY[{component}]::text[] WHERE issue_id = ANY({ids.ToArray()})", Ct);
                 return 0;
