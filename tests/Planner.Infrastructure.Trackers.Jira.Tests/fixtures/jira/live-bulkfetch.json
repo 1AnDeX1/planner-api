@@ -1,0 +1,351 @@
+{
+    "_note":  "Recorded on 2026-11-29 from a live Jira Cloud site (plan 22). People, their addresses and the site are replaced; links, avatars and time zones are removed.",
+    "issues":  [
+                   {
+                       "id":  "10005",
+                       "key":  "PT2-2",
+                       "fields":  {
+                                      "summary":  "Import upload crashes on migration",
+                                      "statuscategorychangedate":  "2026-11-29T20:27:06.047+0200",
+                                      "issuetype":  {
+                                                        "id":  "10007",
+                                                        "description":  "",
+                                                        "name":  "Bug",
+                                                        "subtask":  false,
+                                                        "avatarId":  10303,
+                                                        "hierarchyLevel":  0
+                                                    },
+                                      "components":  [
+                                                         {
+                                                             "id":  "10005",
+                                                             "name":  "import"
+                                                         }
+                                                     ],
+                                      "timespent":  3600,
+                                      "created":  "2026-11-29T20:25:29.395+0200",
+                                      "timeoriginalestimate":  37800,
+                                      "description":  {
+                                                          "type":  "doc",
+                                                          "version":  1,
+                                                          "content":  [
+                                                                          {
+                                                                              "type":  "paragraph",
+                                                                              "content":  [
+                                                                                              {
+                                                                                                  "type":  "text",
+                                                                                                  "text":  "Users report a problem with import and upload. The import flow is affected, together with upload (see logout). Seen after the last change of import in spreadsheet."
+                                                                                              }
+                                                                                          ]
+                                                                          }
+                                                                      ]
+                                                      },
+                                      "priority":  {
+                                                       "name":  "Medium",
+                                                       "id":  "3"
+                                                   },
+                                      "resolution":  null,
+                                      "labels":  [
+                                                     "data",
+                                                     "migration"
+                                                 ],
+                                      "customfield_10016":  null,
+                                      "resolutiondate":  null,
+                                      "assignee":  null,
+                                      "updated":  "2026-11-29T21:23:53.424+0200",
+                                      "status":  {
+                                                     "description":  "",
+                                                     "name":  "Done",
+                                                     "id":  "10004",
+                                                     "statusCategory":  {
+                                                                            "id":  3,
+                                                                            "key":  "done",
+                                                                            "colorName":  "green",
+                                                                            "name":  "Done"
+                                                                        }
+                                                 }
+                                  }
+                   },
+                   {
+                       "id":  "10127",
+                       "key":  "PT2-124",
+                       "fields":  {
+                                      "summary":  "Planner check N1: assigned at creation",
+                                      "statuscategorychangedate":  "2026-11-29T21:24:10.193+0200",
+                                      "issuetype":  {
+                                                        "id":  "10005",
+                                                        "description":  "Stories track functionality or features expressed as user goals.",
+                                                        "name":  "Story",
+                                                        "subtask":  false,
+                                                        "avatarId":  10300,
+                                                        "hierarchyLevel":  0
+                                                    },
+                                      "components":  [
+
+                                                     ],
+                                      "timespent":  null,
+                                      "created":  "2026-11-29T21:24:09.829+0200",
+                                      "timeoriginalestimate":  null,
+                                      "description":  {
+                                                          "type":  "doc",
+                                                          "version":  1,
+                                                          "content":  [
+                                                                          {
+                                                                              "type":  "paragraph",
+                                                                              "content":  [
+                                                                                              {
+                                                                                                  "type":  "text",
+                                                                                                  "text":  "Planner check (plan 22)."
+                                                                                              }
+                                                                                          ]
+                                                                          }
+                                                                      ]
+                                                      },
+                                      "priority":  {
+                                                       "name":  "Medium",
+                                                       "id":  "3"
+                                                   },
+                                      "resolution":  null,
+                                      "labels":  [
+
+                                                 ],
+                                      "customfield_10038":  null,
+                                      "customfield_10016":  null,
+                                      "resolutiondate":  null,
+                                      "assignee":  {
+                                                       "accountId":  "000000:00000000-0000-0000-0000-000000000001",
+                                                       "emailAddress":  "person@example.invalid",
+                                                       "displayName":  "Recorded Person",
+                                                       "active":  true,
+                                                       "accountType":  "atlassian"
+                                                   },
+                                      "updated":  "2026-11-29T21:25:30.160+0200",
+                                      "status":  {
+                                                     "description":  "",
+                                                     "name":  "To Do",
+                                                     "id":  "10003",
+                                                     "statusCategory":  {
+                                                                            "id":  2,
+                                                                            "key":  "new",
+                                                                            "colorName":  "blue-gray",
+                                                                            "name":  "To Do"
+                                                                        }
+                                                 }
+                                  }
+                   },
+                   {
+                       "id":  "10128",
+                       "key":  "PT2-125",
+                       "fields":  {
+                                      "summary":  "Planner check N2: unassigned later, labels and components",
+                                      "statuscategorychangedate":  "2026-11-29T21:24:11.222+0200",
+                                      "issuetype":  {
+                                                        "id":  "10005",
+                                                        "description":  "Stories track functionality or features expressed as user goals.",
+                                                        "name":  "Story",
+                                                        "subtask":  false,
+                                                        "avatarId":  10300,
+                                                        "hierarchyLevel":  0
+                                                    },
+                                      "components":  [
+                                                         {
+                                                             "id":  "10001",
+                                                             "name":  "auth"
+                                                         }
+                                                     ],
+                                      "timespent":  null,
+                                      "created":  "2026-11-29T21:24:10.857+0200",
+                                      "timeoriginalestimate":  null,
+                                      "description":  {
+                                                          "type":  "doc",
+                                                          "version":  1,
+                                                          "content":  [
+                                                                          {
+                                                                              "type":  "paragraph",
+                                                                              "content":  [
+                                                                                              {
+                                                                                                  "type":  "text",
+                                                                                                  "text":  "Planner check (plan 22)."
+                                                                                              }
+                                                                                          ]
+                                                                          }
+                                                                      ]
+                                                      },
+                                      "priority":  {
+                                                       "name":  "Medium",
+                                                       "id":  "3"
+                                                   },
+                                      "resolution":  null,
+                                      "labels":  [
+                                                     "x2"
+                                                 ],
+                                      "customfield_10038":  null,
+                                      "customfield_10016":  null,
+                                      "resolutiondate":  null,
+                                      "assignee":  null,
+                                      "updated":  "2026-11-29T21:25:30.467+0200",
+                                      "status":  {
+                                                     "description":  "",
+                                                     "name":  "To Do",
+                                                     "id":  "10003",
+                                                     "statusCategory":  {
+                                                                            "id":  2,
+                                                                            "key":  "new",
+                                                                            "colorName":  "blue-gray",
+                                                                            "name":  "To Do"
+                                                                        }
+                                                 }
+                                  }
+                   },
+                   {
+                       "id":  "10130",
+                       "key":  "PT2-127",
+                       "fields":  {
+                                      "summary":  "Planner check N4: story with a sub-task",
+                                      "statuscategorychangedate":  "2026-11-29T21:24:58.099+0200",
+                                      "issuetype":  {
+                                                        "id":  "10005",
+                                                        "description":  "Stories track functionality or features expressed as user goals.",
+                                                        "name":  "Story",
+                                                        "subtask":  false,
+                                                        "avatarId":  10300,
+                                                        "hierarchyLevel":  0
+                                                    },
+                                      "components":  [
+
+                                                     ],
+                                      "timespent":  7200,
+                                      "created":  "2026-11-29T21:24:53.045+0200",
+                                      "timeoriginalestimate":  null,
+                                      "description":  {
+                                                          "type":  "doc",
+                                                          "version":  1,
+                                                          "content":  [
+                                                                          {
+                                                                              "type":  "paragraph",
+                                                                              "content":  [
+                                                                                              {
+                                                                                                  "type":  "text",
+                                                                                                  "text":  "Planner check (plan 22)."
+                                                                                              }
+                                                                                          ]
+                                                                          }
+                                                                      ]
+                                                      },
+                                      "priority":  {
+                                                       "name":  "Medium",
+                                                       "id":  "3"
+                                                   },
+                                      "resolution":  null,
+                                      "labels":  [
+
+                                                 ],
+                                      "customfield_10038":  null,
+                                      "customfield_10016":  null,
+                                      "resolutiondate":  null,
+                                      "assignee":  null,
+                                      "updated":  "2026-11-29T21:24:58.099+0200",
+                                      "status":  {
+                                                     "description":  "",
+                                                     "name":  "Done",
+                                                     "id":  "10004",
+                                                     "statusCategory":  {
+                                                                            "id":  3,
+                                                                            "key":  "done",
+                                                                            "colorName":  "green",
+                                                                            "name":  "Done"
+                                                                        }
+                                                 }
+                                  }
+                   },
+                   {
+                       "id":  "10131",
+                       "key":  "PT2-128",
+                       "fields":  {
+                                      "summary":  "Planner check N4: the sub-task",
+                                      "statuscategorychangedate":  "2026-11-29T21:24:57.314+0200",
+                                      "issuetype":  {
+                                                        "id":  "10006",
+                                                        "description":  "A small piece of work that\u0027s part of a larger task.",
+                                                        "name":  "Sub-task",
+                                                        "subtask":  true,
+                                                        "avatarId":  10316,
+                                                        "hierarchyLevel":  -1
+                                                    },
+                                      "parent":  {
+                                                     "id":  "10130",
+                                                     "key":  "PT2-127",
+                                                     "fields":  {
+                                                                    "summary":  "Planner check N4: story with a sub-task",
+                                                                    "status":  {
+                                                                                   "description":  "",
+                                                                                   "name":  "Done",
+                                                                                   "id":  "10004",
+                                                                                   "statusCategory":  {
+                                                                                                          "id":  3,
+                                                                                                          "key":  "done",
+                                                                                                          "colorName":  "green",
+                                                                                                          "name":  "Done"
+                                                                                                      }
+                                                                               },
+                                                                    "priority":  {
+                                                                                     "name":  "Medium",
+                                                                                     "id":  "3"
+                                                                                 },
+                                                                    "issuetype":  {
+                                                                                      "id":  "10005",
+                                                                                      "description":  "Stories track functionality or features expressed as user goals.",
+                                                                                      "name":  "Story",
+                                                                                      "subtask":  false,
+                                                                                      "avatarId":  10300,
+                                                                                      "hierarchyLevel":  0
+                                                                                  }
+                                                                }
+                                                 },
+                                      "components":  [
+
+                                                     ],
+                                      "timespent":  10800,
+                                      "created":  "2026-11-29T21:24:54.148+0200",
+                                      "timeoriginalestimate":  null,
+                                      "description":  {
+                                                          "type":  "doc",
+                                                          "version":  1,
+                                                          "content":  [
+                                                                          {
+                                                                              "type":  "paragraph",
+                                                                              "content":  [
+                                                                                              {
+                                                                                                  "type":  "text",
+                                                                                                  "text":  "Planner check (plan 22)."
+                                                                                              }
+                                                                                          ]
+                                                                          }
+                                                                      ]
+                                                      },
+                                      "priority":  {
+                                                       "name":  "Medium",
+                                                       "id":  "3"
+                                                   },
+                                      "resolution":  null,
+                                      "labels":  [
+
+                                                 ],
+                                      "customfield_10016":  null,
+                                      "resolutiondate":  null,
+                                      "assignee":  null,
+                                      "updated":  "2026-11-29T21:24:57.313+0200",
+                                      "status":  {
+                                                     "description":  "",
+                                                     "name":  "Done",
+                                                     "id":  "10004",
+                                                     "statusCategory":  {
+                                                                            "id":  3,
+                                                                            "key":  "done",
+                                                                            "colorName":  "green",
+                                                                            "name":  "Done"
+                                                                        }
+                                                 }
+                                  }
+                   }
+               ]
+}

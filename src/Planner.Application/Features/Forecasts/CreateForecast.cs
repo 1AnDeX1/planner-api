@@ -1,16 +1,14 @@
 using FluentValidation;
-using Planner.Application.Abstractions.Forecasting;
-using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Abstractions.Security;
 using Planner.Application.Common;
-using Planner.Domain.Auditing;
-using Planner.Domain.Forecasting.Model;
-using Planner.Domain.Issues;
-using Planner.Domain.Predictions;
 
 namespace Planner.Application.Features.Forecasts;
 
 /// <summary>A forecast for a new issue. <paramref name="Title"/> and <paramref name="IssueType"/> are required: the type is a hard filter.</summary>
+/// <param name="ConfidentInTask">
+/// "I am confident in the task" (plan 20): true compares the new issue with the completed issues as they are now (variant <c>final</c>), false (the
+/// default) with the issues as they were at creation (variant <c>creation</c>). No condition on the length of the description: the choice is the user's.
+/// </param>
 public sealed record CreateForecastCommand(
     Guid ProjectId,
     string? Title,
@@ -18,7 +16,8 @@ public sealed record CreateForecastCommand(
     string? IssueType,
     IReadOnlyList<string>? Components,
     IReadOnlyList<string>? Labels,
-    int? UserEstimateMinutes) : ICommand<ForecastDto>;
+    int? UserEstimateMinutes,
+    bool ConfidentInTask = false) : ICommand<ForecastDto>;
 
 public sealed class CreateForecastValidator : AbstractValidator<CreateForecastCommand>
 {
@@ -57,38 +56,20 @@ public sealed class CreateForecastValidator : AbstractValidator<CreateForecastCo
 }
 
 /// <summary>
-/// Makes a forecast with the current history and the project's parameters and saves it with its analogs. A refusal of the engine is
-/// a successful answer. The audit log gets the outcome and never the text of the issue.
+/// Makes a forecast with the current history and the project's parameters and saves it with its analogs (<see cref="ForecastFactory"/>, the
+/// same way as for an issue of the backlog). A refusal of the engine is a successful answer.
 /// </summary>
 public sealed class CreateForecastHandler : ICommandHandler<CreateForecastCommand, ForecastDto>
 {
     private readonly IProjectAccess _access;
-    private readonly IProjectQueries _projects;
-    private readonly IHistoryProvider _history;
-    private readonly ForecastCalculator _calculator;
-    private readonly IPredictionRepository _predictions;
+    private readonly ForecastFactory _forecasts;
     private readonly ForecastDtoMapper _mapper;
-    private readonly IAuditLog _audit;
-    private readonly TimeProvider _timeProvider;
 
-    public CreateForecastHandler(
-        IProjectAccess access,
-        IProjectQueries projects,
-        IHistoryProvider history,
-        ForecastCalculator calculator,
-        IPredictionRepository predictions,
-        ForecastDtoMapper mapper,
-        IAuditLog audit,
-        TimeProvider timeProvider)
+    public CreateForecastHandler(IProjectAccess access, ForecastFactory forecasts, ForecastDtoMapper mapper)
     {
         _access = access;
-        _projects = projects;
-        _history = history;
-        _calculator = calculator;
-        _predictions = predictions;
+        _forecasts = forecasts;
         _mapper = mapper;
-        _audit = audit;
-        _timeProvider = timeProvider;
     }
 
     public async Task<Result<ForecastDto>> HandleAsync(CreateForecastCommand command, CancellationToken ct)
@@ -99,70 +80,18 @@ public sealed class CreateForecastHandler : ICommandHandler<CreateForecastComman
             return member.Error!;
         }
 
-        var input = new PredictionInput(
-            command.Title!.Trim(),
-            string.IsNullOrWhiteSpace(command.Description) ? null : command.Description,
-            FeatureNormalizer.NormalizeType(command.IssueType),
-            ForecastSupport.Sorted(FeatureNormalizer.NormalizeSet(command.Components)),
-            ForecastSupport.Sorted(FeatureNormalizer.NormalizeSet(command.Labels)),
-            command.UserEstimateMinutes);
+        var draft = new ForecastDraft(
+            command.Title!,
+            command.Description,
+            command.IssueType,
+            command.Components,
+            command.Labels,
+            command.UserEstimateMinutes,
+            command.ConfidentInTask);
 
-        var now = Prediction.ToStoredPrecision(_timeProvider.GetUtcNow());
-        var parameters = await _projects.GetForecastParametersAsync(command.ProjectId, ct);
-        var snapshot = await _history.GetAsync(command.ProjectId, ct);
+        var prepared = await _forecasts.PrepareAsync(command.ProjectId, member.Value.UserId, draft, ct);
+        _forecasts.Save(prepared);
 
-        var result = await _calculator.CalculateAsync(
-            snapshot,
-            input,
-            parameters,
-            now,
-            excluded: new HashSet<Guid>(),
-            forced: new HashSet<Guid>(),
-            storedConcepts: null,
-            mayAskTheService: true,
-            storedFallback: null,
-            ct);
-
-        var prediction = Prediction.Create(
-            command.ProjectId,
-            member.Value.UserId,
-            input,
-            parameters,
-            snapshot.IndexVersion,
-            now,
-            result,
-            new Dictionary<Guid, ExclusionInfo>(),
-            now);
-        _predictions.Add(prediction);
-
-        _audit.Record(new AuditRecord(
-            AuditActions.PredictionCreated,
-            command.ProjectId,
-            "prediction",
-            prediction.Id.ToString(),
-            Details(result)));
-
-        return await _mapper.MapAsync(prediction, ct);
-    }
-
-    // The outcome only: never the title, the description or the input (the domain refuses such keys).
-    private static Dictionary<string, object?> Details(ForecastResult result)
-    {
-        var details = new Dictionary<string, object?>
-        {
-            ["status"] = ForecastSupport.Camel(result.Status),
-            ["engine"] = result.Engine,
-        };
-
-        if (result.Status == ForecastStatus.Ok)
-        {
-            details["p50Minutes"] = result.P50Minutes;
-        }
-        else
-        {
-            details["abstainReason"] = ForecastSupport.Camel(result.AbstainReason!.Value);
-        }
-
-        return details;
+        return await _mapper.MapAsync(prepared.Prediction, ct);
     }
 }

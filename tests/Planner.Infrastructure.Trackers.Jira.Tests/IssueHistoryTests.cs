@@ -10,6 +10,7 @@ using Planner.Infrastructure.Trackers.Jira.TestSupport;
 namespace Planner.Infrastructure.Trackers.Jira.Tests;
 
 /// <summary>Plan 08, tests 10, 12 and 13: issues with their history, the Story Points field, privacy.</summary>
+[Trait("UC", "UC-01")]
 public class IssueHistoryTests
 {
     private const string Bot = "557058:f58131cb-b67d-43c7-b30d-6b58d40bd077";
@@ -356,7 +357,7 @@ public class IssueHistoryTests
     // ---- Story points (test 12)
 
     [Fact]
-    public async Task StoryPointsField_IsFoundByName_AndUsedInBothRequests_TheHistoryAskingForTheSevenFollowedFields()
+    public async Task StoryPointsFields_AreFoundByName_AndBothAskedForInBothRequests()
     {
         using var stub = FullStub();
         using var harness = Harness.Create();
@@ -366,16 +367,16 @@ public class IssueHistoryTests
         issue.StoryPoints.ShouldBe(8m);
         var fields = BodyOf(stub, "/rest/api/3/issue/bulkfetch")["fields"]!.AsArray().Select(node => node!.GetValue<string>()).ToList();
         var fieldIds = BodyOf(stub, "/rest/api/3/changelog/bulkfetch")["fieldIds"]!.AsArray().Select(node => node!.GetValue<string>()).ToList();
-        fields.ShouldContain("customfield_10016", "the estimate is preferred to the older 'Story Points' (customfield_10024)");
-        fields.ShouldNotContain("customfield_10024");
+        fields.ShouldContain("customfield_10016");
+        fields.ShouldContain("customfield_10024", "a company-managed project fills Story Points, a team-managed one the estimate");
         fields.ShouldContain("timespent");
         fields.ShouldContain("timeoriginalestimate");
         fields.ShouldContain("resolutiondate");
         fields.ShouldContain("statuscategorychangedate");
         fields.ShouldNotContain(field => field.Contains("worklog", StringComparison.OrdinalIgnoreCase) || field.StartsWith("aggregate", StringComparison.OrdinalIgnoreCase));
-        fieldIds.Count.ShouldBe(7);
-        fieldIds.ShouldContain("customfield_10016");
-        fieldIds.ShouldBe(["assignee", "summary", "description", "labels", "components", "issuetype", "customfield_10016"]);
+        fieldIds.Count.ShouldBe(8);
+        fieldIds.ShouldNotContain(field => field.Contains("worklog", StringComparison.OrdinalIgnoreCase));
+        fieldIds.ShouldBe(["assignee", "summary", "description", "labels", "components", "issuetype", "customfield_10016", "customfield_10024"]);
     }
 
     [Fact]

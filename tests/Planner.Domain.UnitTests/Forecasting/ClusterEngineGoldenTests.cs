@@ -10,6 +10,7 @@ namespace Planner.Domain.UnitTests.Forecasting;
 /// The engine against the independent reference implementation <c>tests/fixtures/cluster/cluster_ref.py</c> (same method, same random
 /// generator, no shared code): integers exactly, doubles within 1e-9. The scenarios are in <c>cluster_cases.json</c>, which this test never edits.
 /// </summary>
+[Trait("UC", "UC-02")]
 public class ClusterEngineGoldenTests
 {
     private const double Tolerance = 1e-9;
@@ -64,7 +65,7 @@ public class ClusterEngineGoldenTests
             Strings(requestJson.GetProperty("excluded")).Select(key => idsByKey[key]).ToHashSet(),
             Strings(requestJson.GetProperty("forced")).Select(key => idsByKey[key]).ToHashSet());
 
-        var model = ClusterModelBuilder.Build(Snapshot(issues), parameters, asOf, mode);
+        var model = ClusterModelBuilder.Build(Snapshot(issues), parameters, asOf, mode, cancellationToken: TestContext.Current.CancellationToken);
         var result = new ClusterForecastEngine().Run(request, model, parameters);
 
         // The number of clusters of every type.

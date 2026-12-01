@@ -5,6 +5,7 @@ using static Planner.Domain.UnitTests.Forecasting.ForecastBuilders;
 
 namespace Planner.Domain.UnitTests.Forecasting;
 
+[Trait("UC", "UC-02")]
 public class SimilarityTests
 {
     [Fact]

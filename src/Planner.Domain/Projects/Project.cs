@@ -67,6 +67,9 @@ public sealed class Project : AggregateRoot
 
     public int IndexVersion { get; private set; }
 
+    /// <summary>How often the schedule imports the project; set by a team lead.</summary>
+    public AutoSyncMode AutoSyncMode { get; private set; }
+
     public DateTimeOffset? SyncWatermark { get; private set; }
 
     public DateTimeOffset? LastFullSyncAt { get; private set; }
@@ -129,6 +132,20 @@ public sealed class Project : AggregateRoot
 
         ForecastParameters = parameters;
         IndexVersion++;
+        UpdatedAt = now;
+        return true;
+    }
+
+    /// <summary>The schedule changes nothing in the history, so no version moves.</summary>
+    public bool ChangeAutoSyncMode(AutoSyncMode mode, DateTimeOffset now)
+    {
+        Guard.Against(!Enum.IsDefined(mode), "Unknown mode of the schedule.");
+        if (AutoSyncMode == mode)
+        {
+            return false;
+        }
+
+        AutoSyncMode = mode;
         UpdatedAt = now;
         return true;
     }

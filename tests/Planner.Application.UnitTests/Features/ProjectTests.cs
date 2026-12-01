@@ -10,6 +10,7 @@ using Planner.Domain.Projects;
 
 namespace Planner.Application.UnitTests.Features;
 
+[Trait("UC", "UC-01")]
 public class ProjectTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

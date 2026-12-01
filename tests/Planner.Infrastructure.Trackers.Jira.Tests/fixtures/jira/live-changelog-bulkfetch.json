@@ -1,0 +1,118 @@
+{
+    "_note":  "Recorded on 2026-11-29 from a live Jira Cloud site (plan 22). People, their addresses and the site are replaced; links, avatars and time zones are removed.",
+    "issueChangeLogs":  [
+                            {
+                                "issueId":  "10128",
+                                "changeHistories":  [
+                                                        {
+                                                            "id":  "10351",
+                                                            "author":  {
+                                                                           "accountId":  "000000:00000000-0000-0000-0000-000000000001",
+                                                                           "emailAddress":  "person@example.invalid",
+                                                                           "displayName":  "Recorded Person",
+                                                                           "active":  true,
+                                                                           "accountType":  "atlassian"
+                                                                       },
+                                                            "created":  1795980254478,
+                                                            "items":  [
+                                                                          {
+                                                                              "field":  "Component",
+                                                                              "fieldtype":  "jira",
+                                                                              "fieldId":  "components",
+                                                                              "from":  "10000",
+                                                                              "fromString":  "api"
+                                                                          },
+                                                                          {
+                                                                              "field":  "Component",
+                                                                              "fieldtype":  "jira",
+                                                                              "fieldId":  "components",
+                                                                              "to":  "10001",
+                                                                              "toString":  "auth"
+                                                                          }
+                                                                      ]
+                                                        },
+                                                        {
+                                                            "id":  "10350",
+                                                            "author":  {
+                                                                           "accountId":  "000000:00000000-0000-0000-0000-000000000001",
+                                                                           "emailAddress":  "person@example.invalid",
+                                                                           "displayName":  "Recorded Person",
+                                                                           "active":  true,
+                                                                           "accountType":  "atlassian"
+                                                                       },
+                                                            "created":  1795980253849,
+                                                            "items":  [
+                                                                          {
+                                                                              "field":  "Component",
+                                                                              "fieldtype":  "jira",
+                                                                              "fieldId":  "components",
+                                                                              "to":  "10000",
+                                                                              "toString":  "api"
+                                                                          }
+                                                                      ]
+                                                        },
+                                                        {
+                                                            "id":  "10349",
+                                                            "author":  {
+                                                                           "accountId":  "000000:00000000-0000-0000-0000-000000000001",
+                                                                           "emailAddress":  "person@example.invalid",
+                                                                           "displayName":  "Recorded Person",
+                                                                           "active":  true,
+                                                                           "accountType":  "atlassian"
+                                                                       },
+                                                            "created":  1795980253268,
+                                                            "items":  [
+                                                                          {
+                                                                              "field":  "labels",
+                                                                              "fieldtype":  "jira",
+                                                                              "fieldId":  "labels",
+                                                                              "fromString":  "x1 x2",
+                                                                              "toString":  "x2"
+                                                                          }
+                                                                      ]
+                                                        },
+                                                        {
+                                                            "id":  "10348",
+                                                            "author":  {
+                                                                           "accountId":  "000000:00000000-0000-0000-0000-000000000001",
+                                                                           "emailAddress":  "person@example.invalid",
+                                                                           "displayName":  "Recorded Person",
+                                                                           "active":  true,
+                                                                           "accountType":  "atlassian"
+                                                                       },
+                                                            "created":  1795980252597,
+                                                            "items":  [
+                                                                          {
+                                                                              "field":  "labels",
+                                                                              "fieldtype":  "jira",
+                                                                              "fieldId":  "labels",
+                                                                              "fromString":  "",
+                                                                              "toString":  "x1 x2"
+                                                                          }
+                                                                      ]
+                                                        },
+                                                        {
+                                                            "id":  "10347",
+                                                            "author":  {
+                                                                           "accountId":  "000000:00000000-0000-0000-0000-000000000001",
+                                                                           "emailAddress":  "person@example.invalid",
+                                                                           "displayName":  "Recorded Person",
+                                                                           "active":  true,
+                                                                           "accountType":  "atlassian"
+                                                                       },
+                                                            "created":  1795980251981,
+                                                            "items":  [
+                                                                          {
+                                                                              "field":  "assignee",
+                                                                              "fieldtype":  "jira",
+                                                                              "fieldId":  "assignee",
+                                                                              "from":  "000000:00000000-0000-0000-0000-000000000001",
+                                                                              "fromString":  "Recorded Person",
+                                                                              "tmpFromAccountId":  "000000:00000000-0000-0000-0000-000000000001"
+                                                                          }
+                                                                      ]
+                                                        }
+                                                    ]
+                            }
+                        ]
+}

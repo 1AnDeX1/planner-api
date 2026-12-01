@@ -230,12 +230,15 @@ public class TrackerArchitectureTests
     [Fact]
     public void TrackerCapabilities_DoNotClaimMoreThanThePortOffers()
     {
-        // SupportsSprints and SupportsLinks may be true only once the port has the matching methods (L2).
+        // A capability may be claimed only when the port has the matching method: the backlog and its active sprint (plan 17) are
+        // SearchOpenIssuesAsync; there is no method for links of issues.
         var methods = typeof(Planner.Application.Abstractions.Trackers.ITrackerAdapter).GetMethods().Select(method => method.Name).ToArray();
 
-        methods.ShouldNotContain(name => name.Contains("Sprint", StringComparison.Ordinal) || name.Contains("Link", StringComparison.Ordinal));
+        methods.ShouldContain("SearchOpenIssuesAsync");
+        methods.ShouldNotContain(name => name.Contains("Link", StringComparison.Ordinal));
         new Planner.Infrastructure.Trackers.Fake.FakeTrackerAdapter().Capabilities.ShouldSatisfyAllConditions(
-            capabilities => capabilities.SupportsSprints.ShouldBeFalse(),
+            capabilities => capabilities.SupportsBacklog.ShouldBeTrue(),
+            capabilities => capabilities.SupportsSprints.ShouldBeTrue(),
             capabilities => capabilities.SupportsLinks.ShouldBeFalse());
     }
 }

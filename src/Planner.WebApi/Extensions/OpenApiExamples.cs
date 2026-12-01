@@ -42,7 +42,8 @@ internal static class OpenApiExamples
               "excluded": false, "exclusionReason": null, "exclusionNote": null, "addedManually": false,
               "whySimilar": { "text": 0.82, "labels": 1.0, "area": 1.0 } } ],
           "abstain": null, "previous": null, "linkedExternalKey": null, "linkedSource": "manual", "linkedIssue": null, "actual": null,
-          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 15, "estimate": 2 } }
+          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 15, "estimate": 2 }, "confidentInTask": false,
+          "userActions": { "excluded": [], "forced": [] } }
         """;
 
     private const string ForecastAbstainedJson =
@@ -65,7 +66,8 @@ internal static class OpenApiExamples
                                       "url": "https://demo.fake.local/browse/SMALL-4", "rank": 1, "similarity": 0.83,
                                       "targetMinutes": 360, "targetSource": "worklog", "completedAt": "2026-03-01T12:00:00Z" } ] },
           "previous": null, "linkedExternalKey": null, "linkedSource": "manual", "linkedIssue": null, "actual": null,
-          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 0, "estimate": 0 } }
+          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 0, "estimate": 0 }, "confidentInTask": false,
+          "userActions": { "excluded": [], "forced": [] } }
         """;
 
     // A second revision: one analog excluded and the estimate lowered; "previous" holds what it replaced.
@@ -100,7 +102,9 @@ internal static class OpenApiExamples
           "abstain": null,
           "previous": { "revision": 1, "p15Minutes": 306, "p50Minutes": 351, "p85Minutes": 413, "riskLevel": "high", "exceedProbability": 0.6, "source": "cluster" },
           "linkedExternalKey": null, "linkedSource": "manual", "linkedIssue": null, "actual": null,
-          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 14, "estimate": 2 } }
+          "actualStatus": "notLinked", "actualUnavailableReason": null, "analogSources": { "worklog": 14, "estimate": 2 }, "confidentInTask": false,
+          "userActions": { "excluded": [ { "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01", "reason": "otherTechnology", "note": "one-off migration" } ],
+                           "forced": [] } }
         """;
 
     // The same forecast once an issue was created from it: linked, and waiting for the actual time.
@@ -213,7 +217,7 @@ internal static class OpenApiExamples
                 "alphaText": 0.6, "alphaLabels": 0.2, "alphaArea": 0.2, "nMin": 5, "sMin": 0.2, "wMax": 10, "epsBorder": 0.05, "nCl": 10, "analogsShown": 10,
                 "riskMediumFrom": 0.3, "riskHighFrom": 0.6, "trustHighN": 15, "trustHighRatio": 3, "trustMediumN": 8, "trustMediumRatio": 5,
                 "textMode": "words", "seed": 42, "kMinGroup": 5 },
-              "capabilities": { "supportsSprints": false, "supportsLinks": false, "supportsIssueCreation": false } }
+              "capabilities": { "supportsSprints": true, "supportsLinks": false, "supportsIssueCreation": false, "supportsBacklog": true } }
             """,
             "201"),
         ["startSync"] = new(
@@ -268,7 +272,7 @@ internal static class OpenApiExamples
         ["createForecast"] = new(
             """
             { "title": "Export reports to Excel for large projects", "description": "Reports of big projects time out.",
-              "issueType": "story", "components": ["export"], "labels": ["excel"], "userEstimateMinutes": 300 }
+              "issueType": "story", "components": ["export"], "labels": ["excel"], "userEstimateMinutes": 300, "confidentInTask": false }
             """,
             null,
             "201",
@@ -371,9 +375,68 @@ internal static class OpenApiExamples
             """{ "summary": "Export reports to Excel", "includeEstimate": true, "includeForecastRange": false }""",
             CreatedTrackerIssueJson,
             "201"),
+        ["getBacklog"] = new(
+            null,
+            """
+            { "items": [
+                { "externalKey": "DEMO-719", "title": "Support export csv for large archive", "description": "The export of a large report has to stream the file.",
+                  "issueType": "Story", "components": ["export"], "labels": ["export", "files"], "originalEstimateMinutes": 360,
+                  "status": "To Do", "sprintName": "Demo Sprint 12", "position": 1 },
+                { "externalKey": "DEMO-672", "title": "Fix login token for session", "description": "The token flow is affected, together with session.",
+                  "issueType": "Bug", "components": ["auth"], "labels": ["login"], "originalEstimateMinutes": null,
+                  "status": "In Progress", "sprintName": "Demo Sprint 12", "position": 2 } ],
+              "offset": 0, "limit": 2, "hasMore": true }
+            """),
+        ["createForecastFromBacklog"] = new(
+            """{ "externalKey": "DEMO-719", "confidentInTask": false }""",
+            null,
+            "201"),
+        ["createForecastsFromBacklog"] = new(
+            """{ "externalKeys": [ "DEMO-719", "DEMO-716", "DEMO-99999" ], "confidentInTask": false }""",
+            """
+            { "items": [
+                { "externalKey": "DEMO-719", "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70", "forecastStatus": "ok", "reused": false, "linked": true, "error": null },
+                { "externalKey": "DEMO-716", "forecastId": "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81", "forecastStatus": "abstained", "reused": false, "linked": false, "error": null },
+                { "externalKey": "DEMO-99999", "forecastId": null, "forecastStatus": null, "reused": false, "linked": false,
+                  "error": { "code": "issue.not_found_in_tracker", "errors": null } } ] }
+            """),
         ["linkForecast"] = new(
             """{ "issueKey": "DEMO-672" }""",
             null),
+        ["createSprintPlan"] = new(
+            """
+            { "name": "Sprint 12", "capacityMinutes": 960, "confidence": 0.85,
+              "forecastIds": [ "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70", "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81" ] }
+            """,
+            """
+            { "id": "0192a3f7-2b20-7a4f-9d63-4e5f6a7b8c92", "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12", "name": "Sprint 12",
+              "capacityMinutes": 960, "confidence": 0.85, "iterations": 10000,
+              "forecastIds": [ "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70", "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81" ],
+              "isStale": false, "createdAt": "2026-11-28T09:00:00Z", "updatedAt": "2026-11-28T09:00:00Z", "computedAt": "2026-11-28T09:00:00Z",
+              "result": { "p15Minutes": 540, "p50Minutes": 780, "p85Minutes": 1140, "meanMinutes": 812.4, "pFit": 0.72, "recommendedCount": 1,
+                "humanEstimateSumMinutes": 720, "itemsWithHumanEstimate": 2,
+                "pFitPrefix": [ { "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70", "count": 1, "pFit": 1 },
+                                { "forecastId": "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81", "count": 2, "pFit": 0.72 } ],
+                "items": [ { "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70", "position": 1, "p15Minutes": 240, "p50Minutes": 360, "p85Minutes": 600,
+                             "meanMinutes": 398.5, "varianceShare": 0.41, "sampleSize": 23, "confidence": "high", "userEstimateMinutes": 360 },
+                           { "forecastId": "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81", "position": 2, "p15Minutes": 210, "p50Minutes": 390, "p85Minutes": 660,
+                             "meanMinutes": 413.9, "varianceShare": 0.59, "sampleSize": 17, "confidence": "medium", "userEstimateMinutes": 360 } ],
+                "excluded": [],
+                "distribution": [ { "minutes": 300, "probability": 0.01 }, { "minutes": 780, "probability": 0.5 }, { "minutes": 1800, "probability": 1 } ] } }
+            """,
+            "201"),
+        ["previewSprintPlan"] = new(
+            """{ "capacityMinutes": 960, "forecastIds": [ "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70", "0192a3f6-1a12-7f40-9d63-4e5f6a7b8c92" ] }""",
+            """
+            { "capacityMinutes": 960, "confidence": 0.85, "iterations": 10000,
+              "result": { "p15Minutes": 240, "p50Minutes": 360, "p85Minutes": 600, "meanMinutes": 398.5, "pFit": 1, "recommendedCount": 1,
+                "humanEstimateSumMinutes": 360, "itemsWithHumanEstimate": 1,
+                "pFitPrefix": [ { "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70", "count": 1, "pFit": 1 } ],
+                "items": [ { "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70", "position": 1, "p15Minutes": 240, "p50Minutes": 360, "p85Minutes": 600,
+                             "meanMinutes": 398.5, "varianceShare": 1, "sampleSize": 23, "confidence": "high", "userEstimateMinutes": 360 } ],
+                "excluded": [ { "forecastId": "0192a3f6-1a12-7f40-9d63-4e5f6a7b8c92", "position": 2, "reason": "sampleUnavailable", "abstainReason": null } ],
+                "distribution": [ { "minutes": 180, "probability": 0.04 }, { "minutes": 360, "probability": 0.52 }, { "minutes": 900, "probability": 1 } ] } }
+            """),
         ["getTrust"] = new(
             null,
             """

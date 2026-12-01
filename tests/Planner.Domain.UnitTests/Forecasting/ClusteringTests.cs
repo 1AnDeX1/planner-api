@@ -6,6 +6,7 @@ using static Planner.Domain.UnitTests.Forecasting.ForecastBuilders;
 
 namespace Planner.Domain.UnitTests.Forecasting;
 
+[Trait("UC", "UC-02")]
 public class ClusteringTests
 {
     // Points on a quarter circle of the first two axes of a four-dimensional space, in well separated groups.
@@ -74,8 +75,8 @@ public class ClusteringTests
     {
         var points = ThreeGroups(10);
 
-        var first = SphericalKMeans.Run(points, 4, 3, new DeterministicRandom(42));
-        var second = SphericalKMeans.Run(points, 4, 3, new DeterministicRandom(42));
+        var first = SphericalKMeans.Run(points, 4, 3, new DeterministicRandom(42), cancellationToken: TestContext.Current.CancellationToken);
+        var second = SphericalKMeans.Run(points, 4, 3, new DeterministicRandom(42), cancellationToken: TestContext.Current.CancellationToken);
 
         first.Assignments.ShouldBe(second.Assignments);
         first.Objective.ShouldBe(second.Objective);
@@ -95,7 +96,7 @@ public class ClusteringTests
 
         foreach (var seed in new ulong[] { 1, 2, 3, 42, 99 })
         {
-            var result = SphericalKMeans.Run(points, 4, 3, new DeterministicRandom(seed));
+            var result = SphericalKMeans.Run(points, 4, 3, new DeterministicRandom(seed), cancellationToken: TestContext.Current.CancellationToken);
 
             result.ObjectiveTrace.Count.ShouldBeGreaterThan(0);
             for (var i = 1; i < result.ObjectiveTrace.Count; i++)
@@ -110,7 +111,7 @@ public class ClusteringTests
     {
         var points = ThreeGroups(10);
 
-        var result = SphericalKMeans.Run(points, 4, 3, new DeterministicRandom(42));
+        var result = SphericalKMeans.Run(points, 4, 3, new DeterministicRandom(42), cancellationToken: TestContext.Current.CancellationToken);
 
         for (var group = 0; group < 3; group++)
         {
@@ -127,7 +128,7 @@ public class ClusteringTests
         // Identical points make every seed after the first a copy, and the clusters that start empty must be refilled.
         List<SparseVector> points = [.. Enumerable.Repeat(new SparseVector([0], [1.0]), 4), new SparseVector([1], [1.0]), new SparseVector([2], [1.0])];
 
-        var result = SphericalKMeans.Run(points, 3, 4, new DeterministicRandom(5));
+        var result = SphericalKMeans.Run(points, 3, 4, new DeterministicRandom(5), cancellationToken: TestContext.Current.CancellationToken);
 
         for (var c = 0; c < 4; c++)
         {
@@ -140,7 +141,7 @@ public class ClusteringTests
     {
         List<SparseVector> points = [.. Enumerable.Repeat(new SparseVector([0], [1.0]), 6)];
 
-        var result = SphericalKMeans.Run(points, 1, 3, new DeterministicRandom(1));
+        var result = SphericalKMeans.Run(points, 1, 3, new DeterministicRandom(1), cancellationToken: TestContext.Current.CancellationToken);
 
         for (var c = 0; c < 3; c++)
         {
@@ -152,12 +153,12 @@ public class ClusteringTests
     public void Silhouette_ThreeGroups_IsHighestAtThree()
     {
         var points = ThreeGroups(12);
-        var matrix = Silhouette.SimilarityMatrix(points);
+        var matrix = Silhouette.SimilarityMatrix(points, TestContext.Current.CancellationToken);
         var scores = new Dictionary<int, double>();
         for (var k = 2; k <= 5; k++)
         {
-            var run = SphericalKMeans.Run(points, 4, k, new DeterministicRandom((ulong)k));
-            scores[k] = Silhouette.Mean(matrix, run.Assignments, k);
+            var run = SphericalKMeans.Run(points, 4, k, new DeterministicRandom((ulong)k), cancellationToken: TestContext.Current.CancellationToken);
+            scores[k] = Silhouette.Mean(matrix, run.Assignments, k, TestContext.Current.CancellationToken);
         }
 
         scores.MaxBy(pair => pair.Value).Key.ShouldBe(3);
@@ -167,9 +168,9 @@ public class ClusteringTests
     public void Silhouette_AClusterOfOnePoint_ContributesZero()
     {
         var points = new List<SparseVector> { new([0], [1.0]), new([1], [1.0]), new([1], [1.0]) };
-        var matrix = Silhouette.SimilarityMatrix(points);
+        var matrix = Silhouette.SimilarityMatrix(points, TestContext.Current.CancellationToken);
 
-        var score = Silhouette.Mean(matrix, [0, 1, 1], 2);
+        var score = Silhouette.Mean(matrix, [0, 1, 1], 2, TestContext.Current.CancellationToken);
 
         // The two equal points: a = 0, b = 1, σ = 1; the lone point: 0. Mean = 2/3.
         score.ShouldBe(2.0 / 3.0, 1e-12);

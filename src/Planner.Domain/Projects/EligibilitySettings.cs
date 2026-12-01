@@ -11,8 +11,10 @@ public sealed class EligibilitySettings : ValueObject
         ExcludedResolutions = excludedResolutions;
     }
 
-    /// <summary>10 minutes of target time; Won't Fix, Duplicate and Cannot Reproduce are excluded.</summary>
-    public static EligibilitySettings Default { get; } = Create(10, ["Won't Fix", "Duplicate", "Cannot Reproduce"]);
+    /// <summary>
+    /// 10 minutes of target time; Won't Fix, Duplicate, Cannot Reproduce and Won't Do (what Jira Cloud calls the first one) are excluded.
+    /// </summary>
+    public static EligibilitySettings Default { get; } = Create(10, ["Won't Fix", "Duplicate", "Cannot Reproduce", "Won't Do"]);
 
     public int MinTargetMinutes { get; }
 

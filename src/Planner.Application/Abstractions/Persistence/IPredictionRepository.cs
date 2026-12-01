@@ -2,6 +2,9 @@ using Planner.Domain.Predictions;
 
 namespace Planner.Application.Abstractions.Persistence;
 
+/// <summary>A forecast linked to an issue key, as far as reusing it is concerned.</summary>
+public sealed record LinkedForecastRef(Guid Id, int? ActualEffortMinutes);
+
 public interface IPredictionRepository
 {
     /// <summary>
@@ -9,6 +12,11 @@ public interface IPredictionRepository
     /// filter is part of the query). <paramref name="track"/> is false for reading only.
     /// </summary>
     Task<Prediction?> GetOwnedAsync(Guid projectId, Guid predictionId, Guid userId, bool track, CancellationToken ct);
+
+    /// <summary>
+    /// The forecasts of this user in the project that are linked to the issue key (upper case), newest first; the user is part of the query.
+    /// </summary>
+    Task<IReadOnlyList<LinkedForecastRef>> ListOwnedLinkedAsync(Guid projectId, Guid userId, string issueKey, CancellationToken ct);
 
     void Add(Prediction prediction);
 

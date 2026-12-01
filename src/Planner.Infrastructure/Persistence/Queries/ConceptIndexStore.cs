@@ -56,4 +56,52 @@ public sealed class ConceptIndexStore : IConceptIndexStore
                 ct);
         }
     }
+
+    public async Task<int> CopyFinalFromCreationAsync(Guid projectId, string version, DateTimeOffset now, CancellationToken ct)
+    {
+        var at = now.ToUniversalTime();
+
+        // The equality of text in PostgreSQL (deterministic collation) is byte for byte, as the ordinal comparison of the domain.
+        return await _db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            UPDATE issue_features_final AS f
+            SET concepts = c.concepts, concepts_version = c.concepts_version, concepts_built_at = {at}
+            FROM issue_features AS c, issue AS i
+            WHERE f.issue_id = c.issue_id AND i.id = f.issue_id
+              AND i.project_id = {projectId} AND i.is_eligible AND NOT i.deleted_in_tracker
+              AND c.concepts_version = {version}
+              AND (f.concepts_version IS NULL OR f.concepts_version <> {version})
+              AND f.summary = c.summary AND f.description_plain = c.description_plain
+            """,
+            ct);
+    }
+
+    public async Task<IReadOnlyList<ConceptCandidate>> ListMissingFinalAsync(Guid projectId, string version, int take, CancellationToken ct)
+    {
+        var rows = await _db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == projectId && i.IsEligible && !i.DeletedInTracker && i.FinalFeatures != null)
+            .Where(i => i.FinalFeatures!.ConceptsVersion == null || i.FinalFeatures!.ConceptsVersion != version)
+            .Where(i => i.Features == null
+                        || i.FinalFeatures!.Summary != i.Features!.Summary
+                        || i.FinalFeatures!.Description != i.Features!.Description)
+            .OrderBy(i => i.CompletedAt)
+            .ThenBy(i => i.Id)
+            .Take(take)
+            .Select(i => new { i.Id, i.FinalFeatures!.Summary, i.FinalFeatures!.Description })
+            .ToListAsync(ct);
+
+        return [.. rows.Select(row => new ConceptCandidate(row.Id, row.Summary, string.IsNullOrWhiteSpace(row.Description) ? null : row.Description))];
+    }
+
+    public async Task SaveFinalAsync(IReadOnlyDictionary<Guid, IReadOnlyList<string>> concepts, string version, DateTimeOffset now, CancellationToken ct)
+    {
+        var at = now.ToUniversalTime();
+        foreach (var (issueId, list) in concepts)
+        {
+            string[] array = [.. list];
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE issue_features_final SET concepts = {array}, concepts_version = {version}, concepts_built_at = {at} WHERE issue_id = {issueId}",
+                ct);
+        }
+    }
 }

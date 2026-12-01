@@ -16,6 +16,7 @@ public class ApiDocumentTests
     private const string Author = "author of the forecast";
     private const string Owner = "owner of the connection";
     private const string TeamLead = "team lead";
+    private const string PlanOwner = "owner of the plan";
 
     private static readonly Dictionary<string, (string Role, string Plan)> Facts = new(StringComparer.Ordinal)
     {
@@ -67,6 +68,24 @@ public class ApiDocumentTests
         ["revokeTrackerLink"] = (TeamLead, "10"),
         ["updateConnectionSettings"] = (Owner, "15"),
         ["createForecastTrackerIssue"] = (Author, "15"),
+        ["listSprintPlans"] = (PlanOwner, "16"),
+        ["createSprintPlan"] = (Member, "16"),
+        ["previewSprintPlan"] = (Member, "16"),
+        ["getSprintPlan"] = (PlanOwner, "16"),
+        ["updateSprintPlan"] = (PlanOwner, "16"),
+        ["recomputeSprintPlan"] = (PlanOwner, "16"),
+        ["deleteSprintPlan"] = (PlanOwner, "16"),
+        ["getBacklog"] = (Member, "17"),
+        ["createForecastFromBacklog"] = (Member, "17"),
+        ["createForecastsFromBacklog"] = (Member, "17"),
+        ["getSyncSchedule"] = (TeamLead, "18"),
+        ["updateSyncSchedule"] = (TeamLead, "18"),
+        ["getCalibrationAnalytics"] = (Member, "18"),
+        ["getTypeAnalytics"] = (Member, "18"),
+        ["getDataCoverageAnalytics"] = (TeamLead, "18"),
+        ["getSystemVsHumanAnalytics"] = (TeamLead, "18"),
+        ["exportForecasts"] = (Author, "18"),
+        ["getProjectOverview"] = (Member, "18"),
     };
 
     private static readonly string[] MethodOrder = ["get", "post", "put", "patch", "delete"];
@@ -100,8 +119,9 @@ public class ApiDocumentTests
     private static string Limit(OpenApiContract.Operation operation) => operation.Id switch
     {
         "register" or "login" or "refreshSession" or "logout" => "auth (by address)",
-        "createForecast" or "recalculateForecast" or "linkForecast" or "createForecastTrackerIssue" or "searchIssues" or "searchTrackerPersons" => "forecast (by user)",
+        "createForecast" or "recalculateForecast" or "linkForecast" or "createForecastTrackerIssue" or "searchIssues" or "searchTrackerPersons" or "getBacklog" or "createForecastFromBacklog" or "createForecastsFromBacklog" => "forecast (by user)",
         "startSync" => "sync (by user)",
+        "previewSprintPlan" => "sprintPreview (by user)",
         "addMember" => "admin (by user)",
         _ => "global",
     };

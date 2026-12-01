@@ -115,7 +115,18 @@ public sealed class CountingTrackerAdapter : ITrackerAdapter
 
     public int Calls => Volatile.Read(ref _calls);
 
-    public void ResetCounts() => Interlocked.Exchange(ref _calls, 0);
+    public void ResetCounts()
+    {
+        BeforeFetch = null;
+        ListingFailure = null;
+        Interlocked.Exchange(ref _calls, 0);
+    }
+
+    /// <summary>When set, listing the completed issues fails with it: how a test makes the tracker refuse an import.</summary>
+    public Error? ListingFailure { get; set; }
+
+    /// <summary>Runs before the issues of a batch are fetched: how a test acts in the middle of an import.</summary>
+    public Func<Task>? BeforeFetch { get; set; }
 
     public TrackerType Type => Inner.Type;
 
@@ -138,14 +149,21 @@ public sealed class CountingTrackerAdapter : ITrackerAdapter
         ConnectionInfo connection, string projectKey, DateTimeOffset? updatedSince, string? pageToken, CancellationToken ct)
     {
         Count();
-        return Inner.ListCompletedIssueIdsAsync(connection, projectKey, updatedSince, pageToken, ct);
+        return ListingFailure is { } failure
+            ? Task.FromResult<Result<TrackerIdPage>>(failure)
+            : Inner.ListCompletedIssueIdsAsync(connection, projectKey, updatedSince, pageToken, ct);
     }
 
-    public Task<Result<IReadOnlyList<TrackerIssue>>> GetIssuesWithHistoryAsync(
+    public async Task<Result<IReadOnlyList<TrackerIssue>>> GetIssuesWithHistoryAsync(
         ConnectionInfo connection, string projectKey, IReadOnlyList<string> externalIds, CancellationToken ct)
     {
         Count();
-        return Inner.GetIssuesWithHistoryAsync(connection, projectKey, externalIds, ct);
+        if (BeforeFetch is { } act)
+        {
+            await act();
+        }
+
+        return await Inner.GetIssuesWithHistoryAsync(connection, projectKey, externalIds, ct);
     }
 
     public Task<Result<TrackerIssue?>> GetIssueByKeyAsync(ConnectionInfo connection, string projectKey, string issueKey, CancellationToken ct)
@@ -158,6 +176,13 @@ public sealed class CountingTrackerAdapter : ITrackerAdapter
     {
         Count();
         return Inner.FindPersonsAsync(connection, query, ct);
+    }
+
+    public Task<Result<TrackerBacklogPage>> SearchOpenIssuesAsync(
+        ConnectionInfo connection, string projectKey, BacklogQuery query, CancellationToken ct)
+    {
+        Count();
+        return Inner.SearchOpenIssuesAsync(connection, projectKey, query, ct);
     }
 
     // Building an address makes no call to the tracker, and the import does it for every issue.

@@ -10,6 +10,7 @@ using static Planner.WebApi.IntegrationTests.Sync.ImportedDemoFixture;
 namespace Planner.WebApi.IntegrationTests.Sync;
 
 /// <summary>The data quality report, the facets, the readiness, who may see what, and what the answers must not contain.</summary>
+[Trait("UC", "UC-01")]
 public class SyncReadModelTests : IClassFixture<ImportedDemoFixture>
 {
     private const int LowDataBelow = 5;

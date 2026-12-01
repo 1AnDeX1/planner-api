@@ -45,6 +45,13 @@ public static class FakeDatasetSpec
 
     public const ulong Seed = 42;
 
+    /// <summary>The project that has a backlog with a running sprint (plan 17), the name of the sprint and the stream of its order.</summary>
+    public const string BacklogProjectKey = "DEMO";
+
+    public const string SprintName = "Demo Sprint 12";
+
+    public const ulong BacklogStream = 56;
+
     /// <summary>The automation account: authors some transitions, is never an assignee, is listed as a bot on every issue.</summary>
     public const string BotAccountId = "bot-automation";
 

@@ -7,4 +7,5 @@ public static class RateLimitPolicies
     public const string Forecast = "forecast";
     public const string Sync = "sync";
     public const string Admin = "admin";
+    public const string SprintPreview = "sprintPreview";
 }

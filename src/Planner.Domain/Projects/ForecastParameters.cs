@@ -102,7 +102,14 @@ public sealed record ForecastParameters(
     /// Deterministic JSON: camelCase names, properties in declaration order, invariant culture, no whitespace.
     /// The input of <see cref="Hash"/>.
     /// </summary>
-    public string CanonicalJson()
+    public string CanonicalJson() => CanonicalJson(FeatureVariant.Creation);
+
+    /// <summary>
+    /// The canonical JSON of a forecast made with the features of <paramref name="variant"/> (plan 20): for <see cref="FeatureVariant.Creation"/>
+    /// it is exactly <see cref="CanonicalJson()"/> (the hashes of the forecasts made before plan 20 do not change); for
+    /// <see cref="FeatureVariant.Final"/> a last key <c>"featureVariant":"final"</c> is added.
+    /// </summary>
+    public string CanonicalJson(FeatureVariant variant)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -126,6 +133,11 @@ public sealed record ForecastParameters(
             writer.WriteString("textMode", TextMode.ToString().ToLowerInvariant());
             writer.WriteNumber("seed", Seed);
             writer.WriteNumber("kMinGroup", KMinGroup);
+            if (variant == FeatureVariant.Final)
+            {
+                writer.WriteString("featureVariant", "final");
+            }
+
             writer.WriteEndObject();
         }
 
@@ -133,7 +145,10 @@ public sealed record ForecastParameters(
     }
 
     /// <summary>SHA-256 of <see cref="CanonicalJson"/>, lower-case hex.</summary>
-    public string Hash() => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(CanonicalJson())));
+    public string Hash() => Hash(FeatureVariant.Creation);
+
+    /// <summary>SHA-256 of <see cref="CanonicalJson(FeatureVariant)"/>, lower-case hex: the hash of a forecast depends on its variant.</summary>
+    public string Hash(FeatureVariant variant) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(CanonicalJson(variant))));
 
     /// <summary>The seed as the unsigned number the generator takes (the same bits).</summary>
     public ulong SeedToBits() => unchecked((ulong)Seed);

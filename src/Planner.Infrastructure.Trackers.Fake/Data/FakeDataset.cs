@@ -28,7 +28,10 @@ public sealed class FakeDataset
         foreach (var spec in FakeDatasetSpec.Projects)
         {
             var (issues, rows) = new ProjectGenerator(spec).Generate();
-            projects.Add(new FakeProjectData(spec.ExternalId, spec.Key, spec.Name, issues));
+            projects.Add(new FakeProjectData(spec.ExternalId, spec.Key, spec.Name, issues)
+            {
+                Backlog = BacklogGenerator.Generate(spec.Key, issues),
+            });
             truth.Add(spec.Key, new FakeProjectTruth(rows));
         }
 

@@ -7,6 +7,7 @@ using Planner.Domain.Projects;
 namespace Planner.Application.UnitTests.Features;
 
 /// <summary><c>getForecastInputOptions</c>: the values of the forecast form, with the types that can be forecast marked.</summary>
+[Trait("UC", "UC-02")]
 public class ForecastInputOptionsTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -18,6 +19,8 @@ public class ForecastInputOptionsTests
         public FixedFacets(FacetsDto facets) => _facets = facets;
 
         public Task<FacetsDto> GetAsync(Guid projectId, int maxLabels, CancellationToken ct) => Task.FromResult(_facets);
+
+        public Task<IReadOnlyList<FacetValueDto>> GetTypesAsync(Guid projectId, CancellationToken ct) => Task.FromResult(_facets.IssueTypes);
     }
 
     private static FacetValueDto[] Values(int count) => [.. Enumerable.Range(0, count).Select(i => new FacetValueDto("v" + i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture), 1000 - i))];

@@ -5,6 +5,7 @@ namespace Planner.Infrastructure.IntegrationTests;
 
 /// <summary>Migration <c>P06_Sync</c> against docs/DATABASE.md 4.15: indexes, the one-active-run rule, the CHECK constraints.</summary>
 [Collection(PostgresCollectionDefinition.Name)]
+[Trait("UC", "UC-01")]
 public class SyncRunSchemaTests : IDisposable
 {
     private readonly PostgresFixture _postgres;

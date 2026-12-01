@@ -40,6 +40,9 @@ public sealed class FacetsQueries : IFacetsQueries
             [.. labels.Select(row => new FacetValueDto(row.Value, row.Count))]);
     }
 
+    public async Task<IReadOnlyList<FacetValueDto>> GetTypesAsync(Guid projectId, CancellationToken ct)
+        => [.. (await EligibleTypesAsync(_db, projectId, ct)).Select(row => new FacetValueDto(row.Value, row.Count))];
+
     internal static async Task<List<ValueCountRow>> EligibleTypesAsync(AppDbContext db, Guid projectId, CancellationToken ct)
     {
         var groups = await EligibleFeatures(db, projectId)

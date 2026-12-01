@@ -21,10 +21,6 @@ public sealed class ClusterForecastEngine : IForecastEngine
     /// <summary>How many nearest issues a refusal shows.</summary>
     public const int NearestCount = 5;
 
-    private const double LowQuantile = 0.15;
-    private const double MiddleQuantile = 0.50;
-    private const double HighQuantile = 0.85;
-
     public ForecastResult Run(ForecastRequest request, ClusterModel model, ForecastParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -122,11 +118,7 @@ public sealed class ClusterForecastEngine : IForecastEngine
 
         // Step 5. The percentiles of the ordered times.
         var times = active.Select(candidate => candidate.Item.Issue.TargetMinutes).Order().ToArray();
-        var p15 = Math.Max(1, Percentile.RoundHalfAwayFromZero(Percentile.Compute(times, LowQuantile)));
-        var p50 = Math.Max(1, Percentile.RoundHalfAwayFromZero(Percentile.Compute(times, MiddleQuantile)));
-        var p85 = Math.Max(1, Percentile.RoundHalfAwayFromZero(Percentile.Compute(times, HighQuantile)));
-        p15 = Math.Min(p15, p50);
-        p85 = Math.Max(p85, p50);
+        var (p15, p50, p85) = SamplePercentiles.Of(times);
 
         // Step 6. A range that wide says nothing.
         var ratio = (double)p85 / Math.Max(p15, 1);
@@ -201,7 +193,8 @@ public sealed class ClusterForecastEngine : IForecastEngine
             [],
             EngineName,
             Version,
-            NominalCoverage);
+            NominalCoverage,
+            times);
     }
 
     private static ForecastResult Abstain(

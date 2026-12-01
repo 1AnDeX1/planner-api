@@ -1,8 +1,10 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using Planner.Application.Abstractions.Forecasting;
+using Planner.Application.Features.Forecasts;
 using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Projects;
 using Planner.Infrastructure.BackgroundJobs;
@@ -95,6 +97,7 @@ public sealed class ExtractConceptsJobTests : IDisposable
             extractor,
             new ProjectQueries(db),
             warmer ?? new RecordingWarmer(),
+            Backfill(db),
             new ProjectRepository(db),
             new UnitOfWork(db, NullLogger<UnitOfWork>.Instance),
             Options.Create(new AnthropicOptions { BatchSize = batchSize, MaxConcurrency = concurrency }),
@@ -103,6 +106,9 @@ public sealed class ExtractConceptsJobTests : IDisposable
 
         await job.RunAsync(world.ProjectId, Ct);
     }
+
+    internal static FinalFeaturesBackfill Backfill(AppDbContext db)
+        => new(new UnitOfWork(db, NullLogger<UnitOfWork>.Instance), new ImportQueries(db), new IssueRepository(db), new FakeTimeProvider(TestData.Now));
 
     private static Task<long> CountAsync(IssueWorld world, string where)
         => Sql.ScalarAsync<long>(world.ConnectionString, $"SELECT count(*) FROM planner.issue_features f JOIN planner.issue i ON i.id = f.issue_id WHERE i.project_id = @p AND {where}", ("p", world.ProjectId));
@@ -121,6 +127,102 @@ public sealed class ExtractConceptsJobTests : IDisposable
         extractor.BatchSizes.ShouldBe([3, 3, 2]);
         (await CountAsync(world, $"f.concepts_version = '{Version}' AND f.concepts_built_at IS NOT NULL AND cardinality(f.concepts) = 2")).ShouldBe(8L);
         (await Sql.ColumnAsync(world.ConnectionString, "SELECT DISTINCT concepts[1] FROM planner.issue_features")).ShouldBe(["export"]);
+    }
+
+    private static Task<long> CountFinalAsync(IssueWorld world, string where)
+        => Sql.ScalarAsync<long>(world.ConnectionString, $"SELECT count(*) FROM planner.issue_features_final f JOIN planner.issue i ON i.id = f.issue_id WHERE i.project_id = @p AND {where}", ("p", world.ProjectId));
+
+    // The issues with these numbers are rewritten after the work: their final text differs from the text at creation.
+    private static async Task RewriteAsync(IssueWorld world, params int[] numbers)
+    {
+        await using var db = world.OpenContext();
+        foreach (var number in numbers)
+        {
+            var key = $"SCRUM-{number}";
+            var issue = await db.Issues.SingleAsync(i => i.ProjectId == world.ProjectId && i.ExternalKey == key, Ct);
+            var externalId = (10000 + number).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            issue.UpdateCurrentState(world.State(externalId, key, $"Rewritten report {number}"), EligibilitySettings.Default, TestData.Now);
+        }
+
+        await db.SaveChangesAsync(Ct);
+    }
+
+    [DockerFact]
+    [Trait("Plan", "20")]
+    public async Task TheFinalFeatures_WithTheTextOfCreation_GetACopyOfTheConcepts_WithoutARequest()
+    {
+        var world = await WorldAsync(_postgres, 6, TextMode.Claude);
+        var extractor = new ScriptedExtractor();
+
+        await RunAsync(world, extractor, batchSize: 3);
+
+        extractor.BatchSizes.ShouldBe([3, 3], "only the snapshots at creation are sent");
+        (await CountFinalAsync(world, $"f.concepts_version = '{Version}' AND f.concepts_built_at IS NOT NULL")).ShouldBe(6L);
+        (await Sql.ScalarAsync<long>(
+            world.ConnectionString,
+            "SELECT count(*) FROM planner.issue_features_final f JOIN planner.issue_features c USING (issue_id) WHERE f.concepts = c.concepts")).ShouldBe(6L);
+    }
+
+    [DockerFact]
+    [Trait("Plan", "20")]
+    public async Task TheFinalFeatures_WithAnotherText_AreSentToTheService_AndOnlyThose()
+    {
+        var world = await WorldAsync(_postgres, 6, TextMode.Claude);
+        await RewriteAsync(world, 2, 5);
+        var sent = new List<string>();
+        var extractor = new ScriptedExtractor
+        {
+            Answer = (_, tasks) =>
+            {
+                lock (sent)
+                {
+                    sent.AddRange(tasks.Select(task => task.Title));
+                }
+
+                return ScriptedExtractor.Everything(tasks);
+            },
+        };
+
+        await RunAsync(world, extractor, batchSize: 10);
+
+        extractor.BatchSizes.ShouldBe([6, 2]);
+        sent.Skip(6).ShouldBe(["Rewritten report 2", "Rewritten report 5"], ignoreOrder: true);
+        (await CountFinalAsync(world, $"f.concepts_version = '{Version}'")).ShouldBe(6L);
+        (await CountAsync(world, $"f.concepts_version = '{Version}'")).ShouldBe(6L);
+
+        // A second run finds nothing to do: neither a request nor a copy, and the index version stays.
+        var version = await IndexVersionAsync(world);
+        await RunAsync(world, extractor, batchSize: 10);
+        extractor.Calls.ShouldBe(2);
+        (await IndexVersionAsync(world)).ShouldBe(version);
+    }
+
+    [DockerFact]
+    [Trait("Plan", "20")]
+    public async Task TheJob_BuildsTheMissingFinalFeatures_BeforeTheirConcepts()
+    {
+        var world = await WorldAsync(_postgres, 4, TextMode.Claude);
+        await Sql.ExecuteAsync(world.ConnectionString, "DELETE FROM planner.issue_features_final");
+        var extractor = new ScriptedExtractor();
+
+        await RunAsync(world, extractor, batchSize: 10);
+
+        extractor.Calls.ShouldBe(1);
+        (await CountFinalAsync(world, $"f.concepts_version = '{Version}'")).ShouldBe(4L);
+    }
+
+    [DockerFact]
+    [Trait("Plan", "20")]
+    public async Task TheConceptsOfAFinalText_StayWhileTheTextDoes()
+    {
+        var world = await WorldAsync(_postgres, 3, TextMode.Claude);
+        await RewriteAsync(world, 1);
+        await RunAsync(world, new ScriptedExtractor(), batchSize: 10);
+
+        // The same state imported again: the final features are rebuilt and keep their concepts.
+        await RewriteAsync(world, 1);
+
+        (await CountFinalAsync(world, $"f.concepts_version = '{Version}'")).ShouldBe(3L);
     }
 
     [DockerFact]
@@ -282,7 +384,7 @@ public sealed class ExtractConceptsJobTests : IDisposable
 
         await using var db = world.OpenContext();
         var job = new ExtractConceptsJob(
-            new ConceptIndexStore(db), extractor, new ProjectQueries(db), new RecordingWarmer(), new ProjectRepository(db), new UnitOfWork(db, NullLogger<UnitOfWork>.Instance),
+            new ConceptIndexStore(db), extractor, new ProjectQueries(db), new RecordingWarmer(), Backfill(db), new ProjectRepository(db), new UnitOfWork(db, NullLogger<UnitOfWork>.Instance),
             Options.Create(new AnthropicOptions()), new FakeTimeProvider(TestData.Now), NullLogger<ExtractConceptsJob>.Instance);
 
         await Should.NotThrowAsync(() => job.RunAsync(Guid.NewGuid(), Ct));

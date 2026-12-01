@@ -34,6 +34,9 @@ public sealed partial class JiraDatasetServer : IDisposable
     /// <summary>The issues whose history one <c>changelog/bulkfetch</c> answer holds at most, so that the adapter has to follow a token.</summary>
     public const int ChangelogPageSize = 40;
 
+    /// <summary>The open issues one page of <c>search/jql</c> holds at most, so that the adapter has to follow the token to reach an offset.</summary>
+    public const int BacklogPageSize = 8;
+
     private static readonly TimeZoneInfo UserZone = TimeZoneInfo.FindSystemTimeZoneById(JiraDatasetRenderer.TimeZone);
 
     private readonly WireMockServer _server;
@@ -47,7 +50,7 @@ public sealed partial class JiraDatasetServer : IDisposable
 
         for (var index = 0; index < _projects.Count; index++)
         {
-            foreach (var issue in _projects[index].Issues)
+            foreach (var issue in _projects[index].AllIssues)
             {
                 var id = JiraDatasetRenderer.JiraId(index, issue.ExternalId);
                 _byJiraId[id] = (index, _projects[index], issue);
@@ -215,6 +218,11 @@ public sealed partial class JiraDatasetServer : IDisposable
             return Json(400, new JsonObject { ["errorMessages"] = new JsonArray("The JQL query is bounded by a project that does not exist.") });
         }
 
+        if (jql.Contains("statusCategory != Done", StringComparison.Ordinal))
+        {
+            return SearchOpen(body, jql, project, maxResults, offset);
+        }
+
         DateTimeOffset? since = null;
         if (UpdatedInJql().Match(jql) is { Success: true } updated)
         {
@@ -243,6 +251,67 @@ public sealed partial class JiraDatasetServer : IDisposable
             })]),
             ["isLast"] = last,
         };
+        if (!last)
+        {
+            result["nextPageToken"] = EncodeToken(offset + page.Count);
+        }
+
+        return Json(200, result);
+    }
+
+    /// <summary>
+    /// The search of the open issues (plan 17): the sprint clause, the words of <c>summary ~</c> (all of them, in any case) and the order by
+    /// Rank or by creation; only the asked fields, a page and a token at a time.
+    /// </summary>
+    private WireMock.ResponseMessage SearchOpen(JsonObject body, string jql, FakeProjectData project, int maxResults, int offset)
+    {
+        var backlog = project.Backlog;
+        var sprintOnly = jql.Contains("sprint in openSprints()", StringComparison.Ordinal);
+        var words = SummaryInJql().Match(jql) is { Success: true } summary
+            ? summary.Groups["words"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            : [];
+        var rank = backlog.Ranking.Select((key, position) => (key, position)).ToDictionary(item => item.key, item => item.position, StringComparer.Ordinal);
+
+        var open = project.AllIssues
+            .Where(issue => !issue.IsDone)
+            .Where(issue => !sprintOnly || backlog.SprintKeys.Contains(issue.Key))
+            .Where(issue => words.All(word => issue.Summary.Contains(word, StringComparison.OrdinalIgnoreCase)));
+        var ordered = jql.EndsWith("ORDER BY Rank ASC", StringComparison.Ordinal)
+            ? open.OrderBy(issue => rank.GetValueOrDefault(issue.Key, int.MaxValue)).ThenBy(issue => KeyNumber(issue.Key)).ToList()
+            : open.OrderBy(issue => issue.CreatedAt).ThenBy(issue => KeyNumber(issue.Key)).ToList();
+
+        var page = ordered.Skip(offset).Take(Math.Min(maxResults, BacklogPageSize)).ToList();
+        var last = offset + page.Count >= ordered.Count;
+        var index = _projects.ToList().IndexOf(project);
+        var asked = body["fields"]!.AsArray().Select(node => node!.GetValue<string>()).ToList();
+
+        var issues = new JsonArray();
+        foreach (var issue in page)
+        {
+            var rendered = JiraDatasetRenderer.Issue(index, project, issue);
+            var all = rendered["fields"]!.AsObject();
+            all["status"]!["name"] = FakeBacklog.StatusOf(issue);
+            if (backlog.SprintKeys.Contains(issue.Key))
+            {
+                all[JiraDatasetRenderer.SprintFieldId] = new JsonArray(
+                    new JsonObject { ["id"] = 11, ["name"] = "An earlier sprint", ["state"] = "closed", ["boardId"] = 1 },
+                    new JsonObject { ["id"] = 12, ["name"] = backlog.SprintName, ["state"] = "active", ["boardId"] = 1 });
+            }
+
+            var fields = new JsonObject();
+            foreach (var name in asked)
+            {
+                if (all.TryGetPropertyValue(name, out var value))
+                {
+                    fields[name] = value?.DeepClone();
+                }
+            }
+
+            rendered["fields"] = fields;
+            issues.Add(rendered);
+        }
+
+        var result = new JsonObject { ["issues"] = issues, ["isLast"] = last };
         if (!last)
         {
             result["nextPageToken"] = EncodeToken(offset + page.Count);
@@ -338,6 +407,9 @@ public sealed partial class JiraDatasetServer : IDisposable
 
     [GeneratedRegex("project = \"(?<key>(?:[^\"\\\\]|\\\\.)*)\"")]
     private static partial Regex ProjectInJql();
+
+    [GeneratedRegex("summary ~ \"(?<words>(?:[^\"\\\\]|\\\\.)*)\"")]
+    private static partial Regex SummaryInJql();
 
     [GeneratedRegex("updated >= \"(?<at>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})\"")]
     private static partial Regex UpdatedInJql();

@@ -106,9 +106,9 @@ public class PlannerApiFactory : WebApplicationFactory<Program>
 
     public override async ValueTask DisposeAsync()
     {
-        // Stopping the host runs HangfireServerHost.StopAsync, which disposes the job server synchronously (BackgroundJobServer.Dispose
-        // waits for shutdown on the calling thread). Called directly, that block happens before Task.WhenAny is reached and the limit
-        // below can never fire (stack of a hung run: BackgroundDispatcher.Wait under DisposeAsync); on the thread pool it can.
+        // Stopping the host stops the job server, which waits for the running jobs. The host's Dispose is a blocking call, so it runs on the
+        // thread pool: that way the limit below can fire if a stop ever does not end (it once did: two parallel stops of the server,
+        // docs/testing.md, "The stop of the job server").
         var stop = Task.Run(() => base.DisposeAsync().AsTask());
         if (await Task.WhenAny(stop, Task.Delay(HostStopTimeout)) != stop)
         {

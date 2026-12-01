@@ -37,8 +37,9 @@ public sealed class SecurityHeadersMiddleware
     }
 
     /// <summary>
-    /// The sign-in endpoints, everything of the signed-in user, forecasts, links between users and tracker accounts, the trust page and
-    /// the analytics. Matched on whole path segments, so a project called "forecasts-x" would not match.
+    /// The sign-in endpoints, everything of the signed-in user, forecasts, sprint plans, the open issues of the backlog, links between users
+    /// and tracker accounts, the trust page, the analytics and the overview of a project. Matched on whole path segments, so a project called
+    /// "forecasts-x" would not match.
     /// </summary>
     public static bool IsPersonal(PathString path)
     {
@@ -49,7 +50,7 @@ public sealed class SecurityHeadersMiddleware
 
         foreach (var segment in (path.Value ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (segment is "forecasts" or "tracker-links" or "trust" or "analytics")
+            if (segment is "forecasts" or "sprint-plans" or "backlog" or "tracker-links" or "trust" or "analytics" or "overview")
             {
                 return true;
             }

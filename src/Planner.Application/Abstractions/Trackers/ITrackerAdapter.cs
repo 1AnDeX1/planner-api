@@ -52,6 +52,15 @@ public interface ITrackerAdapter
     /// </summary>
     Task<Result<IReadOnlyList<TrackerPersonHit>>> FindPersonsAsync(ConnectionInfo connection, string query, CancellationToken ct);
 
+    /// <summary>
+    /// The open (not done) issues of the project as they are now, in the order of the backlog (plan 17): <see cref="BacklogQuery.Offset"/> issues
+    /// are passed over and at most <see cref="BacklogQuery.Limit"/> returned (never more than <see cref="TrackerCapabilities.MaxPageSize"/>).
+    /// <see cref="BacklogQuery.Text"/> keeps the issues whose title holds those words; it is text, never a query of the tracker, and a text
+    /// without a letter or digit finds nothing. <see cref="BacklogScope.ActiveSprint"/> keeps the issues of the running sprints, or answers
+    /// <c>backlog.sprint_scope_unsupported</c> for a project that has no sprints. An unknown project is <c>tracker.not_found</c>.
+    /// </summary>
+    Task<Result<TrackerBacklogPage>> SearchOpenIssuesAsync(ConnectionInfo connection, string projectKey, BacklogQuery query, CancellationToken ct);
+
     Uri BuildIssueUrl(ConnectionInfo connection, string projectKey, string issueKey);
 }
 
@@ -62,7 +71,9 @@ public sealed record TrackerPersonHit(string ExternalAccountId, string DisplayNa
 public sealed record TrackerIdPage(IReadOnlyList<string> Ids, string? NextPageToken);
 
 /// <summary>
-/// <c>SupportsSprints</c> and <c>SupportsLinks</c> may be true only when the port has the matching methods (none yet).
+/// <c>SupportsBacklog</c>: the open issues can be searched (<see cref="ITrackerAdapter.SearchOpenIssuesAsync"/>). <c>SupportsSprints</c>: that
+/// search can be limited to the running sprints, for the projects that have sprints (a single project may still answer that it has none);
+/// true only together with <c>SupportsBacklog</c>. <c>SupportsLinks</c> may be true only when the port has the matching methods (none yet).
 /// <c>CanCreateIssues</c> is true exactly when an <see cref="ITrackerIssueCreator"/> of the same type is registered with the adapter.
 /// </summary>
 public sealed record TrackerCapabilities(
@@ -71,7 +82,8 @@ public sealed record TrackerCapabilities(
     bool SupportsSprints,
     bool SupportsLinks,
     int MaxPageSize,
-    bool CanCreateIssues = false);
+    bool CanCreateIssues = false,
+    bool SupportsBacklog = false);
 
 /// <summary>What a successful check reports about the tenant. Carries no data about people.</summary>
 public sealed record ConnectionCheck(string? ExternalTenantId, string? SiteName);

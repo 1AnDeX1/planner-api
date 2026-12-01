@@ -8,6 +8,7 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary>Plan 09, tests 8 and 13: the members of a project from adding to removing, and what each role may see.</summary>
 [Collection(AdminTestGroup.Name)]
+[Trait("UC", "UC-08")]
 public class MembersApiTests
 {
     private readonly AdminFixture _fixture;

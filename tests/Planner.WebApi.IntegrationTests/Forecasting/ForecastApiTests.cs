@@ -14,6 +14,7 @@ namespace Planner.WebApi.IntegrationTests.Forecasting;
 /// history is checked against <see cref="Truth"/> (what the generator built the data to be), not against a constant.
 /// </summary>
 [Collection(ForecastTestGroup.Name)]
+[Trait("UC", "UC-02")]
 public class ForecastApiTests
 {
     private const string PrivateTitle = "Export download csv archive for the Zebra-Private-Project";
@@ -222,6 +223,7 @@ public class ForecastApiTests
         abstain.GetProperty("nearest").GetArrayLength().ShouldBe(0);
     }
 
+    [Trait("UC", "UC-03")]
     [DockerFact]
     public async Task Recalculate_ExcludingEnoughIssues_EndsInATooFewIssuesRefusal()
     {
@@ -263,6 +265,7 @@ public class ForecastApiTests
 
     // ---- 21. recalculation ---------------------------------------------------------------------------------------------------
 
+    [Trait("UC", "UC-03")]
     [DockerFact]
     public async Task Recalculate_ExclusionAndForcedIssue_ChangeTheNumbers_AndGetReturnsTheSameJson()
     {
@@ -312,8 +315,13 @@ public class ForecastApiTests
         // Reading it back is the same JSON as the answer of the recalculation.
         JsonNode.DeepEquals(JsonNode.Parse(await GetRawAsync(_fixture.Demo, _fixture.Demo.Token, id)), JsonNode.Parse(root.GetRawText())).ShouldBeTrue();
 
-        // The complete state, empty: every action is cancelled and the numbers of the first revision are back.
-        using var cancelled = await RecalculateAsync(_fixture.Demo, _fixture.Demo.Token, id, new { userEstimateMinutes = 300 });
+        // Both lists sent empty (a list that is left out keeps the stored one, plan 17a): every action is cancelled and the numbers of the first
+        // revision are back.
+        using var cancelled = await RecalculateAsync(
+            _fixture.Demo,
+            _fixture.Demo.Token,
+            id,
+            new { excluded = Array.Empty<object>(), forced = Array.Empty<Guid>(), userEstimateMinutes = 300 });
         var back = cancelled.RootElement;
         back.GetProperty("revision").GetInt32().ShouldBe(3);
         foreach (var name in new[] { "p15Minutes", "p50Minutes", "p85Minutes", "analogCount" })
@@ -690,6 +698,7 @@ public class ForecastApiTests
         json.RootElement.GetProperty("errors").GetProperty(field).EnumerateArray().Select(e => e.GetString()).ShouldContain(code, description);
     }
 
+    [Trait("UC", "UC-03")]
     [DockerFact]
     public async Task Recalculate_InvalidBodies_ReportTheFieldAndTheCode()
     {
@@ -723,6 +732,63 @@ public class ForecastApiTests
         JsonNode.Parse(await GetRawAsync(_fixture.Demo, _fixture.Demo.Token, id))!["revision"]!.GetValue<int>().ShouldBe(1);
     }
 
+    [Trait("UC", "UC-03")]
+    [DockerTheory]
+    [InlineData("""{ "excluded": [null] }""", "excluded", "invalid")]
+    [InlineData("""{ "excluded": [null, null] }""", "excluded", "invalid")]
+    [InlineData("""{ "forced": [null] }""", "forced[0]", "invalid_format")]
+    [InlineData("""{ "excluded": [{ "issueId": null }] }""", "excluded[0].issueId", "invalid_format")]
+    public async Task Recalculate_ANullElementOfAList_IsAValidationErrorOfThatField(string body, string field, string code)
+    {
+        using var created = await CreateAsync(_fixture.Demo, _fixture.Demo.Token);
+        var id = created.RootElement.GetProperty("id").GetGuid();
+
+        var response = await SendAsync(HttpMethod.Post, ForecastsUrl(_fixture.Demo, $"/{id}/recalculate"), _fixture.Demo.Token, JsonNode.Parse(body));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
+        using var json = await response.ReadJsonAsync();
+        Code(json).ShouldBe("validation.failed");
+        json.RootElement.GetProperty("errors").TryGetProperty(field, out var codes).ShouldBeTrue(json.RootElement.GetRawText());
+        codes.EnumerateArray().Select(e => e.GetString()).ShouldContain(code);
+        JsonNode.Parse(await GetRawAsync(_fixture.Demo, _fixture.Demo.Token, id))!["revision"]!.GetValue<int>().ShouldBe(1);
+    }
+
+    [Trait("UC", "UC-03")]
+    [DockerFact]
+    public async Task Recalculate_ANullElementAmongExclusions_ReportsInvalid()
+    {
+        using var created = await CreateAsync(_fixture.Demo, _fixture.Demo.Token);
+        var id = created.RootElement.GetProperty("id").GetGuid();
+        var issue = created.RootElement.GetProperty("analogs")[0].GetProperty("issueId").GetGuid();
+
+        var response = await SendAsync(
+            HttpMethod.Post,
+            ForecastsUrl(_fixture.Demo, $"/{id}/recalculate"),
+            _fixture.Demo.Token,
+            JsonNode.Parse($$"""{ "excluded": [{ "issueId": "{{issue}}" }, null, null] }"""));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var json = await response.ReadJsonAsync();
+        json.RootElement.GetProperty("errors").GetProperty("excluded").EnumerateArray().Select(e => e.GetString()).ShouldBe(["invalid"]);
+    }
+
+    [DockerFact]
+    public async Task CreateForecast_ANullComponentOrLabel_IsLeftOut()
+    {
+        var response = await SendAsync(
+            HttpMethod.Post,
+            ForecastsUrl(_fixture.Demo),
+            _fixture.Demo.Token,
+            JsonNode.Parse("""{ "title": "Null items", "issueType": "Story", "components": [null], "labels": [null, "Backend"] }"""));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var json = await response.ReadJsonAsync();
+        var input = json.RootElement.GetProperty("input");
+        input.GetProperty("components").GetArrayLength().ShouldBe(0);
+        input.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).ShouldBe(["backend"]);
+    }
+
+    [Trait("UC", "UC-03")]
     [DockerFact]
     public async Task Recalculate_UnknownIdsInExcluded_AreIgnored_AndANewRevisionIsMade()
     {

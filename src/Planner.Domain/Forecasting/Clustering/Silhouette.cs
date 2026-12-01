@@ -9,7 +9,7 @@ public static class Silhouette
     private const int ParallelFrom = 256;
 
     /// <summary>The matrix of similarities of every pair of the points (symmetric, built once and reused for every k).</summary>
-    public static double[][] SimilarityMatrix(IReadOnlyList<SparseVector> points)
+    public static double[][] SimilarityMatrix(IReadOnlyList<SparseVector> points, CancellationToken cancellationToken = default)
     {
         var n = points.Count;
         var matrix = new double[n][];
@@ -50,6 +50,7 @@ public static class Silhouette
             Parallel.For(
                 0,
                 n,
+                new ParallelOptions { CancellationToken = cancellationToken },
                 () => new double[dimension],
                 (i, _, layout) =>
                 {
@@ -63,6 +64,7 @@ public static class Silhouette
             var layout = new double[dimension];
             for (var i = 0; i < n; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 Row(i, layout);
             }
         }
@@ -75,7 +77,7 @@ public static class Silhouette
     /// to another cluster. A point alone in its cluster has σ = 0, as does a point with <c>a = b = 0</c>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static double Mean(double[][] similarity, int[] labels, int k)
+    public static double Mean(double[][] similarity, int[] labels, int k, CancellationToken cancellationToken = default)
     {
         var n = labels.Length;
         if (n == 0 || k < 2)
@@ -93,6 +95,7 @@ public static class Silhouette
         var total = 0.0;
         for (var i = 0; i < n; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (sizes[labels[i]] <= 1)
             {
                 continue;

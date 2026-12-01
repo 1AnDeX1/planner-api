@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Planner.Application.Common;
 using Planner.Application.Common.Behaviors;
+using Planner.Application.Features.Backlog;
 using Planner.Application.Features.Connections;
 using Planner.Application.Features.Forecasts;
 using Planner.Application.Features.Meta;
@@ -35,14 +36,21 @@ public static class DependencyInjection
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ForecastingOptions>, ForecastingOptionsValidator>());
         services.TryAddSingleton<IForecastEngine, ClusterForecastEngine>();
         services.AddScoped<ForecastCalculator>();
+        services.AddScoped<ForecastFactory>();
+
+        // The backlog (plan 17). One gate for the process: two requests for one issue must meet in it.
+        services.AddScoped<BacklogForecaster>();
+        services.TryAddSingleton<BacklogForecastGate>();
         services.AddScoped<Features.Analytics.HistoricalCoverageCalculator>();
 
         // The import pipeline. A run is many transactions, so its handler is a plain service, not an ICommandHandler.
         services.AddScoped<IssueImporter>();
         services.AddScoped<RecomputeService>();
+        services.AddScoped<FinalFeaturesBackfill>();
         services.AddScoped<SyncRunDispatcher>();
         services.AddScoped<IRecomputeRequester, RecomputeRequester>();
         services.AddScoped<RunSyncHandler>();
+        services.AddScoped<ScheduledSyncStarter>();
 
         services.AddValidatorsFromAssembly(assembly, ServiceLifetime.Scoped, includeInternalTypes: true);
 

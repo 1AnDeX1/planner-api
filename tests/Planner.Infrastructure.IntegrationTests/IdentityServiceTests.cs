@@ -6,6 +6,7 @@ using Planner.Infrastructure.IntegrationTests.Support;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
+[Trait("UC", "UC-08")]
 public class IdentityServiceTests
 {
     private const string Password = "correct horse battery";

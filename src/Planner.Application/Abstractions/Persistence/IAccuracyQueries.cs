@@ -1,3 +1,6 @@
+using Planner.Application.Features.Analytics;
+using Planner.Domain.Forecasting.Model;
+
 namespace Planner.Application.Abstractions.Persistence;
 
 /// <summary>The estimates of the issues one person worked on: how many, the median of actual/estimate, how many were within the factor.</summary>
@@ -20,6 +23,22 @@ public enum EstimationGrouping
     Type,
     Component,
 }
+
+/// <summary>A forecast (status ok) with a known actual time. The author is only there to count different authors.</summary>
+public sealed record ResolvedForecast(
+    DateTimeOffset CreatedAt,
+    Guid? AuthorId,
+    string? IssueType,
+    int P15Minutes,
+    int P50Minutes,
+    int P85Minutes,
+    int ActualMinutes);
+
+/// <summary>A usable issue with a snapshot: its type there, its target time, and the person (only there to count different people).</summary>
+public sealed record IssueTime(string IssueType, int TargetMinutes, Guid? PersonId);
+
+/// <summary>What became of a forecast. The author is only there to count different authors.</summary>
+public sealed record ForecastOutcome(string? IssueType, Guid? AuthorId, ForecastStatus Status, AbstainReason? Reason);
 
 /// <summary>
 /// The numbers behind the profile of accuracy, "can I trust it" and the team analytics (docs/DATABASE.md, section 6, queries 5, 6 and 8).
@@ -50,4 +69,19 @@ public interface IAccuracyQueries
 
     /// <summary>All the usable issues with an estimate and a logged time as one row (the team level); <c>Value</c> is empty.</summary>
     Task<EstimationGroupRow> GetTeamEstimatesAsync(Guid projectId, decimal factor, CancellationToken ct);
+
+    /// <summary>The forecasts of <see cref="GetOwnForecastsAsync"/> one by one, the oldest first.</summary>
+    Task<IReadOnlyList<AccuracyPointDto>> GetOwnForecastPointsAsync(Guid projectId, Guid currentUserId, CancellationToken ct);
+
+    /// <summary>Every forecast of the project (status ok) with a known actual time, whenever it was made.</summary>
+    Task<IReadOnlyList<ResolvedForecast>> GetResolvedForecastsAsync(Guid projectId, CancellationToken ct);
+
+    /// <summary>The usable, not deleted issues of the project that have a snapshot.</summary>
+    Task<IReadOnlyList<IssueTime>> GetIssueTimesAsync(Guid projectId, CancellationToken ct);
+
+    /// <summary>Every forecast of the project: its type, its author and whether (why) it was refused.</summary>
+    Task<IReadOnlyList<ForecastOutcome>> GetForecastOutcomesAsync(Guid projectId, CancellationToken ct);
+
+    /// <summary>How many different primary persons the given issues of the project have (issues without one add nobody).</summary>
+    Task<int> CountPrimaryPersonsAsync(Guid projectId, IReadOnlyCollection<Guid> issueIds, CancellationToken ct);
 }

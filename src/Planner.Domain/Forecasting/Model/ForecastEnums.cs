@@ -62,3 +62,16 @@ public enum TextFallbackReason
 
     InvalidResponse,
 }
+
+/// <summary>
+/// Which features of the history a forecast compares the new issue with (plan 20, ADR 0017). The user chooses it with the switch
+/// "I am confident in the task" (<c>confidentInTask</c>).
+/// </summary>
+public enum FeatureVariant
+{
+    /// <summary>The issues as they were at creation (<c>issue_features</c>): a raw description is compared with raw descriptions. The default.</summary>
+    Creation,
+
+    /// <summary>The issues as they are now in the tracker (<c>issue_features_final</c>): a complete description is compared with final ones.</summary>
+    Final,
+}

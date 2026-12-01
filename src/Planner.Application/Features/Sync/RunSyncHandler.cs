@@ -341,10 +341,11 @@ public sealed partial class RunSyncHandler
         }
 
         var changed = await _unitOfWork.ExecuteAsync(
-            _ =>
+            async token =>
             {
+                await _projects.ReloadAsync(project, token);
                 project.ChangeComplexityMapping(mapping, now);
-                return Task.FromResult(Result.Success(Unit.Value));
+                return Result.Success(Unit.Value);
             },
             ct);
         if (changed.IsFailure)
@@ -371,6 +372,9 @@ public sealed partial class RunSyncHandler
                 // moves (plan 10, 10.3). Whatever the run did to the issues, including a recompute of their active time, is seen here.
                 var refreshed = await _feedback.RefreshActualsAsync(project.Id, now, token);
                 LogFeedbackRefreshed(_logger, runId, refreshed.Linked, refreshed.Filled, refreshed.Cleared);
+
+                // A run takes a while, and a team lead may have changed the settings of the project meanwhile.
+                await _projects.ReloadAsync(project, token);
 
                 switch (kind)
                 {

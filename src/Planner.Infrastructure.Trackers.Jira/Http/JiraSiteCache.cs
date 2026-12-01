@@ -8,7 +8,7 @@ namespace Planner.Infrastructure.Trackers.Jira.Http;
 
 /// <summary>
 /// What the adapter learns once about a site and keeps for six hours (plan 08, 8.4–8.5): the time zone of the connection's user (Jira reads the
-/// dates of a JQL query in it) and the Story Points field. The key is the site together with a hash of the account's e-mail, so that two users of
+/// dates of a JQL query in it) and the Story Points fields. The key is the site together with a hash of the account's e-mail, so that two users of
 /// one site do not share a time zone; the e-mail itself is not kept.
 /// </summary>
 internal sealed class JiraSiteCache
@@ -28,10 +28,14 @@ internal sealed class JiraSiteCache
 
     public void SetTimeZone(ConnectionInfo connection, string? timeZoneId) => Set("tz", connection, timeZoneId);
 
-    /// <summary>A cached answer may be "this site has no Story Points field" (<c>null</c>).</summary>
-    public bool TryGetStoryPoints(ConnectionInfo connection, out StoryPointsField? field) => TryGet("sp", connection, out field);
+    /// <summary>A cached answer may be "this site has no Story Points field" (an empty list).</summary>
+    public bool TryGetStoryPoints(ConnectionInfo connection, out IReadOnlyList<StoryPointsField>? fields) => TryGet("sp", connection, out fields);
 
-    public void SetStoryPoints(ConnectionInfo connection, StoryPointsField? field) => Set("sp", connection, field);
+    public void SetStoryPoints(ConnectionInfo connection, IReadOnlyList<StoryPointsField> fields) => Set("sp", connection, fields);
+
+    public bool TryGetAgileFields(ConnectionInfo connection, out AgileFields? fields) => TryGet("agile", connection, out fields);
+
+    public void SetAgileFields(ConnectionInfo connection, AgileFields fields) => Set("agile", connection, fields);
 
     private bool TryGet<T>(string kind, ConnectionInfo connection, out T? value)
     {

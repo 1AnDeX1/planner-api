@@ -78,6 +78,21 @@ public class IntegrationAndAuditTests
     }
 
     [Fact]
+    public void CredentialsUpdatedAt_IsSetByAReplacementOfTheCredentialsOnly()
+    {
+        var connection = Connection();
+        connection.MarkChecked(T1);
+        connection.SetIssueCreation(true, T1);
+        connection.CredentialsUpdatedAt.ShouldBeNull();
+
+        connection.ReplaceCredentials("new-payload", T1.AddMinutes(1));
+
+        connection.CredentialsUpdatedAt.ShouldBe(T1.AddMinutes(1));
+        connection.MarkChecked(T1.AddMinutes(2));
+        connection.CredentialsUpdatedAt.ShouldBe(T1.AddMinutes(1));
+    }
+
+    [Fact]
     public void MarkActive_RestoresAnInvalidConnection_ButNotARevokedOne()
     {
         var connection = Connection();
@@ -214,7 +229,12 @@ public class IntegrationAndAuditTests
     {
         AuditActions.All.ShouldNotContain("sprint_forecast.created");
         AuditActions.All.Distinct().Count().ShouldBe(AuditActions.All.Count);
-        AuditActions.All.Count.ShouldBe(21);
+        // Plan 16 replaced the reserved sprint_forecast.created with the three actions of a sprint plan.
+        AuditActions.All.ShouldContain("sprint_plan.created");
+        AuditActions.All.ShouldContain("sprint_plan.updated");
+        AuditActions.All.ShouldContain("sprint_plan.deleted");
+        AuditActions.All.ShouldContain("sync.schedule_changed"); // plan 18
+        AuditActions.All.Count.ShouldBe(25);
         AuditActions.All.ShouldNotContain("status_mapping.changed");
         AuditActions.All.ShouldNotContain("calendar.changed");
     }

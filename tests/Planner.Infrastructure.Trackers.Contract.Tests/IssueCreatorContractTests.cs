@@ -14,7 +14,8 @@ internal static class CreationProject
 {
     public static FakeProjectData Demo => StandardFakeDataSource.Dataset.Projects.Single(project => project.Key == "DEMO");
 
-    public static int HighestKeyNumber => Demo.Issues.Max(issue => int.Parse(issue.Key[(issue.Key.LastIndexOf('-') + 1)..], CultureInfo.InvariantCulture));
+    // Every issue of the data, the ones that exist only on the backlog included (plan 17).
+    public static int HighestKeyNumber => Demo.AllIssues.Max(issue => int.Parse(issue.Key[(issue.Key.LastIndexOf('-') + 1)..], CultureInfo.InvariantCulture));
 
     public static string IssueType => Demo.Issues[0].IssueType;
 

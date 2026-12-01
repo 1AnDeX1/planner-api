@@ -6,7 +6,7 @@ namespace Planner.Infrastructure.Trackers.Jira.Api;
 
 // The shapes used to create an issue (plan 15). Checked against the OpenAPI description of Jira Cloud v3 where it says anything
 // (docs/jira-smoke.md, "Creating an issue"): the paths, the page of issue types, the component list, {"fields": ...}, the answer
-// {id, key} and the error collection. TODO(verify): the shapes of the values inside "fields" (the description gives them no types).
+// {id, key} and the error collection. The values inside "fields" (the description gives them no types) were accepted by a live site (2026-11-29).
 
 /// <summary><c>GET issue/createmeta/{project}/issuetypes</c>. The description names the list <c>issueTypes</c> and, a second time, <c>createMetaIssueType</c>.</summary>
 internal sealed record JiraIssueTypePage(

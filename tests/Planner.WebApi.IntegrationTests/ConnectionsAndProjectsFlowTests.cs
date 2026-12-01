@@ -11,6 +11,7 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 namespace Planner.WebApi.IntegrationTests;
 
 /// <summary>Connections and projects end to end with the real pipeline, the demo tracker and a real database.</summary>
+[Trait("UC", "UC-01")]
 public class ConnectionsAndProjectsFlowTests : IClassFixture<DatabaseApiFactory>
 {
     private const string Token = "tok-SECRET-9f3a7c1e-do-not-log";
@@ -142,7 +143,8 @@ public class ConnectionsAndProjectsFlowTests : IClassFixture<DatabaseApiFactory>
         root.GetProperty("readiness").GetProperty("nMin").GetInt32().ShouldBe(5);
         root.GetProperty("forecastParameters").GetProperty("alphaText").GetDouble().ShouldBe(0.6);
         root.TryGetProperty("complexityMapping", out _).ShouldBeFalse("plan 14 removed it from the project");
-        root.GetProperty("capabilities").GetProperty("supportsSprints").GetBoolean().ShouldBeFalse();
+        root.GetProperty("capabilities").GetProperty("supportsSprints").GetBoolean().ShouldBeTrue();
+        root.GetProperty("capabilities").GetProperty("supportsBacklog").GetBoolean().ShouldBeTrue();
         root.GetProperty("capabilities").GetProperty("supportsLinks").GetBoolean().ShouldBeFalse();
         var projectId = root.GetProperty("id").GetGuid();
 

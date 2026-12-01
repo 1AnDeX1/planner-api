@@ -17,6 +17,7 @@ namespace Planner.WebApi.IntegrationTests.Sync;
 /// Import and recomputation end to end: HTTP, the use cases, a real PostgreSQL, the demo tracker. Every number is checked against
 /// <see cref="Truth"/> (what the generator built the data to be), not against a constant.
 /// </summary>
+[Trait("UC", "UC-01")]
 public class SyncImportTests : IClassFixture<SyncApiFactory>
 {
     private readonly SyncApiFactory _factory;

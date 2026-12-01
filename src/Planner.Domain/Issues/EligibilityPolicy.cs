@@ -47,6 +47,9 @@ public static class EligibilityPolicy
     {
         var value = resolution?.Trim();
         return !string.IsNullOrEmpty(value)
-            && settings.ExcludedResolutions.Any(excluded => string.Equals(excluded, value, StringComparison.OrdinalIgnoreCase));
+            && settings.ExcludedResolutions.Any(excluded => string.Equals(Comparable(excluded), Comparable(value), StringComparison.OrdinalIgnoreCase));
     }
+
+    // Trackers and their users write "Won't" with the typewriter apostrophe or with the typographic one (U+2019): both mean the same.
+    private static string Comparable(string resolution) => resolution.Replace('’', '\'');
 }

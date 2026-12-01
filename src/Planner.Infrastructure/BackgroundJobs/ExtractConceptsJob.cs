@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Planner.Application.Abstractions.Forecasting;
 using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Common;
+using Planner.Application.Features.Forecasts;
 using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Projects;
 using Planner.Infrastructure.Forecasting.Anthropic;
@@ -16,6 +17,8 @@ namespace Planner.Infrastructure.BackgroundJobs;
 /// process dies) leaves its work behind and the next run takes the rest. It never fails a sync and never touches the results of the mode
 /// <c>words</c>: when the service is down it ends quietly and the forecasts fall back to words by themselves. At the end the index version of the
 /// project is raised, so that the history and the model that were cached without these concepts are built again.
+/// The final features (plan 20) have a set of concepts of their own: after the snapshots at creation, the final features with the same text get
+/// a copy of their concepts (no request), and only those whose text changed are sent to the service.
 /// Nothing of the issues is logged: only counts.
 /// </summary>
 public sealed partial class ExtractConceptsJob
@@ -24,6 +27,7 @@ public sealed partial class ExtractConceptsJob
     private readonly ITextConceptExtractor _extractor;
     private readonly IProjectQueries _projects;
     private readonly IForecastModelWarmer _modelWarmer;
+    private readonly FinalFeaturesBackfill _finalFeatures;
     private readonly IProjectRepository _repository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IOptions<AnthropicOptions> _options;
@@ -35,6 +39,7 @@ public sealed partial class ExtractConceptsJob
         ITextConceptExtractor extractor,
         IProjectQueries projects,
         IForecastModelWarmer modelWarmer,
+        FinalFeaturesBackfill finalFeatures,
         IProjectRepository repository,
         IUnitOfWork unitOfWork,
         IOptions<AnthropicOptions> options,
@@ -45,6 +50,7 @@ public sealed partial class ExtractConceptsJob
         _extractor = extractor;
         _projects = projects;
         _modelWarmer = modelWarmer;
+        _finalFeatures = finalFeatures;
         _repository = repository;
         _unitOfWork = unitOfWork;
         _options = options;
@@ -69,15 +75,57 @@ public sealed partial class ExtractConceptsJob
             return;
         }
 
+        var version = _extractor.Version;
+
+        // The snapshots at creation first: the final features with the same text take their concepts from them.
+        var (saved, stopped) = await ExtractAsync(
+            projectId,
+            (take, token) => _store.ListMissingAsync(projectId, version, take, token),
+            (concepts, token) => _store.SaveAsync(concepts, version, _time.GetUtcNow(), token),
+            ct);
+
+        // The final variant (plan 20): every usable issue has its final features before their concepts are looked at.
+        var filled = await _finalFeatures.FillAsync(projectId, ct);
+        if (filled.IsSuccess)
+        {
+            saved += await _store.CopyFinalFromCreationAsync(projectId, version, _time.GetUtcNow(), ct);
+            if (!stopped)
+            {
+                var (final, _) = await ExtractAsync(
+                    projectId,
+                    (take, token) => _store.ListMissingFinalAsync(projectId, version, take, token),
+                    (concepts, token) => _store.SaveFinalAsync(concepts, version, _time.GetUtcNow(), token),
+                    ct);
+                saved += final;
+            }
+        }
+
+        if (saved > 0)
+        {
+            await RaiseIndexVersionAsync(projectId, ct);
+
+            // The history changed under the model (the concepts are in it now): the new one is built in the background.
+            _modelWarmer.Request(projectId);
+        }
+
+        LogDone(_logger, projectId, saved);
+    }
+
+    // One variant: waves of batches until nothing is missing or the service fails; returns how many were saved and whether it stopped on a failure.
+    private async Task<(int Saved, bool Stopped)> ExtractAsync(
+        Guid projectId,
+        Func<int, CancellationToken, Task<IReadOnlyList<ConceptCandidate>>> listMissing,
+        Func<IReadOnlyDictionary<Guid, IReadOnlyList<string>>, CancellationToken, Task> save,
+        CancellationToken ct)
+    {
         var options = _options.Value;
         var batchSize = Math.Max(1, options.BatchSize);
         var concurrency = Math.Max(1, options.MaxConcurrency);
-        var version = _extractor.Version;
         var saved = 0;
 
         while (!ct.IsCancellationRequested)
         {
-            var wave = await _store.ListMissingAsync(projectId, version, batchSize * concurrency, ct);
+            var wave = await listMissing(batchSize * concurrency, ct);
             if (wave.Count == 0)
             {
                 break;
@@ -101,25 +149,17 @@ public sealed partial class ExtractConceptsJob
                 }
             }
 
-            await _store.SaveAsync(concepts, version, _time.GetUtcNow(), ct);
+            await save(concepts, ct);
             saved += concepts.Count;
 
             if (failure is not null)
             {
                 LogStopped(_logger, projectId, failure.Value.ToString(), saved);
-                break;
+                return (saved, true);
             }
         }
 
-        if (saved > 0)
-        {
-            await RaiseIndexVersionAsync(projectId, ct);
-
-            // The history changed under the model (the concepts are in it now): the new one is built in the background.
-            _modelWarmer.Request(projectId);
-        }
-
-        LogDone(_logger, projectId, saved);
+        return (saved, false);
     }
 
     private async Task<IReadOnlyList<(IReadOnlyList<ConceptCandidate> Batch, ConceptExtraction Answer)>> ExtractWaveAsync(

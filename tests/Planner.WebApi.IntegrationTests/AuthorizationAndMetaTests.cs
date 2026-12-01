@@ -9,6 +9,7 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 namespace Planner.WebApi.IntegrationTests;
 
 /// <summary>Authentication failures and the public endpoints. Needs no database: nothing here reaches it.</summary>
+[Trait("UC", "UC-08")]
 public class AuthorizationTests : IClassFixture<PlannerApiFactory>
 {
     private static readonly JsonSerializerOptions StrictWeb = new(JsonSerializerDefaults.Web)
@@ -188,6 +189,7 @@ public class AuthorizationTests : IClassFixture<PlannerApiFactory>
 }
 
 /// <summary>Registration switch, cookie flag and startup behaviour that need a real database.</summary>
+[Trait("UC", "UC-08")]
 public class DeploymentModeTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

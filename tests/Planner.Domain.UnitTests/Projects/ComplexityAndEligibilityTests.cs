@@ -119,10 +119,10 @@ public class ComplexityAndEligibilityTests
     }
 
     [Fact]
-    public void EligibilityDefault_IsTenMinutesAndThreeResolutions()
+    public void EligibilityDefault_IsTenMinutesAndFourResolutions()
     {
         EligibilitySettings.Default.MinTargetMinutes.ShouldBe(10);
-        EligibilitySettings.Default.ExcludedResolutions.ShouldBe(["Won't Fix", "Duplicate", "Cannot Reproduce"]);
+        EligibilitySettings.Default.ExcludedResolutions.ShouldBe(["Won't Fix", "Duplicate", "Cannot Reproduce", "Won't Do"]);
     }
 
     [Fact]

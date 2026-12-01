@@ -12,6 +12,7 @@ namespace Planner.Infrastructure.Trackers.Jira.Tests;
 /// else the date the category changed, never the last update; the time is the total logged and the estimate, seconds turned into minutes.
 /// The formats are not verified on a live Jira (docs/jira-smoke.md).
 /// </summary>
+[Trait("UC", "UC-01")]
 public class CompletionAndTimeTests
 {
     private static readonly StoryPointsField Points = new("customfield_10016", "Story point estimate");

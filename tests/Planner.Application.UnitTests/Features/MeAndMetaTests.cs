@@ -7,6 +7,7 @@ using Planner.Domain.Projects;
 
 namespace Planner.Application.UnitTests.Features;
 
+[Trait("UC", "UC-08")]
 public class MeAndMetaTests
 {
     private readonly FakeIdentityService _identity = new();

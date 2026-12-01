@@ -1,0 +1,115 @@
+{
+    "_note":  "Recorded on 2026-11-29 from a live Jira Cloud site (plan 22). People, their addresses and the site are replaced; links, avatars and time zones are removed. A part of the list.",
+    "items":  [
+                  {
+                      "id":  "timespent",
+                      "key":  "timespent",
+                      "name":  "Time Spent",
+                      "custom":  false,
+                      "orderable":  false,
+                      "navigable":  true,
+                      "searchable":  false,
+                      "clauseNames":  [
+                                          "timespent"
+                                      ],
+                      "schema":  {
+                                     "type":  "number",
+                                     "system":  "timespent"
+                                 }
+                  },
+                  {
+                      "id":  "customfield_10020",
+                      "key":  "customfield_10020",
+                      "name":  "Sprint",
+                      "untranslatedName":  "Sprint",
+                      "custom":  true,
+                      "orderable":  true,
+                      "navigable":  true,
+                      "searchable":  true,
+                      "clauseNames":  [
+                                          "cf[10020]",
+                                          "Sprint"
+                                      ],
+                      "schema":  {
+                                     "type":  "array",
+                                     "items":  "json",
+                                     "custom":  "com.pyxis.greenhopper.jira:gh-sprint",
+                                     "customId":  10020
+                                 }
+                  },
+                  {
+                      "id":  "customfield_10016",
+                      "key":  "customfield_10016",
+                      "name":  "Story point estimate",
+                      "untranslatedName":  "Story point estimate",
+                      "custom":  true,
+                      "orderable":  true,
+                      "navigable":  true,
+                      "searchable":  true,
+                      "clauseNames":  [
+                                          "cf[10016]",
+                                          "Story point estimate"
+                                      ],
+                      "schema":  {
+                                     "type":  "number",
+                                     "custom":  "com.pyxis.greenhopper.jira:jsw-story-points",
+                                     "customId":  10016
+                                 }
+                  },
+                  {
+                      "id":  "customfield_10019",
+                      "key":  "customfield_10019",
+                      "name":  "Rank",
+                      "untranslatedName":  "Rank",
+                      "custom":  true,
+                      "orderable":  true,
+                      "navigable":  true,
+                      "searchable":  true,
+                      "clauseNames":  [
+                                          "cf[10019]",
+                                          "Rank"
+                                      ],
+                      "schema":  {
+                                     "type":  "any",
+                                     "custom":  "com.pyxis.greenhopper.jira:gh-lexo-rank",
+                                     "customId":  10019
+                                 }
+                  },
+                  {
+                      "id":  "summary",
+                      "key":  "summary",
+                      "name":  "Summary",
+                      "custom":  false,
+                      "orderable":  true,
+                      "navigable":  true,
+                      "searchable":  true,
+                      "clauseNames":  [
+                                          "summary"
+                                      ],
+                      "schema":  {
+                                     "type":  "string",
+                                     "system":  "summary"
+                                 }
+                  },
+                  {
+                      "id":  "customfield_10038",
+                      "key":  "customfield_10038",
+                      "name":  "Story Points",
+                      "untranslatedName":  "Story Points",
+                      "custom":  true,
+                      "orderable":  true,
+                      "navigable":  true,
+                      "searchable":  true,
+                      "clauseNames":  [
+                                          "cf[10038]",
+                                          "Story Points[Number]",
+                                          "Story Points"
+                                      ],
+                      "schema":  {
+                                     "type":  "number",
+                                     "custom":  "com.atlassian.jira.plugin.system.customfieldtypes:float",
+                                     "customId":  10038
+                                 }
+                  }
+              ]
+}

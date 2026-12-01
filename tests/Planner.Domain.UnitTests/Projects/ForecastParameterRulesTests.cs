@@ -5,6 +5,7 @@ using Planner.Domain.Projects;
 namespace Planner.Domain.UnitTests.Projects;
 
 /// <summary>The table of bounds that both <see cref="ForecastParameters.Validate"/> and the API read: it must say what the type has.</summary>
+[Trait("UC", "UC-09")]
 public class ForecastParameterRulesTests
 {
     private static ForecastParameters Default => ForecastParameters.Default;

@@ -1,7 +1,7 @@
 namespace Planner.Domain.Forecasting.Model;
 
 /// <summary>
-/// The usable history of a project at one <see cref="IndexVersion"/>, by completion time ascending. Immutable and shared between
+/// The usable history of a project at one <see cref="IndexVersion"/>, in one <see cref="Variant"/> of the features (plan 20), by completion time ascending. Immutable and shared between
 /// requests, so <see cref="Find"/> builds its index once, safely for concurrent callers.
 /// </summary>
 public sealed class HistorySnapshot
@@ -9,12 +9,13 @@ public sealed class HistorySnapshot
     private readonly Lazy<IReadOnlyDictionary<Guid, HistoricalIssue>> _byId;
     private readonly Lazy<DateTimeOffset?> _newest;
 
-    public HistorySnapshot(Guid projectId, int indexVersion, IReadOnlyList<HistoricalIssue> issues)
+    public HistorySnapshot(Guid projectId, int indexVersion, IReadOnlyList<HistoricalIssue> issues, FeatureVariant variant = FeatureVariant.Creation)
     {
         ArgumentNullException.ThrowIfNull(issues);
 
         ProjectId = projectId;
         IndexVersion = indexVersion;
+        Variant = variant;
         Issues = issues;
         _byId = new Lazy<IReadOnlyDictionary<Guid, HistoricalIssue>>(
             () => issues.ToDictionary(issue => issue.Id),
@@ -27,6 +28,9 @@ public sealed class HistorySnapshot
     public Guid ProjectId { get; }
 
     public int IndexVersion { get; }
+
+    /// <summary>Whose features the issues carry: as at creation, or as they are now. The model of one variant is never used with the other.</summary>
+    public FeatureVariant Variant { get; }
 
     public IReadOnlyList<HistoricalIssue> Issues { get; }
 

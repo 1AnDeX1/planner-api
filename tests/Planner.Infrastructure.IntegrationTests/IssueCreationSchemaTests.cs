@@ -89,8 +89,9 @@ public class IssueCreationSchemaTests : IDisposable
         await Sql.ExecuteAsync(cs, "UPDATE planner.prediction SET linked_source = 'created'");
         await Sql.ExecuteAsync(cs, "UPDATE planner.tracker_connection SET allow_issue_creation = true");
 
-        // 23514: check violation. 'backlog' comes with a later plan, which has to widen the constraint.
-        (await SqlStateOfAsync(cs, "UPDATE planner.prediction SET linked_source = 'backlog'")).ShouldBe("23514");
+        // 'backlog' came with plan 17, which widened the constraint. 23514: check violation.
+        await Sql.ExecuteAsync(cs, "UPDATE planner.prediction SET linked_source = 'backlog'");
+        (await SqlStateOfAsync(cs, "UPDATE planner.prediction SET linked_source = 'imported'")).ShouldBe("23514");
         (await SqlStateOfAsync(cs, "UPDATE planner.prediction SET linked_source = 'Manual'")).ShouldBe("23514");
         // 23502: not null violation.
         (await SqlStateOfAsync(cs, "UPDATE planner.prediction SET linked_source = NULL")).ShouldBe("23502");

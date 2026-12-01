@@ -41,6 +41,8 @@ public class JiraAdapterContractTests : TrackerAdapterContractTests
 
     protected override string KnownIssueKey => DemoIssues()[0].Key;
 
+    protected override string ProjectWithoutSprintsKey => "SMALL";
+
     protected override string KnownPersonQuery => "Olena";
 
     protected override string KnownPersonAccountId => "acc-1";
@@ -62,7 +64,7 @@ public class JiraAdapterContractTests : TrackerAdapterContractTests
 
     [Fact]
     public void Capabilities_AreTheDocumentedOnes()
-        => CreateAdapter().Capabilities.ShouldBe(new TrackerCapabilities(false, true, false, false, 100, CanCreateIssues: true));
+        => CreateAdapter().Capabilities.ShouldBe(new TrackerCapabilities(false, true, true, false, 100, CanCreateIssues: true, SupportsBacklog: true));
 
     [Fact]
     public async Task TestConnection_Success_ReportsTheSiteTitleAndTheCloudId_NothingAboutThePerson()

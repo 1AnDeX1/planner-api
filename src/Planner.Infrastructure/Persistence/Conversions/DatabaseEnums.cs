@@ -1,5 +1,6 @@
 using System.Text;
 using Planner.Domain.Integrations;
+using Planner.Domain.Projects;
 
 namespace Planner.Infrastructure.Persistence.Conversions;
 
@@ -14,6 +15,7 @@ public static class DatabaseEnums
     {
         [(typeof(TrackerType), nameof(TrackerType.AzureDevOps))] = "azure_devops",
         [(typeof(AuthMode), nameof(AuthMode.OAuth))] = "oauth",
+        [(typeof(AutoSyncMode), nameof(AutoSyncMode.Every6h))] = "every_6h",
     };
 
     /// <summary>The database values in the declaration order of the enum.</summary>

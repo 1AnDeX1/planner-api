@@ -43,31 +43,31 @@ internal sealed partial class JiraIssueReader
         _logger = logger;
     }
 
-    /// <summary>The Story Points field of the site: from the configuration, else found by name (cached for six hours); <c>null</c> if the site has none.</summary>
-    public async Task<Result<StoryPointsField?>> ResolveStoryPointsAsync(ConnectionInfo connection, CancellationToken ct)
+    /// <summary>The Story Points fields of the site: the configured one, else those found by name (cached for six hours); empty if the site has none.</summary>
+    public async Task<Result<IReadOnlyList<StoryPointsField>>> ResolveStoryPointsAsync(ConnectionInfo connection, CancellationToken ct)
     {
         if (_cache.TryGetStoryPoints(connection, out var cached))
         {
-            return cached;
+            return Result.Success(cached!);
         }
 
         var configured = _options.Value.StoryPointsFieldId;
         if (!string.IsNullOrWhiteSpace(configured))
         {
-            var field = JiraFieldResolver.Resolve([], configured, _logger);
-            _cache.SetStoryPoints(connection, field);
-            return field;
+            var overridden = JiraFieldResolver.Resolve([], configured, _logger);
+            _cache.SetStoryPoints(connection, overridden);
+            return Result.Success(overridden);
         }
 
         var fields = await _http.GetAsync<List<JiraFieldDefinition>>(connection, FieldsPath, authenticated: true, ct).ConfigureAwait(false);
         if (fields.IsFailure)
         {
-            return Result.Failure<StoryPointsField?>(fields.Error!);
+            return Result.Failure<IReadOnlyList<StoryPointsField>>(fields.Error!);
         }
 
         var resolved = JiraFieldResolver.Resolve(fields.Value, null, _logger);
         _cache.SetStoryPoints(connection, resolved);
-        return resolved;
+        return Result.Success(resolved);
     }
 
     /// <summary>
@@ -89,7 +89,7 @@ internal sealed partial class JiraIssueReader
         }
 
         var storyPoints = field.Value;
-        var loaded = new List<(JiraIssue Issue, NormalizedChangelog Changelog)>();
+        var loaded = new List<(JiraIssue Issue, NormalizedChangelog Changelog, StoryPointsField? StoryPoints)>();
 
         foreach (var batch in wanted.Chunk(_options.Value.IssueBatchSize))
         {
@@ -113,8 +113,9 @@ internal sealed partial class JiraIssueReader
             foreach (var issue in issues.Value)
             {
                 var raw = histories.Value.GetValueOrDefault(issue.Id!) ?? [];
-                var normalized = JiraChangelogNormalizer.Normalize(raw, new NormalizationContext(storyPoints, JiraIssueMapper.ComponentsOf(issue.Fields)));
-                loaded.Add((issue, normalized));
+                var own = JiraStoryPointsChoice.Choose(storyPoints, issue.Fields, raw);
+                var normalized = JiraChangelogNormalizer.Normalize(raw, new NormalizationContext(own, JiraIssueMapper.ComponentsOf(issue.Fields)));
+                loaded.Add((issue, normalized, own));
             }
         }
 
@@ -122,9 +123,9 @@ internal sealed partial class JiraIssueReader
         var knownApps = loaded.SelectMany(item => item.Changelog.AppAccountIds).ToHashSet(StringComparer.Ordinal);
         var result = new List<TrackerIssue>(loaded.Count);
 
-        foreach (var (issue, changelog) in loaded)
+        foreach (var (issue, changelog, own) in loaded)
         {
-            if (JiraIssueMapper.Map(issue, changelog, storyPoints, knownApps) is not { } mapped)
+            if (JiraIssueMapper.Map(issue, changelog, own, knownApps) is not { } mapped)
             {
                 return TrackerErrors.BadResponse();
             }
@@ -140,7 +141,7 @@ internal sealed partial class JiraIssueReader
     /// payload (an issue that does not exist or cannot be seen is simply absent), so the ones named there are asked for once more; those that still
     /// fail are skipped and counted in the log.
     /// </summary>
-    private async Task<Result<List<JiraIssue>>> FetchIssuesAsync(ConnectionInfo connection, string[] batch, StoryPointsField? storyPoints, CancellationToken ct)
+    private async Task<Result<List<JiraIssue>>> FetchIssuesAsync(ConnectionInfo connection, string[] batch, IReadOnlyList<StoryPointsField> storyPoints, CancellationToken ct)
     {
         var first = await BulkFetchAsync(connection, batch, storyPoints, ct).ConfigureAwait(false);
         if (first.IsFailure)
@@ -174,7 +175,7 @@ internal sealed partial class JiraIssueReader
         return issues.DistinctBy(issue => issue.Id, StringComparer.Ordinal).ToList();
     }
 
-    private Task<Result<JiraBulkFetchResponse>> BulkFetchAsync(ConnectionInfo connection, string[] idsOrKeys, StoryPointsField? storyPoints, CancellationToken ct)
+    private Task<Result<JiraBulkFetchResponse>> BulkFetchAsync(ConnectionInfo connection, string[] idsOrKeys, IReadOnlyList<StoryPointsField> storyPoints, CancellationToken ct)
         => _http.PostAsync<JiraBulkFetchResponse>(
             connection,
             BulkFetchPath,
@@ -183,7 +184,7 @@ internal sealed partial class JiraIssueReader
 
     /// <summary>The edits of the issues, by issue id. An issue with no edits has no entry (or an empty one) and simply has no history.</summary>
     private async Task<Result<Dictionary<string, List<JiraChangeHistory>>>> FetchHistoriesAsync(
-        ConnectionInfo connection, string[] issueIds, StoryPointsField? storyPoints, CancellationToken ct)
+        ConnectionInfo connection, string[] issueIds, IReadOnlyList<StoryPointsField> storyPoints, CancellationToken ct)
     {
         var histories = new Dictionary<string, List<JiraChangeHistory>>(StringComparer.Ordinal);
         var fieldIds = JiraFieldMap.ChangelogFieldIds(storyPoints);

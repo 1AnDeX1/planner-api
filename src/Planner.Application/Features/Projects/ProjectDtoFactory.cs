@@ -67,6 +67,6 @@ public sealed class ProjectDtoFactory
     // No adapter (for example Jira before its adapter exists) means no optional features.
     private CapabilitiesDto CapabilitiesOf(TrackerType type, bool allowIssueCreation)
         => _adapters.Get(type)?.Capabilities is { } capabilities
-            ? new CapabilitiesDto(capabilities.SupportsSprints, capabilities.SupportsLinks, allowIssueCreation && capabilities.CanCreateIssues)
+            ? new CapabilitiesDto(capabilities.SupportsSprints, capabilities.SupportsLinks, allowIssueCreation && capabilities.CanCreateIssues, capabilities.SupportsBacklog)
             : CapabilitiesDto.None;
 }

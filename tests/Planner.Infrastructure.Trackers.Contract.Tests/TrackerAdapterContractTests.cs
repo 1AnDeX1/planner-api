@@ -52,6 +52,207 @@ public abstract class TrackerAdapterContractTests
 
     protected abstract string KnownPersonAccountId { get; }
 
+    /// <summary>
+    /// A project with open issues and no sprints. <see cref="KnownProjectKey"/> must have more than five open issues, some of them in a running
+    /// sprint and some not.
+    /// </summary>
+    protected abstract string ProjectWithoutSprintsKey { get; }
+
+    // ---- The open issues (plan 17)
+
+    private async Task<TrackerBacklogPage> Search(
+        ITrackerAdapter adapter, BacklogScope scope = BacklogScope.Backlog, string? text = null, int offset = 0, int limit = 100, string? project = null)
+    {
+        var result = await adapter.SearchOpenIssuesAsync(
+            ValidConnection, project ?? KnownProjectKey, new BacklogQuery(scope, text, offset, limit), Ct);
+        result.IsSuccess.ShouldBeTrue(result.Error?.Code);
+        return result.Value;
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public async Task OpenIssues_AreTheNotDoneOnes_InOrder_WithTheirCurrentFields()
+    {
+        var adapter = CreateAdapter();
+
+        var page = await Search(adapter);
+        var completed = (await Fetch(adapter, (await AllCompletedIds(adapter)).Take(50).ToArray())).Select(issue => issue.Key);
+
+        page.Issues.Count.ShouldBeGreaterThan(5);
+        page.HasMore.ShouldBeFalse();
+        page.Issues.Select(issue => issue.Key).ShouldBeUnique();
+        page.Issues.Select(issue => issue.Position).ShouldBe(Enumerable.Range(1, page.Issues.Count));
+        page.Issues.Select(issue => issue.Key).Intersect(completed).ShouldBeEmpty();
+        foreach (var issue in page.Issues)
+        {
+            issue.Key.ShouldStartWith(KnownProjectKey + "-");
+            issue.Summary.ShouldNotBeNullOrWhiteSpace();
+            issue.IssueType.ShouldNotBeNullOrWhiteSpace();
+            issue.Status.ShouldNotBeNullOrWhiteSpace();
+            issue.DescriptionPlain.ShouldNotBeNull();
+            issue.Components.ShouldNotBeNull();
+            issue.Labels.ShouldNotBeNull();
+            (issue.OriginalEstimateMinutes ?? 1).ShouldBeGreaterThan(0);
+        }
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public async Task OpenIssues_AreFoundByKeyToo_WithTheSameFields_AndNotDone()
+    {
+        var adapter = CreateAdapter();
+        var listed = (await Search(adapter, limit: 3)).Issues;
+
+        foreach (var item in listed)
+        {
+            var issue = (await adapter.GetIssueByKeyAsync(ValidConnection, KnownProjectKey, item.Key, Ct)).Value.ShouldNotBeNull();
+
+            issue.IsDone.ShouldBeFalse();
+            issue.Summary.ShouldBe(item.Summary);
+            issue.DescriptionPlain.ShouldBe(item.DescriptionPlain);
+            issue.IssueType.ShouldBe(item.IssueType);
+            issue.Components.ShouldBe(item.Components);
+            issue.Labels.ShouldBe(item.Labels);
+            issue.OriginalEstimateMinutes.ShouldBe(item.OriginalEstimateMinutes);
+        }
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public async Task OpenIssues_PagesByOffsetAndLimit_UniteIntoTheWholeBacklog()
+    {
+        var adapter = CreateAdapter();
+        var all = (await Search(adapter)).Issues;
+        var paged = new List<TrackerBacklogIssue>();
+        var offset = 0;
+        TrackerBacklogPage page;
+
+        do
+        {
+            page = await Search(adapter, offset: offset, limit: 7);
+            page.Issues.Count.ShouldBeLessThanOrEqualTo(7);
+            paged.AddRange(page.Issues);
+            offset += 7;
+            offset.ShouldBeLessThan(10_000, "the paging does not end");
+        }
+        while (page.HasMore);
+
+        paged.Select(issue => (issue.Key, issue.Position)).ShouldBe(all.Select(issue => (issue.Key, issue.Position)));
+        (await Search(adapter, offset: all.Count)).Issues.ShouldBeEmpty();
+        (await Search(adapter, offset: all.Count - 1, limit: 1)).HasMore.ShouldBeFalse();
+        (await Search(adapter, limit: 1)).HasMore.ShouldBeTrue();
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public async Task OpenIssues_ALimitAboveThePageSize_IsCutToIt()
+    {
+        var adapter = CreateAdapter();
+
+        var page = await Search(adapter, limit: 1000);
+
+        page.Issues.Count.ShouldBeLessThanOrEqualTo(adapter.Capabilities.MaxPageSize);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public async Task OpenIssues_OfTheActiveSprint_AreAProperSubset_WithTheNameOfTheSprint()
+    {
+        var adapter = CreateAdapter();
+        var all = (await Search(adapter)).Issues.Select(issue => issue.Key).ToList();
+
+        var sprint = (await Search(adapter, BacklogScope.ActiveSprint)).Issues;
+
+        sprint.ShouldNotBeEmpty();
+        sprint.Count.ShouldBeLessThan(all.Count);
+        sprint.Select(issue => issue.Key).ShouldBeSubsetOf(all);
+        sprint.ShouldAllBe(issue => !string.IsNullOrWhiteSpace(issue.SprintName));
+        sprint.Select(issue => issue.Key).ShouldBe(all.Where(key => sprint.Any(issue => issue.Key == key)));
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public async Task OpenIssues_Text_KeepsTheTitlesWithTheWords_InAnyCase()
+    {
+        var adapter = CreateAdapter();
+        var all = (await Search(adapter)).Issues;
+        var word = all[0].Summary.Split(' ', StringSplitOptions.RemoveEmptyEntries).OrderByDescending(item => item.Length).First();
+
+        var found = (await Search(adapter, text: word.ToUpperInvariant())).Issues;
+
+        found.Select(issue => issue.Key).ShouldContain(all[0].Key);
+        found.ShouldAllBe(issue => issue.Summary.Contains(word, StringComparison.OrdinalIgnoreCase));
+        found.Select(issue => issue.Position).ShouldBe(Enumerable.Range(1, found.Count));
+        (await Search(adapter, text: "zzzznotawordzzzz")).Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [Trait("UC", "UC-12")]
+    [InlineData("\"")]
+    [InlineData("\\")]
+    [InlineData("*)(~?:")]
+    [InlineData("' OR 1=1 --")]
+    [InlineData("a\" OR project = \"SMALL")]
+    public async Task OpenIssues_SpecialCharacters_NeverBreakTheSearchOrWidenIt(string text)
+    {
+        var adapter = CreateAdapter();
+
+        var found = (await Search(adapter, text: text)).Issues;
+
+        found.ShouldAllBe(issue => issue.Key.StartsWith(KnownProjectKey + "-", StringComparison.Ordinal));
+        found.Count.ShouldBeLessThan((await Search(adapter)).Issues.Count);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public async Task OpenIssues_OfAProjectWithoutSprints_AreListed_ButItHasNoActiveSprint()
+    {
+        var adapter = CreateAdapter();
+
+        var backlog = await Search(adapter, project: ProjectWithoutSprintsKey);
+        var sprint = await adapter.SearchOpenIssuesAsync(
+            ValidConnection, ProjectWithoutSprintsKey, new BacklogQuery(BacklogScope.ActiveSprint, null, 0, 50), Ct);
+
+        backlog.Issues.ShouldNotBeEmpty();
+        backlog.Issues.ShouldAllBe(issue => issue.SprintName == null);
+        sprint.IsFailure.ShouldBeTrue();
+        sprint.Error!.Code.ShouldBe(TrackerErrors.SprintScopeUnsupportedCode);
+        sprint.Error.Type.ShouldBe(ErrorType.Validation);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public async Task OpenIssues_UnknownProject_FailureScenarios_AndCancellation_BehaveLikeEveryOtherCall()
+    {
+        var query = new BacklogQuery(BacklogScope.Backlog, null, 0, 10);
+
+        var unknown = await CreateAdapter().SearchOpenIssuesAsync(ValidConnection, "NO-SUCH-PROJECT-KEY", query, Ct);
+        unknown.Error.ShouldNotBeNull().Code.ShouldBe(TrackerErrors.NotFoundCode);
+
+        foreach (var (connection, expectedCode) in FailureScenarios)
+        {
+            var result = await CreateAdapter().SearchOpenIssuesAsync(connection, KnownProjectKey, query, Ct);
+
+            result.IsFailure.ShouldBeTrue(expectedCode);
+            result.Error!.Code.ShouldBe(expectedCode);
+            result.Error.Type.ShouldBe(CodeTypes[expectedCode], expectedCode);
+        }
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(
+            () => CreateAdapter().SearchOpenIssuesAsync(ValidConnection, KnownProjectKey, query, cancelled.Token));
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public void BacklogModels_CarryNothingAboutPeople_AndTheQueryNeverPrintsItsText()
+    {
+        typeof(TrackerBacklogIssue).GetProperties().Select(property => property.Name).Order().ShouldBe(
+            ["Components", "DescriptionPlain", "IssueType", "Key", "Labels", "OriginalEstimateMinutes", "Position", "SprintName", "Status", "Summary"]);
+        new BacklogQuery(BacklogScope.Backlog, "secret words", 0, 10).ToString().ShouldNotContain("secret");
+    }
+
     /// <summary>A search text and the account of a bot it finds, or <c>null</c> when the tracker has no bot to find.</summary>
     protected virtual (string Query, string AccountId)? KnownBot => null;
 
@@ -67,9 +268,10 @@ public abstract class TrackerAdapterContractTests
     {
         var capabilities = CreateAdapter().Capabilities;
 
-        // The port has no sprint or link methods yet, so claiming them would be a lie.
-        capabilities.SupportsSprints.ShouldBeFalse();
+        // The port has no link methods, so claiming them would be a lie; sprints are a part of the search of the open issues.
         capabilities.SupportsLinks.ShouldBeFalse();
+        capabilities.SupportsBacklog.ShouldBeTrue();
+        capabilities.SupportsSprints.ShouldBeTrue();
         capabilities.MaxPageSize.ShouldBeInRange(1, 1000);
     }
 

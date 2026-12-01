@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -15,6 +16,11 @@ namespace Planner.Infrastructure.IntegrationTests.Anthropic;
 /// The client of the Messages API against an imitation of it (WireMock.Net): the request it makes, the answers it reads, the repeats on 429 and
 /// 5xx with a growing pause on a clock the test moves, the timeout, and that the key and the text of a task never get into a log. The real
 /// service is never reached.
+/// <para>
+/// <b>Nothing here depends on how fast the machine is.</b> The clock of the test stands still while a request is under way; it is moved only when
+/// the client is known to wait on it (see <see cref="RunAsync"/>): over a pause, after the service has answered, or over the time limit of a
+/// request, when the test knows that no answer will come.
+/// </para>
 /// </summary>
 public sealed class ClaudeConceptExtractorTests : IDisposable
 {
@@ -22,8 +28,19 @@ public sealed class ClaudeConceptExtractorTests : IDisposable
     private const string Key = "sk-ant-test-0123456789-NOT-A-REAL-KEY";
 
     private readonly WireMockServer _server = WireMockServer.Start();
-    private readonly FakeTimeProvider _time = new();
+
+    // What happens during a call, in the order it happens: the client starts to wait on the clock; the service answers; the service will not answer.
+    private readonly Channel<CallEvent> _events = Channel.CreateUnbounded<CallEvent>();
+    private readonly SignallingTimeProvider _time;
     private readonly CapturingLogger<ClaudeConceptExtractor> _logger = new();
+
+    /// <summary>The pauses between the attempts of the call run by <see cref="RunAsync"/>.</summary>
+    private readonly List<TimeSpan> _pauses = [];
+
+    public ClaudeConceptExtractorTests()
+    {
+        _time = new SignallingTimeProvider(_events.Writer);
+    }
 
     public void Dispose()
     {
@@ -35,7 +52,7 @@ public sealed class ClaudeConceptExtractorTests : IDisposable
     {
         var options = new AnthropicOptions { ApiKey = Key, BaseUrl = _server.Url! };
         configure?.Invoke(options);
-        var http = handler is null ? new HttpClient() : new HttpClient(handler);
+        var http = new HttpClient(handler ?? new SignallingHandler(_events.Writer));
         http.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/");
         http.Timeout = Timeout.InfiniteTimeSpan;
         return new ClaudeConceptExtractor(http, Options.Create(options), _time, _logger);
@@ -51,18 +68,47 @@ public sealed class ClaudeConceptExtractorTests : IDisposable
     private static List<ConceptSource> Tasks(params string[] titles)
         => [.. titles.Select((title, index) => new ConceptSource((index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), title, "A private description of " + title))];
 
-    /// <summary>Runs the call to its end while the clock of the test moves on, so that the pauses between the attempts pass.</summary>
+    /// <summary>
+    /// Runs the call to its end, moving the clock only when that is what the client waits for. An attempt starts a timer (its time limit) and sends
+    /// the request. Once the attempt is over (the service answered, or the test let its time limit pass), the next timer the client starts is the
+    /// pause before the next attempt: the clock is moved over exactly that pause. A call that needs no further attempt simply ends.
+    /// </summary>
     private async Task<ConceptExtraction> RunAsync(ClaudeConceptExtractor extractor, IReadOnlyList<ConceptSource> tasks)
     {
-        var call = extractor.ExtractAsync(tasks, TestContext.Current.CancellationToken);
-        while (!call.IsCompleted)
+        var ct = TestContext.Current.CancellationToken;
+        var call = extractor.ExtractAsync(tasks, ct);
+        var attemptIsOver = false;
+        var timeLimit = TimeSpan.Zero;
+        while (true)
         {
-            _time.Advance(TimeSpan.FromSeconds(1));
-            await Task.Delay(5, TestContext.Current.CancellationToken);
-        }
+            var next = _events.Reader.ReadAsync(ct).AsTask();
+            if (await Task.WhenAny(call, next) == call)
+            {
+                return await call;
+            }
 
-        return await call;
+            switch (await next)
+            {
+                case TimerStarted pause when attemptIsOver:
+                    attemptIsOver = false;
+                    _pauses.Add(pause.Due);
+                    _time.Advance(pause.Due);
+                    break;
+                case TimerStarted limit:
+                    timeLimit = limit.Due;
+                    break;
+                case ServiceAnswered:
+                    attemptIsOver = true;
+                    break;
+                case ServiceWillNotAnswer:
+                    attemptIsOver = true;
+                    _time.Advance(timeLimit);
+                    break;
+            }
+        }
     }
+
+    private static TimeSpan[] Seconds(params int[] seconds) => [.. seconds.Select(second => TimeSpan.FromSeconds(second))];
 
     // ---- the request
 
@@ -185,8 +231,9 @@ public sealed class ClaudeConceptExtractorTests : IDisposable
         result.Failure.ShouldBe(ConceptFailure.Unavailable);
         _server.LogEntries.Count.ShouldBe(4, "one attempt and three repeats");
 
-        // The pauses are 1, 2 and 4 seconds on the clock of the test: at least 7 seconds went by, however it was stepped.
-        (_time.GetUtcNow() - started).ShouldBeGreaterThanOrEqualTo(TimeSpan.FromSeconds(7));
+        // The pauses are 1, 2 and 4 seconds on the clock of the test, and nothing else moved it.
+        _pauses.ShouldBe(Seconds(1, 2, 4));
+        (_time.GetUtcNow() - started).ShouldBe(TimeSpan.FromSeconds(7));
     }
 
     [Fact]
@@ -204,6 +251,7 @@ public sealed class ClaudeConceptExtractorTests : IDisposable
         result.Failure.ShouldBeNull();
         result.Concepts["1"].ShouldBe(["export"]);
         _server.LogEntries.Count.ShouldBe(3);
+        _pauses.ShouldBe(Seconds(1, 2));
     }
 
     [Fact]
@@ -234,37 +282,39 @@ public sealed class ClaudeConceptExtractorTests : IDisposable
     [Fact]
     public async Task ARequestThatDoesNotAnswer_TimesOutOnTheClock_AndIsRepeated()
     {
-        var handler = new HangingHandler();
+        var handler = new HangingHandler(_events.Writer);
+        var started = _time.GetUtcNow();
 
-        var call = Extractor(o => o.TimeoutSeconds = 20, handler).ExtractAsync(Tasks("Export"), TestContext.Current.CancellationToken);
-        while (!call.IsCompleted)
-        {
-            _time.Advance(TimeSpan.FromSeconds(5));
-            await Task.Delay(5, TestContext.Current.CancellationToken);
-        }
+        var result = await RunAsync(Extractor(o => o.TimeoutSeconds = 20, handler), Tasks("Export"));
 
-        (await call).Failure.ShouldBe(ConceptFailure.Unavailable);
+        result.Failure.ShouldBe(ConceptFailure.Unavailable);
         handler.Calls.ShouldBe(4);
+        _pauses.ShouldBe(Seconds(1, 2, 4));
+        (_time.GetUtcNow() - started).ShouldBe(TimeSpan.FromSeconds((4 * 20) + 7), "four time limits and three pauses");
     }
 
     [Fact]
     public async Task ANetworkError_IsRepeated_ThenGivesUp()
     {
-        var handler = new ThrowingHandler();
+        var handler = new ThrowingHandler(_events.Writer);
 
         var result = await RunAsync(Extractor(handler: handler), Tasks("Export"));
 
         result.Failure.ShouldBe(ConceptFailure.Unavailable);
         handler.Calls.ShouldBe(4);
+        _pauses.ShouldBe(Seconds(1, 2, 4));
     }
 
     [Fact]
     public async Task CancellingTheCall_StopsItAtOnce_NotAsAFailureToBeRepeated()
     {
         using var cts = new CancellationTokenSource();
-        var handler = new HangingHandler();
+        var handler = new HangingHandler(_events.Writer);
         var call = Extractor(handler: handler).ExtractAsync(Tasks("Export"), cts.Token);
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+
+        // The request is under way: the client has started its time limit and the service has the request.
+        (await _events.Reader.ReadAsync(TestContext.Current.CancellationToken)).ShouldBeOfType<TimerStarted>();
+        (await _events.Reader.ReadAsync(TestContext.Current.CancellationToken)).ShouldBeOfType<ServiceWillNotAnswer>();
 
         await cts.CancelAsync();
 
@@ -319,13 +369,71 @@ public sealed class ClaudeConceptExtractorTests : IDisposable
 
     // ---- helpers
 
+    private abstract record CallEvent;
+
+    /// <summary>The client started a timer on the clock of the test: the time limit of a request, or a pause between attempts.</summary>
+    private sealed record TimerStarted(TimeSpan Due) : CallEvent;
+
+    /// <summary>The service answered the request (an answer of any status, or a network error).</summary>
+    private sealed record ServiceAnswered : CallEvent;
+
+    /// <summary>The service has the request and will never answer it.</summary>
+    private sealed record ServiceWillNotAnswer : CallEvent;
+
+    /// <summary>The clock of the test, which says when somebody starts to wait on it.</summary>
+    private sealed class SignallingTimeProvider : FakeTimeProvider
+    {
+        private readonly ChannelWriter<CallEvent> _events;
+
+        public SignallingTimeProvider(ChannelWriter<CallEvent> events)
+        {
+            _events = events;
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+
+            // After the timer exists: a clock moved from now on reaches it.
+            _events.TryWrite(new TimerStarted(dueTime));
+            return timer;
+        }
+    }
+
+    /// <summary>The real transport to the imitated service; says when the answer is there.</summary>
+    private sealed class SignallingHandler : DelegatingHandler
+    {
+        private readonly ChannelWriter<CallEvent> _events;
+
+        public SignallingHandler(ChannelWriter<CallEvent> events)
+            : base(new HttpClientHandler())
+        {
+            _events = events;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            _events.TryWrite(new ServiceAnswered());
+            return response;
+        }
+    }
+
     private sealed class HangingHandler : HttpMessageHandler
     {
+        private readonly ChannelWriter<CallEvent> _events;
+
+        public HangingHandler(ChannelWriter<CallEvent> events)
+        {
+            _events = events;
+        }
+
         public int Calls { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Calls++;
+            _events.TryWrite(new ServiceWillNotAnswer());
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK);
         }
@@ -333,11 +441,19 @@ public sealed class ClaudeConceptExtractorTests : IDisposable
 
     private sealed class ThrowingHandler : HttpMessageHandler
     {
+        private readonly ChannelWriter<CallEvent> _events;
+
+        public ThrowingHandler(ChannelWriter<CallEvent> events)
+        {
+            _events = events;
+        }
+
         public int Calls { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Calls++;
+            _events.TryWrite(new ServiceAnswered());
             throw new HttpRequestException("connection refused");
         }
     }

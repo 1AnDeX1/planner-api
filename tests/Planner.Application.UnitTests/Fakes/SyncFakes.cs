@@ -5,6 +5,7 @@ using Planner.Application.Features.Sync;
 using Planner.Domain.Common;
 using Planner.Domain.Integrations;
 using Planner.Domain.Issues;
+using Planner.Domain.Projects;
 using Planner.Domain.Sync;
 
 namespace Planner.Application.UnitTests.Fakes;
@@ -107,8 +108,71 @@ internal sealed class InMemorySyncRunRepository : ISyncRunRepository
     public void Add(SyncRun run) => Items.Add(run);
 }
 
+/// <summary>The schedule read from the in-memory projects and runs, by the rules the port states (the SQL is tested against PostgreSQL).</summary>
+internal sealed class InMemorySyncScheduleQueries : ISyncScheduleQueries
+{
+    private readonly InMemoryProjectRepository _projects;
+    private readonly InMemorySyncRunRepository _runs;
+    private readonly InMemoryConnectionRepository _connections;
+
+    public InMemorySyncScheduleQueries(InMemoryProjectRepository projects, InMemorySyncRunRepository runs, InMemoryConnectionRepository connections)
+    {
+        _projects = projects;
+        _runs = runs;
+        _connections = connections;
+    }
+
+    public Task<IReadOnlyList<ScheduledProject>> ListScheduledAsync(CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<ScheduledProject>>(
+            [.. _projects.Items.Where(project => project.AutoSyncMode != AutoSyncMode.Off && project.ArchivedAt is null).Select(Row)]);
+
+    public Task<ScheduledProject?> GetAsync(Guid projectId, CancellationToken ct)
+        => Task.FromResult(_projects.Items.Where(project => project.Id == projectId).Select(Row).FirstOrDefault());
+
+    public Task<ImportHistory> GetImportHistoryAsync(Guid projectId, DateTimeOffset weekStart, CancellationToken ct)
+    {
+        var imports = _runs.Items.Where(run => run.ProjectId == projectId && run.Kind != SyncKind.Recompute).ToList();
+        var last = imports.Where(run => run.Status == SyncStatus.Succeeded).MaxBy(run => run.CreatedAt);
+        var failed = imports.Where(run => run.Status == SyncStatus.Failed && (last is null || run.CreatedAt > last.CreatedAt)).ToList();
+        var fullDone = imports.Any(run => run.Kind == SyncKind.Full
+                                          && run.CreatedAt >= weekStart
+                                          && (run.RequestedByUserId is null || run.Status == SyncStatus.Succeeded));
+        var connectionId = _projects.Items.Single(project => project.Id == projectId).ConnectionId;
+        var replaced = _connections.Items.FirstOrDefault(connection => connection.Id == connectionId)?.CredentialsUpdatedAt;
+        var scheduled = failed
+            .Where(run => run.RequestedByUserId is null && (replaced is null || (run.StartedAt ?? run.CreatedAt) > replaced))
+            .ToList();
+        return Task.FromResult(new ImportHistory(
+            last?.CreatedAt,
+            last?.FinishedAt,
+            failed.Count,
+            fullDone,
+            scheduled.Max(run => run.FinishedAt),
+            scheduled.Any(run => run.ErrorCode == "tracker.credentials_rejected")));
+    }
+
+    private static ScheduledProject Row(Project project)
+        => new(project.Id, project.AutoSyncMode, project.LastFullSyncAt is not null, project.ArchivedAt is not null);
+}
+
 internal sealed class InMemoryIssueRepository : IIssueRepository
 {
+    public int Locks { get; private set; }
+
+    public Task<IReadOnlyList<Issue>> ListAsync(IReadOnlyCollection<Guid> issueIds, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Issue>>([]);
+
+    public void Release(IReadOnlyCollection<Issue> issues)
+    {
+    }
+
+
+    public Task LockFeaturesAsync(Guid projectId, CancellationToken ct)
+    {
+        Locks++;
+        return Task.CompletedTask;
+    }
+
     public List<Issue> Items { get; } = [];
 
     public Task<Issue?> GetByExternalIdAsync(Guid projectId, string externalId, CancellationToken ct)

@@ -1,3 +1,4 @@
+using Planner.Application.Abstractions.Trackers.Models;
 using Planner.Infrastructure.Trackers.Fake.Data;
 using Planner.Infrastructure.Trackers.Jira.Tests.Support;
 using Planner.Infrastructure.Trackers.Jira.TestSupport;
@@ -34,6 +35,7 @@ public class ReadOnlyTests
         await adapter.GetIssuesWithHistoryAsync(connection, "SMALL", page.Value.Ids, Ct);
         await adapter.GetIssueByKeyAsync(connection, "SMALL", small.Issues[0].Key, Ct);
         await adapter.FindPersonsAsync(connection, "Olena", Ct);
+        await adapter.SearchOpenIssuesAsync(connection, "SMALL", new BacklogQuery(BacklogScope.Backlog, "export", 0, 10), Ct);
 
         var requests = server.Server.LogEntries.Select(entry => (Method: entry.RequestMessage!.Method.ToUpperInvariant(), entry.RequestMessage.Path)).ToList();
 
@@ -69,7 +71,7 @@ public class ReadOnlyTests
                                               || File.ReadAllText(path).Contains("HttpMethod.Delete", StringComparison.Ordinal)
                                               || File.ReadAllText(path).Contains("HttpMethod.Patch", StringComparison.Ordinal));
 
-        postCalls.ShouldBe(3, "search, bulkfetch of issues, bulkfetch of changelogs");
+        postCalls.ShouldBe(4, "search of the completed issues, search of the open ones, bulkfetch of issues, bulkfetch of changelogs");
         forbidden.ShouldBeEmpty();
     }
 

@@ -35,6 +35,7 @@ public sealed class TrackerConnectionConfiguration : IEntityTypeConfiguration<Tr
         builder.Property(c => c.AllowIssueCreation).IsRequired().HasDefaultValue(false);
         builder.Property(c => c.CreatedAt).IsRequired();
         builder.Property(c => c.UpdatedAt).IsRequired();
+        builder.Property(c => c.CredentialsUpdatedAt);
 
         builder.Property<uint>("xmin").HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
 

@@ -1,0 +1,66 @@
+{
+    "_note":  "Recorded on 2026-11-29 from a live Jira Cloud site (plan 22). People, their addresses and the site are replaced; links, avatars and time zones are removed.",
+    "issues":  [
+                   {
+                       "id":  "10129",
+                       "key":  "PT2-126",
+                       "fields":  {
+                                      "summary":  "Planner check N3: story points three then five",
+                                      "statuscategorychangedate":  "2026-11-29T21:24:40.904+0200",
+                                      "issuetype":  {
+                                                        "id":  "10005",
+                                                        "description":  "Stories track functionality or features expressed as user goals.",
+                                                        "name":  "Story",
+                                                        "subtask":  false,
+                                                        "avatarId":  10300,
+                                                        "hierarchyLevel":  0
+                                                    },
+                                      "components":  [
+
+                                                     ],
+                                      "timespent":  null,
+                                      "created":  "2026-11-29T21:24:40.266+0200",
+                                      "timeoriginalestimate":  null,
+                                      "description":  {
+                                                          "type":  "doc",
+                                                          "version":  1,
+                                                          "content":  [
+                                                                          {
+                                                                              "type":  "paragraph",
+                                                                              "content":  [
+                                                                                              {
+                                                                                                  "type":  "text",
+                                                                                                  "text":  "Planner check (plan 22)."
+                                                                                              }
+                                                                                          ]
+                                                                          }
+                                                                      ]
+                                                      },
+                                      "priority":  {
+                                                       "name":  "Medium",
+                                                       "id":  "3"
+                                                   },
+                                      "resolution":  null,
+                                      "labels":  [
+
+                                                 ],
+                                      "customfield_10038":  5.0,
+                                      "customfield_10016":  null,
+                                      "resolutiondate":  null,
+                                      "assignee":  null,
+                                      "updated":  "2026-11-29T21:40:05.511+0200",
+                                      "status":  {
+                                                     "description":  "",
+                                                     "name":  "To Do",
+                                                     "id":  "10003",
+                                                     "statusCategory":  {
+                                                                            "id":  2,
+                                                                            "key":  "new",
+                                                                            "colorName":  "blue-gray",
+                                                                            "name":  "To Do"
+                                                                        }
+                                                 }
+                                  }
+                   }
+               ]
+}

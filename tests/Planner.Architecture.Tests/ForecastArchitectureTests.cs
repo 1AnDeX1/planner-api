@@ -45,11 +45,15 @@ public class ForecastArchitectureTests
             .ToArray();
         calls.ShouldBeEmpty();
 
-        // System.Random is forbidden everywhere in the forecast: its sequence is not specified and changes between runtimes.
-        Types.InAssembly(Assemblies.Domain)
-            .That().ResideInNamespaceStartingWith("Planner.Domain.Forecasting")
-            .ShouldNot().HaveDependencyOn("System.Random")
-            .GetResult().ShouldPass("Domain.Forecasting uses System.Random");
+        // System.Random is forbidden everywhere in the forecast and in the sprint plans (whose sum is simulated): its sequence is not specified
+        // and changes between runtimes.
+        foreach (var @namespace in new[] { "Planner.Domain.Forecasting", "Planner.Domain.Sprints" })
+        {
+            var types = Types.InAssembly(Assemblies.Domain).That().ResideInNamespaceStartingWith(@namespace);
+            types.GetTypes().ShouldNotBeEmpty($"{@namespace} has no types: the rule would check nothing");
+            types.ShouldNot().HaveDependencyOn("System.Random")
+                .GetResult().ShouldPass($"{@namespace} uses System.Random");
+        }
     }
 
     [Fact]

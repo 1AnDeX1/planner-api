@@ -18,6 +18,7 @@ internal sealed class RatioRow
 /// of the test, not against the code that makes them; and the profile is never anybody else's.
 /// </summary>
 [Collection(FeedbackTestGroup.Name)]
+[Trait("UC", "UC-05")]
 public class AccuracyApiTests
 {
     private readonly FeedbackFixture _fixture;

@@ -6,6 +6,7 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 namespace Planner.WebApi.IntegrationTests.Sync;
 
 /// <summary><c>GET /projects/{id}/forecast-input-options</c> on the imported DEMO and SMALL, with who may call it.</summary>
+[Trait("UC", "UC-02")]
 public class ForecastInputOptionsApiTests : IClassFixture<ImportedDemoFixture>
 {
     private const string Path = "/forecast-input-options";

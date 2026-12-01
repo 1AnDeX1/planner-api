@@ -8,7 +8,7 @@ namespace Planner.WebApi.Extensions.RateLimiting;
 
 /// <summary>
 /// The rate limiter of the API (built into ASP.NET Core): a global limit for everything but the probes and the OpenAPI file, and
-/// four named policies that controllers opt into. The limits are read from <see cref="RateLimitingOptions"/> when a client is first seen,
+/// five named policies that controllers opt into. The limits are read from <see cref="RateLimitingOptions"/> when a client is first seen,
 /// not while services are registered, so that configuration given after registration (tests) is honoured.
 /// A client is <c>user:&lt;id&gt;</c> when signed in, otherwise <c>ip:&lt;address&gt;</c>; the <c>auth</c> policy always uses the address,
 /// because nobody is signed in when they sign in.
@@ -44,6 +44,7 @@ public static class RateLimitingExtensions
             options.AddPolicy(RateLimitPolicies.Forecast, context => Policy(context, o => o.ForecastPerMinute, Minute, byUser: true));
             options.AddPolicy(RateLimitPolicies.Sync, context => Policy(context, o => o.SyncPerMinute, Minute, byUser: true));
             options.AddPolicy(RateLimitPolicies.Admin, context => Policy(context, o => o.AdminPerHour, Hour, byUser: true));
+            options.AddPolicy(RateLimitPolicies.SprintPreview, context => Policy(context, o => o.SprintPreviewPerMinute, Minute, byUser: true));
         });
 
         return services;

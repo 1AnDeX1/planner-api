@@ -98,6 +98,33 @@
         ],
         "type": "object"
       },
+      "AccuracyPointDto": {
+        "properties": {
+          "actualEffortMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "p15Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "p50Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "p85Minutes": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "p15Minutes",
+          "p50Minutes",
+          "p85Minutes",
+          "actualEffortMinutes"
+        ],
+        "type": "object"
+      },
       "AccuracyProfileDto": {
         "properties": {
           "estimates": {
@@ -114,6 +141,12 @@
             "format": "int32",
             "type": "integer"
           },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/AccuracyPointDto"
+            },
+            "type": "array"
+          },
           "projectId": {
             "format": "uuid",
             "type": "string"
@@ -124,7 +157,8 @@
           "minSamples",
           "factor",
           "estimates",
-          "forecasts"
+          "forecasts",
+          "points"
         ],
         "type": "object"
       },
@@ -291,6 +325,22 @@
         ],
         "type": "object"
       },
+      "AnalyticsHiddenReason": {
+        "enum": [
+          "smallGroup",
+          null
+        ],
+        "type": "string"
+      },
+      "AnalyticsStatus": {
+        "enum": [
+          "ok",
+          "noData",
+          "hidden",
+          "insufficientData"
+        ],
+        "type": "string"
+      },
       "AuditActorDto": {
         "properties": {
           "displayName": {
@@ -406,6 +456,353 @@
         ],
         "type": "object"
       },
+      "AutoSyncMode": {
+        "enum": [
+          "off",
+          "hourly",
+          "every6h",
+          "daily"
+        ],
+        "type": "string"
+      },
+      "BacklogBatchDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BacklogBatchItemDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "BacklogBatchItemDto": {
+        "properties": {
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BacklogItemErrorDto"
+              }
+            ]
+          },
+          "externalKey": {
+            "type": "string"
+          },
+          "forecastId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "forecastStatus": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ForecastStatus"
+              }
+            ]
+          },
+          "linked": {
+            "type": "boolean"
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "externalKey",
+          "forecastId",
+          "forecastStatus",
+          "reused",
+          "linked",
+          "error"
+        ],
+        "type": "object"
+      },
+      "BacklogBatchRequest": {
+        "properties": {
+          "confidentInTask": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "externalKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "externalKeys"
+        ],
+        "type": "object"
+      },
+      "BacklogDto": {
+        "properties": {
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BacklogIssueDto"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "offset": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "hasMore"
+        ],
+        "type": "object"
+      },
+      "BacklogForecastDto": {
+        "properties": {
+          "forecast": {
+            "$ref": "#/components/schemas/ForecastDto"
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reused",
+          "forecast"
+        ],
+        "type": "object"
+      },
+      "BacklogForecastRequest": {
+        "properties": {
+          "confidentInTask": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "externalKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "externalKey"
+        ],
+        "type": "object"
+      },
+      "BacklogIssueDto": {
+        "properties": {
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "externalKey": {
+            "type": "string"
+          },
+          "issueType": {
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "originalEstimateMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "position": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "sprintName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "externalKey",
+          "title",
+          "description",
+          "issueType",
+          "components",
+          "labels",
+          "originalEstimateMinutes",
+          "status",
+          "sprintName",
+          "position"
+        ],
+        "type": "object"
+      },
+      "BacklogItemErrorDto": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "errors": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": [
+              "null",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "errors"
+        ],
+        "type": "object"
+      },
+      "CalibrationBucketDto": {
+        "properties": {
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "from": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "to": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "count"
+        ],
+        "type": "object"
+      },
+      "CalibrationDto": {
+        "properties": {
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/CalibrationBucketDto"
+            },
+            "type": "array"
+          },
+          "excludesHiddenGroups": {
+            "type": "boolean"
+          },
+          "forecastCount": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "hiddenMonthCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "hiddenReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AnalyticsHiddenReason"
+              }
+            ]
+          },
+          "lowData": {
+            "type": "boolean"
+          },
+          "medianActualToP50": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "minAuthors": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "nominalCoverage": {
+            "format": "double",
+            "type": "number"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalyticsStatus"
+          },
+          "withinRangeShare": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "hiddenReason",
+          "minAuthors",
+          "nominalCoverage",
+          "forecastCount",
+          "lowData",
+          "withinRangeShare",
+          "medianActualToP50",
+          "excludesHiddenGroups",
+          "hiddenMonthCount",
+          "buckets"
+        ],
+        "type": "object"
+      },
       "CalibrationInfo": {
         "properties": {
           "enabled": {
@@ -419,6 +816,10 @@
       },
       "CapabilitiesDto": {
         "properties": {
+          "supportsBacklog": {
+            "default": false,
+            "type": "boolean"
+          },
           "supportsIssueCreation": {
             "type": "boolean"
           },
@@ -652,6 +1053,12 @@
               "array"
             ]
           },
+          "confidentInTask": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
           "description": {
             "type": [
               "null",
@@ -808,6 +1215,29 @@
         "required": [
           "email",
           "token"
+        ],
+        "type": "object"
+      },
+      "DataCoverageDto": {
+        "properties": {
+          "minPeople": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalyticsStatus"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/TypeCoverageDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "minPeople",
+          "types"
         ],
         "type": "object"
       },
@@ -1293,6 +1723,9 @@
               }
             ]
           },
+          "confidentInTask": {
+            "type": "boolean"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -1405,6 +1838,9 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "userActions": {
+            "$ref": "#/components/schemas/UserActionsDto"
           }
         },
         "required": [
@@ -1436,7 +1872,9 @@
           "actual",
           "actualStatus",
           "actualUnavailableReason",
-          "analogSources"
+          "analogSources",
+          "confidentInTask",
+          "userActions"
         ],
         "type": "object"
       },
@@ -2406,7 +2844,8 @@
       "LinkSource": {
         "enum": [
           "manual",
-          "created"
+          "created",
+          "backlog"
         ],
         "type": "string"
       },
@@ -2627,6 +3066,148 @@
         ],
         "type": "object"
       },
+      "OverviewCoverageDto": {
+        "properties": {
+          "forecastableTypeCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "typeCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewTypeDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "typeCount",
+          "forecastableTypeCount",
+          "types"
+        ],
+        "type": "object"
+      },
+      "OverviewDataDto": {
+        "properties": {
+          "readiness": {
+            "$ref": "#/components/schemas/ReadinessDto"
+          },
+          "sufficient": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "readiness",
+          "sufficient"
+        ],
+        "type": "object"
+      },
+      "OverviewForecastsDto": {
+        "properties": {
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastListItemDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "waitingForFact": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "withFact": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "withinRange": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "withFact",
+          "withinRange",
+          "waitingForFact",
+          "recent"
+        ],
+        "type": "object"
+      },
+      "OverviewSprintPlanDto": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "taskCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "taskCount",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "OverviewSprintPlansDto": {
+        "properties": {
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OverviewSprintPlanDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "count",
+          "latest"
+        ],
+        "type": "object"
+      },
+      "OverviewTypeDto": {
+        "properties": {
+          "eligibleCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "forecastable": {
+            "type": "boolean"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "eligibleCount",
+          "forecastable"
+        ],
+        "type": "object"
+      },
       "PagedResultOfAuditEntryDto": {
         "properties": {
           "items": {
@@ -2690,6 +3271,35 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/ProjectDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "totalCount": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "totalCount"
+        ],
+        "type": "object"
+      },
+      "PagedResultOfSprintPlanListItemDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SprintPlanListItemDto"
             },
             "type": "array"
           },
@@ -2791,6 +3401,48 @@
         ],
         "type": "object"
       },
+      "PreviewSprintPlanRequest": {
+        "properties": {
+          "capacityMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "confidence": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "forecastIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "iterations": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          }
+        },
+        "required": [
+          "capacityMinutes",
+          "confidence",
+          "iterations",
+          "forecastIds"
+        ],
+        "type": "object"
+      },
       "ProblemDetails": {
         "description": "RFC 9457 problem details. `code` is a stable machine-readable error code (docs/error-codes.md).",
         "properties": {
@@ -2881,6 +3533,45 @@
         ],
         "type": "object"
       },
+      "ProjectOverviewDto": {
+        "properties": {
+          "coverage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OverviewCoverageDto"
+              }
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/OverviewDataDto"
+          },
+          "forecasts": {
+            "$ref": "#/components/schemas/OverviewForecastsDto"
+          },
+          "projectId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sprintPlans": {
+            "$ref": "#/components/schemas/OverviewSprintPlansDto"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SyncScheduleDto"
+          }
+        },
+        "required": [
+          "projectId",
+          "data",
+          "sync",
+          "forecasts",
+          "sprintPlans",
+          "coverage"
+        ],
+        "type": "object"
+      },
       "ProjectRole": {
         "enum": [
           "developer",
@@ -2964,10 +3655,66 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "RefusalReasonDto": {
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/AbstainReason"
+          },
+          "share": {
+            "format": "double",
+            "type": "number"
+          }
+        },
         "required": [
-          "excluded",
-          "forced",
-          "userEstimateMinutes"
+          "reason",
+          "share"
+        ],
+        "type": "object"
+      },
+      "RefusalsDto": {
+        "properties": {
+          "forecastCount": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "hiddenReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AnalyticsHiddenReason"
+              }
+            ]
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/RefusalReasonDto"
+            },
+            "type": "array"
+          },
+          "refusedShare": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "hidden",
+          "hiddenReason",
+          "forecastCount",
+          "refusedShare",
+          "reasons"
         ],
         "type": "object"
       },
@@ -3016,6 +3763,55 @@
         ],
         "type": "string"
       },
+      "SaveSprintPlanRequest": {
+        "properties": {
+          "capacityMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "confidence": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "forecastIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "iterations": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "capacityMinutes",
+          "confidence",
+          "iterations",
+          "forecastIds"
+        ],
+        "type": "object"
+      },
       "SnapshotQuality": {
         "enum": [
           "reliable",
@@ -3055,6 +3851,386 @@
         "required": [
           "worklog",
           "estimate"
+        ],
+        "type": "object"
+      },
+      "SprintDistributionPointDto": {
+        "properties": {
+          "minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "probability": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "minutes",
+          "probability"
+        ],
+        "type": "object"
+      },
+      "SprintExcludedDto": {
+        "properties": {
+          "abstainReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AbstainReason"
+              }
+            ]
+          },
+          "forecastId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "position": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SprintExclusionReason"
+          }
+        },
+        "required": [
+          "forecastId",
+          "position",
+          "reason",
+          "abstainReason"
+        ],
+        "type": "object"
+      },
+      "SprintExclusionReason": {
+        "enum": [
+          "refused",
+          "sampleUnavailable"
+        ],
+        "type": "string"
+      },
+      "SprintItemDto": {
+        "properties": {
+          "confidence": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Confidence"
+              }
+            ]
+          },
+          "forecastId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "meanMinutes": {
+            "format": "double",
+            "type": "number"
+          },
+          "p15Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "p50Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "p85Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "position": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "sampleSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "userEstimateMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "varianceShare": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "forecastId",
+          "position",
+          "p15Minutes",
+          "p50Minutes",
+          "p85Minutes",
+          "meanMinutes",
+          "varianceShare",
+          "sampleSize",
+          "confidence",
+          "userEstimateMinutes"
+        ],
+        "type": "object"
+      },
+      "SprintPlanDto": {
+        "properties": {
+          "capacityMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "computedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confidence": {
+            "format": "double",
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "forecastIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "isStale": {
+            "type": "boolean"
+          },
+          "iterations": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/SprintPlanResultDto"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "capacityMinutes",
+          "confidence",
+          "iterations",
+          "forecastIds",
+          "isStale",
+          "createdAt",
+          "updatedAt",
+          "computedAt",
+          "result"
+        ],
+        "type": "object"
+      },
+      "SprintPlanListItemDto": {
+        "properties": {
+          "capacityMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "computedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confidence": {
+            "format": "double",
+            "type": "number"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "isStale": {
+            "type": "boolean"
+          },
+          "itemCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "p50Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "p85Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pFit": {
+            "format": "double",
+            "type": "number"
+          },
+          "recommendedCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "capacityMinutes",
+          "confidence",
+          "itemCount",
+          "p50Minutes",
+          "p85Minutes",
+          "pFit",
+          "recommendedCount",
+          "isStale",
+          "updatedAt",
+          "computedAt"
+        ],
+        "type": "object"
+      },
+      "SprintPlanPreviewDto": {
+        "properties": {
+          "capacityMinutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "confidence": {
+            "format": "double",
+            "type": "number"
+          },
+          "iterations": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "result": {
+            "$ref": "#/components/schemas/SprintPlanResultDto"
+          }
+        },
+        "required": [
+          "capacityMinutes",
+          "confidence",
+          "iterations",
+          "result"
+        ],
+        "type": "object"
+      },
+      "SprintPlanResultDto": {
+        "properties": {
+          "distribution": {
+            "items": {
+              "$ref": "#/components/schemas/SprintDistributionPointDto"
+            },
+            "type": "array"
+          },
+          "excluded": {
+            "items": {
+              "$ref": "#/components/schemas/SprintExcludedDto"
+            },
+            "type": "array"
+          },
+          "humanEstimateSumMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SprintItemDto"
+            },
+            "type": "array"
+          },
+          "itemsWithHumanEstimate": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "meanMinutes": {
+            "format": "double",
+            "type": "number"
+          },
+          "p15Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "p50Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "p85Minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pFit": {
+            "format": "double",
+            "type": "number"
+          },
+          "pFitPrefix": {
+            "items": {
+              "$ref": "#/components/schemas/SprintPrefixDto"
+            },
+            "type": "array"
+          },
+          "recommendedCount": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "p15Minutes",
+          "p50Minutes",
+          "p85Minutes",
+          "meanMinutes",
+          "pFit",
+          "recommendedCount",
+          "humanEstimateSumMinutes",
+          "itemsWithHumanEstimate",
+          "pFitPrefix",
+          "items",
+          "excluded",
+          "distribution"
+        ],
+        "type": "object"
+      },
+      "SprintPrefixDto": {
+        "properties": {
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "forecastId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "pFit": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "forecastId",
+          "count",
+          "pFit"
         ],
         "type": "object"
       },
@@ -3182,6 +4358,40 @@
         ],
         "type": "object"
       },
+      "SyncScheduleDto": {
+        "properties": {
+          "autoSyncMode": {
+            "$ref": "#/components/schemas/AutoSyncMode"
+          },
+          "consecutiveFailures": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "lastSuccessAt": {
+            "format": "date-time"
+          },
+          "nextRunAt": {
+            "format": "date-time"
+          },
+          "suspensionReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SyncSuspensionReason"
+              }
+            ]
+          }
+        },
+        "required": [
+          "autoSyncMode",
+          "nextRunAt",
+          "lastSuccessAt",
+          "consecutiveFailures"
+        ],
+        "type": "object"
+      },
       "SyncStatus": {
         "enum": [
           "queued",
@@ -3191,6 +4401,93 @@
           "cancelled"
         ],
         "type": "string"
+      },
+      "SyncSuspensionReason": {
+        "enum": [
+          "credentialsRejected",
+          null
+        ],
+        "type": "string"
+      },
+      "SystemVsHumanDto": {
+        "properties": {
+          "hiddenReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AnalyticsHiddenReason"
+              }
+            ]
+          },
+          "humanMedianRelativeError": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "minPeople": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "minSamples": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "n": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "refused": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "sampleSize": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalyticsStatus"
+          },
+          "systemCloserShare": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "systemMedianRelativeError": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "hiddenReason",
+          "minSamples",
+          "minPeople",
+          "sampleSize",
+          "n",
+          "refused",
+          "systemMedianRelativeError",
+          "humanMedianRelativeError",
+          "systemCloserShare"
+        ],
+        "type": "object"
       },
       "TargetSource": {
         "enum": [
@@ -3270,6 +4567,60 @@
           "claude"
         ],
         "type": "string"
+      },
+      "TimeSpreadDto": {
+        "properties": {
+          "hidden": {
+            "type": "boolean"
+          },
+          "hiddenReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AnalyticsHiddenReason"
+              }
+            ]
+          },
+          "interquartileRangeMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "lowerQuartileMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "medianMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "upperQuartileMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          }
+        },
+        "required": [
+          "hidden",
+          "hiddenReason",
+          "medianMinutes",
+          "lowerQuartileMinutes",
+          "upperQuartileMinutes",
+          "interquartileRangeMinutes"
+        ],
+        "type": "object"
       },
       "TrackerDescriptor": {
         "properties": {
@@ -3480,6 +4831,132 @@
         ],
         "type": "object"
       },
+      "TypeAccuracyDto": {
+        "properties": {
+          "forecastCount": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "hiddenReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AnalyticsHiddenReason"
+              }
+            ]
+          },
+          "lowData": {
+            "type": "boolean"
+          },
+          "medianActualToP50": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "type": {
+            "type": "string"
+          },
+          "withinRangeShare": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "hidden",
+          "hiddenReason",
+          "lowData",
+          "forecastCount",
+          "withinRangeShare",
+          "medianActualToP50"
+        ],
+        "type": "object"
+      },
+      "TypeAnalyticsDto": {
+        "properties": {
+          "excludesHiddenMonths": {
+            "type": "boolean"
+          },
+          "hiddenMonthCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "hiddenReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AnalyticsHiddenReason"
+              }
+            ]
+          },
+          "minAuthors": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "nominalCoverage": {
+            "format": "double",
+            "type": "number"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalyticsStatus"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/TypeAccuracyDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "hiddenReason",
+          "minAuthors",
+          "nominalCoverage",
+          "excludesHiddenMonths",
+          "hiddenMonthCount",
+          "types"
+        ],
+        "type": "object"
+      },
+      "TypeCoverageDto": {
+        "properties": {
+          "eligibleCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "forecasts": {
+            "$ref": "#/components/schemas/RefusalsDto"
+          },
+          "time": {
+            "$ref": "#/components/schemas/TimeSpreadDto"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "eligibleCount",
+          "time",
+          "forecasts"
+        ],
+        "type": "object"
+      },
       "UpdateConnectionSettingsRequest": {
         "properties": {
           "allowIssueCreation": {
@@ -3491,6 +4968,72 @@
         },
         "required": [
           "allowIssueCreation"
+        ],
+        "type": "object"
+      },
+      "UpdateSyncScheduleRequest": {
+        "properties": {
+          "autoSyncMode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "autoSyncMode"
+        ],
+        "type": "object"
+      },
+      "UserActionsDto": {
+        "properties": {
+          "excluded": {
+            "items": {
+              "$ref": "#/components/schemas/UserExclusionDto"
+            },
+            "type": "array"
+          },
+          "forced": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "excluded",
+          "forced"
+        ],
+        "type": "object"
+      },
+      "UserExclusionDto": {
+        "properties": {
+          "issueId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExclusionReason"
+              }
+            ]
+          }
+        },
+        "required": [
+          "issueId",
+          "reason",
+          "note"
         ],
         "type": "object"
       },
@@ -4873,9 +6416,10 @@
               "application/json": {
                 "example": {
                   "capabilities": {
+                    "supportsBacklog": true,
                     "supportsIssueCreation": false,
                     "supportsLinks": false,
-                    "supportsSprints": false
+                    "supportsSprints": true
                   },
                   "connectionId": "0192a3f3-2e4f-7a7d-8c51-8c9d0e1f2a34",
                   "externalKey": "DEMO",
@@ -5914,6 +7458,389 @@
         ]
       }
     },
+    "/api/v1/projects/{id}/sync-schedule": {
+      "get": {
+        "description": "The schedule of the imports of the project: autoSyncMode (off, hourly, every6h, daily), nextRunAt (an estimate: the earliest moment a scheduled run is due, the incremental one not before the end of the pause that follows a failed run; null when nothing is scheduled, the schedule is switched off on the server, or the project is suspended), lastSuccessAt and consecutiveFailures of the imports (full and incremental, whoever started them), and suspensionReason (null, or credentialsRejected: the tracker rejected the credentials in a scheduled run, and nothing is started until an import succeeds or the credentials of the connection are replaced). Team leads only.",
+        "operationId": "getSyncSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncScheduleDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Only a team lead of the project may do this (`project.team_lead_required`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ProjectData"
+        ]
+      },
+      "put": {
+        "description": "Sets the schedule of the imports: off, hourly, every6h or daily. Any mode but off also gives the project a full import once a week (Sunday night, UTC). Failed imports never change the mode: after a failed scheduled run the next incremental one waits min(interval, 15 minutes x 2^consecutiveFailures), the weekly full one does not wait, and rejected credentials suspend both (see getSyncSchedule). Team leads only; a change is recorded in the journal of the project (sync.schedule_changed). Nothing is started by this call.",
+        "operationId": "updateSyncSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSyncScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncScheduleDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Only a team lead of the project may do this (`project.team_lead_required`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ProjectData"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/analytics/by-type": {
+      "get": {
+        "description": "For each issue type: the number of forecasts with an actual time, the share inside [P15, P85] and the median of actual / P50, over the same forecasts as the calibration. A type made by fewer than minAuthors different authors is hidden with every number null; so is the smallest of the others when showing it would let a hidden one be worked out from the calibration. There is no total. Any member can read it.",
+        "operationId": "getTypeAnalytics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeAnalyticsDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ProjectAnalytics"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/analytics/calibration": {
+      "get": {
+        "description": "How the actual times compare with the medians of the forecasts: a histogram of actual / P50 in logarithmic buckets (edges from 1/4 to 4, each a factor of the square root of 2), the median ratio (above 1: the tasks took longer than forecast) and the share inside [P15, P85]. All the forecasts of the project with an actual time, of the calendar months that at least minAuthors different authors made (the months the trust page shows); status is ok, noData or hidden. Any member can read it; it contains no author, no issue key and no forecast.",
+        "operationId": "getCalibrationAnalytics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalibrationDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ProjectAnalytics"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/analytics/data-coverage": {
+      "get": {
+        "description": "For each issue type: the number of usable issues, the median and the quartiles of their time, and the shares of its forecasts that were refused, by reason. The times are hidden when fewer than minPeople different people worked on the issues; the forecasts when fewer than minPeople different authors made them. No personal data. Team leads only.",
+        "operationId": "getDataCoverageAnalytics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataCoverageDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Only a team lead of the project may do this (`project.team_lead_required`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ProjectAnalytics"
+        ]
+      }
+    },
     "/api/v1/projects/{projectId}/analytics/estimation": {
       "get": {
         "operationId": "getEstimationAnalytics",
@@ -5980,6 +7907,83 @@
               }
             },
             "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Only a team lead of the project may do this (`project.team_lead_required`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ProjectAnalytics"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/analytics/system-vs-human": {
+      "get": {
+        "description": "A backtest on up to 200 latest completed issues that have a logged time and an original estimate above zero: the median relative error of the system's P50, the median relative error of the estimate, and the share of issues where P50 is closer to the actual time; n issues got a forecast. insufficientData below minSamples compared issues; hidden when fewer than minPeople different people worked on them. It uses the present model, like the historical coverage of the trust page. About issues, never about people. Team leads only.",
+        "operationId": "getSystemVsHumanAnalytics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemVsHumanDto"
+                }
+              }
+            },
+            "description": "OK"
           },
           "401": {
             "content": {
@@ -6214,6 +8218,163 @@
         ]
       }
     },
+    "/api/v1/projects/{projectId}/backlog": {
+      "get": {
+        "description": "The open (not done) issues of the project in the order of the backlog, read from the tracker on demand and not stored. scope: backlog (default) or activeSprint; text: words to look for in the titles (never a query of the tracker); limit 1-100 (50 by default); offset 0-1000. The tracker gives no total: hasMore says whether there are further issues. An answer of Jira may be up to 60 seconds old. 400 backlog.sprint_scope_unsupported: the project has no sprints. 400 tracker.unsupported: the tracker cannot list open issues. Failures of the tracker are the tracker.* codes.",
+        "operationId": "getBacklog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "text",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "hasMore": true,
+                  "items": [
+                    {
+                      "components": [
+                        "export"
+                      ],
+                      "description": "The export of a large report has to stream the file.",
+                      "externalKey": "DEMO-719",
+                      "issueType": "Story",
+                      "labels": [
+                        "export",
+                        "files"
+                      ],
+                      "originalEstimateMinutes": 360,
+                      "position": 1,
+                      "sprintName": "Demo Sprint 12",
+                      "status": "To Do",
+                      "title": "Support export csv for large archive"
+                    },
+                    {
+                      "components": [
+                        "auth"
+                      ],
+                      "description": "The token flow is affected, together with session.",
+                      "externalKey": "DEMO-672",
+                      "issueType": "Bug",
+                      "labels": [
+                        "login"
+                      ],
+                      "originalEstimateMinutes": null,
+                      "position": 2,
+                      "sprintName": "Demo Sprint 12",
+                      "status": "In Progress",
+                      "title": "Fix login token for session"
+                    }
+                  ],
+                  "limit": 2,
+                  "offset": 0
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BacklogDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many requests (`rate.limited`); the `Retry-After` header says in how many seconds to try again."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Backlog"
+        ]
+      }
+    },
     "/api/v1/projects/{projectId}/forecast-input-options": {
       "get": {
         "operationId": "getForecastInputOptions",
@@ -6429,7 +8590,7 @@
         ]
       },
       "post": {
-        "description": "Makes a forecast for a new issue: P15-P50-P85 of minutes, confidence, the risk of exceeding userEstimateMinutes and the analogs: the completed issues of the same type in the cluster of similar tasks the new one belongs to. issueType is required. When the history is too thin, too far or too scattered the answer is still successful: status is abstained and abstain says why (noHistory, tooFewIssues, noSimilar, spreadTooLarge). A forecast is private to its author.",
+        "description": "Makes a forecast for a new issue: P15-P50-P85 of minutes, confidence, the risk of exceeding userEstimateMinutes and the analogs: the completed issues of the same type in the cluster of similar tasks the new one belongs to. issueType is required. When the history is too thin, too far or too scattered the answer is still successful: status is abstained and abstain says why (noHistory, tooFewIssues, noSimilar, spreadTooLarge). A forecast is private to its author. confidentInTask (false by default) says the user is confident in the task: the new issue is then compared with the completed issues as they are now in the tracker (their final text), otherwise as they were at creation; the choice is kept with the forecast and by its recalculations.",
         "operationId": "createForecast",
         "parameters": [
           {
@@ -6449,6 +8610,7 @@
                 "components": [
                   "export"
                 ],
+                "confidentInTask": false,
                 "description": "Reports of big projects time out.",
                 "issueType": "story",
                 "labels": [
@@ -6506,6 +8668,7 @@
                       "asOf": "2026-11-05T09:31:00Z",
                       "cluster": null,
                       "confidence": null,
+                      "confidentInTask": false,
                       "createdAt": "2026-11-05T09:31:00Z",
                       "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a91",
                       "input": {
@@ -6542,7 +8705,11 @@
                         "requested": "words",
                         "used": "words"
                       },
-                      "updatedAt": "2026-11-05T09:31:00Z"
+                      "updatedAt": "2026-11-05T09:31:00Z",
+                      "userActions": {
+                        "excluded": [],
+                        "forced": []
+                      }
                     }
                   },
                   "ok": {
@@ -6610,6 +8777,7 @@
                         "size": 19
                       },
                       "confidence": "high",
+                      "confidentInTask": false,
                       "createdAt": "2026-11-05T09:30:00Z",
                       "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90",
                       "input": {
@@ -6649,7 +8817,11 @@
                         "requested": "words",
                         "used": "words"
                       },
-                      "updatedAt": "2026-11-05T09:30:00Z"
+                      "updatedAt": "2026-11-05T09:30:00Z",
+                      "userActions": {
+                        "excluded": [],
+                        "forced": []
+                      }
                     }
                   }
                 },
@@ -6728,6 +8900,385 @@
         ],
         "tags": [
           "Forecasts"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/forecasts/export": {
+      "get": {
+        "description": "Your own forecasts of the project as a CSV file, newest first, all of them (no paging). format: csv (the default). filter: all (the default), withFact (linked and the actual time known), unlinked, abstained; search (200 characters at most) is looked for in the title and in the key of the linked issue, whatever the case; from (included) and to (excluded) bound the moment of creation. The file is UTF-8 with a byte order mark, separated by ';', with CRLF rows; headers and words are Ukrainian; numbers are whole minutes. A cell that a spreadsheet would read as a formula (it starts with =, +, -, @, a tab or a line break) gets an apostrophe in front.",
+        "operationId": "exportForecasts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filter",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "format": "date-time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Forecasts"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/forecasts/from-backlog": {
+      "post": {
+        "description": "Reads the issue from the tracker by its key, makes your forecast of it as createForecast does (title, description, type, components and labels as the issue has them now; the original estimate of the tracker becomes userEstimateMinutes) and links it (linkedSource: backlog). A refusal (status abstained) is saved and not linked. If you already have a forecast linked to the key that has no actual time yet, it is returned with 200 and reused: true, and nothing new is made. 404 issue.not_found_in_tracker; 409 forecast.already_resolved: the issue is done, or your forecast of it has its actual time; 400 tracker.unsupported.",
+        "operationId": "createForecastFromBacklog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "confidentInTask": false,
+                "externalKey": "DEMO-719"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/BacklogForecastRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacklogForecastDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacklogForecastDto"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The body is larger than this operation accepts (`request.too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many requests (`rate.limited`); the `Retry-After` header says in how many seconds to try again."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Backlog"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/forecasts/from-backlog/batch": {
+      "post": {
+        "description": "createForecastFromBacklog for up to 30 keys, one after another, with one confidentInTask for all. The answer is 200 with one item per key in the order sent: forecastId, forecastStatus, reused and linked, or error { code, errors }. What succeeded stays. After tracker.credentials_rejected, tracker.rate_limited or tracker.unavailable the tracker is not asked again in this request: the remaining keys that would need it get the same code. Errors of the whole request (access, tracker.unsupported, the list itself: externalKeys required or too_many) are ordinary problem responses.",
+        "operationId": "createForecastsFromBacklog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "confidentInTask": false,
+                "externalKeys": [
+                  "DEMO-719",
+                  "DEMO-716",
+                  "DEMO-99999"
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/BacklogBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "error": null,
+                      "externalKey": "DEMO-719",
+                      "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70",
+                      "forecastStatus": "ok",
+                      "linked": true,
+                      "reused": false
+                    },
+                    {
+                      "error": null,
+                      "externalKey": "DEMO-716",
+                      "forecastId": "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81",
+                      "forecastStatus": "abstained",
+                      "linked": false,
+                      "reused": false
+                    },
+                    {
+                      "error": {
+                        "code": "issue.not_found_in_tracker",
+                        "errors": null
+                      },
+                      "externalKey": "DEMO-99999",
+                      "forecastId": null,
+                      "forecastStatus": null,
+                      "linked": false,
+                      "reused": false
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BacklogBatchDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The body is larger than this operation accepts (`request.too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many requests (`rate.limited`); the `Retry-After` header says in how many seconds to try again."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Backlog"
         ]
       }
     },
@@ -6821,6 +9372,7 @@
                     "size": 19
                   },
                   "confidence": "high",
+                  "confidentInTask": false,
                   "createdAt": "2026-11-05T09:30:00Z",
                   "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90",
                   "input": {
@@ -6868,7 +9420,17 @@
                     "requested": "words",
                     "used": "words"
                   },
-                  "updatedAt": "2026-11-05T09:34:00Z"
+                  "updatedAt": "2026-11-05T09:34:00Z",
+                  "userActions": {
+                    "excluded": [
+                      {
+                        "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01",
+                        "note": "one-off migration",
+                        "reason": "otherTechnology"
+                      }
+                    ],
+                    "forced": []
+                  }
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ForecastDto"
@@ -7101,7 +9663,7 @@
     },
     "/api/v1/projects/{projectId}/forecasts/{forecastId}/recalculate": {
       "post": {
-        "description": "Calculates the forecast again from what the user did to the analogs: excluded, forced (issues of their own) and userEstimateMinutes. The body is the complete state of those actions, not a change: send the state you want; a missing list is empty, so an empty body cancels all earlier actions. The result is a new revision whose previous holds the numbers it replaced. It uses the parameters and the moment (asOf) of the original forecast with the current history. Known limitation: when the recalculation ends in a refusal (status abstained) the actions are not stored, only the nearest issues are; keep the state on the client and send it again to change it. Unknown ids in excluded are ignored; forced ids must be in the history (not_found) and completed before asOf (completed_after_as_of).",
+        "description": "Calculates the forecast again from what the user did to the analogs: excluded, forced (issues of their own) and userEstimateMinutes. These actions are stored with the forecast, also when the result is a refusal, and every forecast answers with them (userActions; input.userEstimateMinutes). A member left out of the body keeps the stored value; a member that is sent replaces it as a whole: an empty list (or null) clears it, userEstimateMinutes: null removes the estimate. So {} recalculates with the stored state, and { \"excluded\": [], \"forced\": [], \"userEstimateMinutes\": null } cancels everything. A note of an excluded analog that is left out or null keeps the stored note, a text replaces it, an empty text removes it; reason is taken as sent. The result is a new revision whose previous holds the numbers it replaced. It uses the parameters and the moment (asOf) of the original forecast with the current history. Unknown ids in excluded are ignored; forced ids that are sent must be in the history (not_found) and completed before asOf (completed_after_as_of); a stored forced id that no longer can count is dropped without an error when forced is left out.",
         "operationId": "recalculateForecast",
         "parameters": [
           {
@@ -7211,6 +9773,7 @@
                     "size": 19
                   },
                   "confidence": "high",
+                  "confidentInTask": false,
                   "createdAt": "2026-11-05T09:30:00Z",
                   "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90",
                   "input": {
@@ -7258,7 +9821,17 @@
                     "requested": "words",
                     "used": "words"
                   },
-                  "updatedAt": "2026-11-05T09:34:00Z"
+                  "updatedAt": "2026-11-05T09:34:00Z",
+                  "userActions": {
+                    "excluded": [
+                      {
+                        "issueId": "0192a3f7-6c83-7014-8fc8-5d6e7f8a9b01",
+                        "note": "one-off migration",
+                        "reason": "otherTechnology"
+                      }
+                    ],
+                    "forced": []
+                  }
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ForecastDto"
@@ -7446,6 +10019,7 @@
                       "size": 19
                     },
                     "confidence": "high",
+                    "confidentInTask": false,
                     "createdAt": "2026-11-05T09:30:00Z",
                     "id": "0192a3f6-5b72-7f03-9eb7-4c5d6e7f8a90",
                     "input": {
@@ -7485,7 +10059,11 @@
                       "requested": "words",
                       "used": "words"
                     },
-                    "updatedAt": "2026-11-05T09:30:00Z"
+                    "updatedAt": "2026-11-05T09:30:00Z",
+                    "userActions": {
+                      "excluded": [],
+                      "forced": []
+                    }
                   },
                   "key": "ACME-214",
                   "sanitizedLabels": [
@@ -8192,6 +10770,843 @@
         ]
       }
     },
+    "/api/v1/projects/{projectId}/overview": {
+      "get": {
+        "description": "The first page of a project: data (readiness, and sufficient: at least one issue type has nMin usable issues), sync (as getSyncSchedule), forecasts (your own: total, withFact, withinRange, waitingForFact, and the latest five), sprintPlans (your own: how many and the latest changed) and, for a team lead only, coverage (usable issues by type; null for a developer). Nothing of another user is in it. A new project answers with zeros and nulls, not with an error. Any member.",
+        "operationId": "getProjectOverview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectOverviewDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ProjectOverview"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/sprint-plans": {
+      "get": {
+        "operationId": "listSprintPlans",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagedResultOfSprintPlanListItemDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "SprintPlans"
+        ]
+      },
+      "post": {
+        "description": "Saves a plan of a sprint and calculates it: forecastIds are your own forecasts of the project (1 to 50) in the order of priority, capacityMinutes the capacity, confidence the chance of fitting the recommendation must reach (0.5, 0.7, 0.85 by default, 0.95), iterations the number of iterations of the simulation (2 000 to 50 000, 10 000 by default). The answer has the range P15-P50-P85 of the sum, its mean, pFit (the chance that the sum fits into the capacity), pFitPrefix (the same for the first 1, 2, … tasks), recommendedCount (the longest prefix whose pFit is at least the confidence; 0 if none), the tasks one by one with their share of the variance, your own estimates added up, and points of the distribution of the sum. The tasks are taken as independent. Forecasts that are a refusal or were saved without a sample (before this feature: calculate them again) are listed in excluded and take no part; when no forecast can take part the answer is 409 sprint_plan.no_forecastable_items with the same list. A plan with one task has exactly the range of its forecast. Codes: 400 sprint_plan.invalid_capacity, 400 sprint_plan.too_many_items, 404 forecast.not_found (not your forecast in this project), 409 sprint_plan.name_taken.",
+        "operationId": "createSprintPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "capacityMinutes": 960,
+                "confidence": 0.85,
+                "forecastIds": [
+                  "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70",
+                  "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81"
+                ],
+                "name": "Sprint 12"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SaveSprintPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "capacityMinutes": 960,
+                  "computedAt": "2026-11-28T09:00:00Z",
+                  "confidence": 0.85,
+                  "createdAt": "2026-11-28T09:00:00Z",
+                  "forecastIds": [
+                    "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70",
+                    "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81"
+                  ],
+                  "id": "0192a3f7-2b20-7a4f-9d63-4e5f6a7b8c92",
+                  "isStale": false,
+                  "iterations": 10000,
+                  "name": "Sprint 12",
+                  "projectId": "0192a3f1-0c2d-7e5b-8a3f-6a7b8c9d0e12",
+                  "result": {
+                    "distribution": [
+                      {
+                        "minutes": 300,
+                        "probability": 0.01
+                      },
+                      {
+                        "minutes": 780,
+                        "probability": 0.5
+                      },
+                      {
+                        "minutes": 1800,
+                        "probability": 1
+                      }
+                    ],
+                    "excluded": [],
+                    "humanEstimateSumMinutes": 720,
+                    "items": [
+                      {
+                        "confidence": "high",
+                        "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70",
+                        "meanMinutes": 398.5,
+                        "p15Minutes": 240,
+                        "p50Minutes": 360,
+                        "p85Minutes": 600,
+                        "position": 1,
+                        "sampleSize": 23,
+                        "userEstimateMinutes": 360,
+                        "varianceShare": 0.41
+                      },
+                      {
+                        "confidence": "medium",
+                        "forecastId": "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81",
+                        "meanMinutes": 413.9,
+                        "p15Minutes": 210,
+                        "p50Minutes": 390,
+                        "p85Minutes": 660,
+                        "position": 2,
+                        "sampleSize": 17,
+                        "userEstimateMinutes": 360,
+                        "varianceShare": 0.59
+                      }
+                    ],
+                    "itemsWithHumanEstimate": 2,
+                    "meanMinutes": 812.4,
+                    "p15Minutes": 540,
+                    "p50Minutes": 780,
+                    "p85Minutes": 1140,
+                    "pFit": 0.72,
+                    "pFitPrefix": [
+                      {
+                        "count": 1,
+                        "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70",
+                        "pFit": 1
+                      },
+                      {
+                        "count": 2,
+                        "forecastId": "0192a3f6-1a11-7e3f-8c52-3d4e5f6a7b81",
+                        "pFit": 0.72
+                      }
+                    ],
+                    "recommendedCount": 1
+                  },
+                  "updatedAt": "2026-11-28T09:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SprintPlanDto"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The body is larger than this operation accepts (`request.too_large`)."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "SprintPlans"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/sprint-plans/preview": {
+      "post": {
+        "description": "What a plan of these forecasts would answer, without saving anything: the same body as saving a plan (without a name), the same calculation and the same numbers as the saved plan of the same body. The same codes as createSprintPlan, apart from the name.",
+        "operationId": "previewSprintPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "capacityMinutes": 960,
+                "forecastIds": [
+                  "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70",
+                  "0192a3f6-1a12-7f40-9d63-4e5f6a7b8c92"
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PreviewSprintPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "capacityMinutes": 960,
+                  "confidence": 0.85,
+                  "iterations": 10000,
+                  "result": {
+                    "distribution": [
+                      {
+                        "minutes": 180,
+                        "probability": 0.04
+                      },
+                      {
+                        "minutes": 360,
+                        "probability": 0.52
+                      },
+                      {
+                        "minutes": 900,
+                        "probability": 1
+                      }
+                    ],
+                    "excluded": [
+                      {
+                        "abstainReason": null,
+                        "forecastId": "0192a3f6-1a12-7f40-9d63-4e5f6a7b8c92",
+                        "position": 2,
+                        "reason": "sampleUnavailable"
+                      }
+                    ],
+                    "humanEstimateSumMinutes": 360,
+                    "items": [
+                      {
+                        "confidence": "high",
+                        "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70",
+                        "meanMinutes": 398.5,
+                        "p15Minutes": 240,
+                        "p50Minutes": 360,
+                        "p85Minutes": 600,
+                        "position": 1,
+                        "sampleSize": 23,
+                        "userEstimateMinutes": 360,
+                        "varianceShare": 1
+                      }
+                    ],
+                    "itemsWithHumanEstimate": 1,
+                    "meanMinutes": 398.5,
+                    "p15Minutes": 240,
+                    "p50Minutes": 360,
+                    "p85Minutes": 600,
+                    "pFit": 1,
+                    "pFitPrefix": [
+                      {
+                        "count": 1,
+                        "forecastId": "0192a3f6-1a10-7d2e-9b41-2c3d4e5f6a70",
+                        "pFit": 1
+                      }
+                    ],
+                    "recommendedCount": 1
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SprintPlanPreviewDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The body is larger than this operation accepts (`request.too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many requests (`rate.limited`); the `Retry-After` header says in how many seconds to try again."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "SprintPlans"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/sprint-plans/{planId}": {
+      "delete": {
+        "operationId": "deleteSprintPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "SprintPlans"
+        ]
+      },
+      "get": {
+        "operationId": "getSprintPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintPlanDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "SprintPlans"
+        ]
+      },
+      "put": {
+        "description": "The complete new state of the plan, not a change: send everything; a missing confidence or number of iterations means the default. The plan is calculated again. The same codes as createSprintPlan, and 404 sprint_plan.not_found, 409 common.concurrency_conflict.",
+        "operationId": "updateSprintPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSprintPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintPlanDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The request is not valid (`validation.failed`; `errors` names the fields and the codes)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The body is larger than this operation accepts (`request.too_large`)."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "SprintPlans"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/sprint-plans/{planId}/recompute": {
+      "post": {
+        "description": "Calculates the stored plan again from the current forecasts of its tasks: the same tasks in the same order, with the same capacity, confidence, iterations and seed. The forecasts themselves are not calculated again. Codes: 404 sprint_plan.not_found, 409 sprint_plan.no_forecastable_items (no task of the plan can take part any more: each forecast is a refusal or has no sample; they are listed in excluded and the stored plan does not change), 409 common.concurrency_conflict (the plan was changed by another request meanwhile; read it again and repeat).",
+        "operationId": "recomputeSprintPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintPlanDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not signed in, or the access token is missing or expired (`auth.unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource does not exist or is not visible to you (`*.not_found`); a project you are not a member of does not exist for you."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error (problem details with a stable `code`)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "SprintPlans"
+        ]
+      }
+    },
     "/api/v1/projects/{projectId}/tracker-links": {
       "get": {
         "operationId": "listProjectTrackerLinks",
@@ -8514,6 +11929,9 @@
       "name": "Auth"
     },
     {
+      "name": "Backlog"
+    },
+    {
       "name": "Connections"
     },
     {
@@ -8538,7 +11956,13 @@
       "name": "ProjectData"
     },
     {
+      "name": "ProjectOverview"
+    },
+    {
       "name": "Projects"
+    },
+    {
+      "name": "SprintPlans"
     },
     {
       "name": "System"

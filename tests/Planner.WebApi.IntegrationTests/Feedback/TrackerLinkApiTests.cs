@@ -8,6 +8,7 @@ namespace Planner.WebApi.IntegrationTests.Feedback;
 
 /// <summary>Plan 10, test 8: "which tracker account is me": picking, claiming, revoking.</summary>
 [Collection(FeedbackTestGroup.Name)]
+[Trait("UC", "UC-05")]
 public class TrackerLinkApiTests
 {
     private readonly FeedbackFixture _fixture;

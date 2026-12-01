@@ -8,6 +8,7 @@ using static Planner.Domain.UnitTests.Forecasting.ForecastBuilders;
 namespace Planner.Domain.UnitTests.Predictions;
 
 /// <summary>Plan 10: linking a forecast to an issue, the actual time and what is computed from it.</summary>
+[Trait("UC", "UC-04")]
 public class PredictionFeedbackTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 5, 9, 30, 0, TimeSpan.FromHours(2));
@@ -28,7 +29,7 @@ public class PredictionFeedbackTests
         var request = Request("story", ["export"], ["excel"], ["export", "report"], estimate: estimate);
         var result = Run(request, History(), Parameters);
         result.Status.ShouldBe(ForecastStatus.Ok);
-        return Prediction.Create(ProjectId, Author, Input with { UserEstimateMinutes = estimate }, Parameters, 1, AsOf, result, new Dictionary<Guid, ExclusionInfo>(), Now);
+        return Prediction.Create(ProjectId, Author, Input with { UserEstimateMinutes = estimate }, Parameters, 1, AsOf, result, UserActions.None, Now);
     }
 
     private static Prediction AbstainedPrediction()
@@ -36,7 +37,7 @@ public class PredictionFeedbackTests
         var request = Request("story", ["export"], ["excel"], ["export", "report"], estimate: 300);
         var result = Run(request, History(), Parameters with { NMin = 500 });
         result.Status.ShouldBe(ForecastStatus.Abstained);
-        return Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, result, new Dictionary<Guid, ExclusionInfo>(), Now);
+        return Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, result, UserActions.None, Now);
     }
 
     // ---- Linking ----------------------------------------------------------------------------------------------------------
@@ -68,6 +69,20 @@ public class PredictionFeedbackTests
         prediction.LinkedIssueId.ShouldBe(issueId);
         prediction.UpdatedAt.ShouldBe(Later.ToUniversalTime());
         (prediction.P15Minutes, prediction.P50Minutes, prediction.P85Minutes, prediction.Revision, prediction.Analogs.Count).ShouldBe(before);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-12")]
+    public void LinkTo_FromTheBacklog_RemembersHow_AndUnlinkingForgetsIt()
+    {
+        var prediction = OkPrediction();
+
+        prediction.LinkTo("DEMO-716", null, Later, LinkSource.Backlog);
+
+        prediction.LinkedSource.ShouldBe(LinkSource.Backlog);
+        prediction.Unlink(Later.AddHours(1));
+        prediction.LinkedSource.ShouldBe(LinkSource.Manual);
+        prediction.LinkedExternalKey.ShouldBeNull();
     }
 
     [Fact]
@@ -293,7 +308,7 @@ public class PredictionFeedbackTests
         var request = Request("story", ["export"], ["excel"], ["export", "report"], estimate: 250);
         var result = Run(request, History(), Parameters);
 
-        prediction.Recalculate(Input with { UserEstimateMinutes = 250 }, 2, result, new Dictionary<Guid, ExclusionInfo>(), Later.AddDays(1));
+        prediction.Recalculate(Input with { UserEstimateMinutes = 250 }, 2, result, UserActions.None, Later.AddDays(1));
 
         prediction.LinkedExternalKey.ShouldBe("DEMO-1");
         prediction.ActualEffortMinutes.ShouldBe(410);

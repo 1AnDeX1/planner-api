@@ -10,6 +10,7 @@ using Planner.Domain.Projects;
 namespace Planner.Application.UnitTests.Features;
 
 /// <summary>Plan 10, 10.2: linking a forecast to an issue of the tracker, the actual time ("plan / fact") and taking the link away.</summary>
+[Trait("UC", "UC-04")]
 public class ForecastFeedbackTests
 {
     private static readonly DateTimeOffset Completed = new(2026, 10, 20, 15, 0, 0, TimeSpan.Zero);

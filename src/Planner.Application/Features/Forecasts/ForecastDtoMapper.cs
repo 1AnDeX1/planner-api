@@ -89,7 +89,11 @@ public sealed class ForecastDtoMapper
             MapActual(prediction),
             actualState.Status,
             actualState.Reason,
-            AnalogSourcesDto.Of(rows.Where(row => ok && !row.ExcludedByUser).Select(row => row.TargetSource)));
+            AnalogSourcesDto.Of(rows.Where(row => ok && !row.ExcludedByUser).Select(row => row.TargetSource)),
+            prediction.ConfidentInTask,
+            new UserActionsDto(
+                [.. prediction.UserActions.Excluded.Select(item => new UserExclusionDto(item.IssueId, item.Reason, item.Note))],
+                prediction.UserActions.Forced));
     }
 
     // Null until the import has seen the issue (the forecast may be linked to a key the tracker knows and the history does not).

@@ -68,7 +68,7 @@ public class PredictionSchemaTests : IDisposable
         { "UPDATE planner.prediction SET text_fallback = 'bogus'", "unknown fallback reason" },
         { "UPDATE planner.prediction SET engine = 'methodA'", "an engine of the abandoned plan" },
         { "UPDATE planner.prediction SET source = 'method_a'", "a source of the abandoned plan" },
-        { "UPDATE planner.prediction SET abstain_reason = 'bogus', status = 'abstained', p15_minutes = NULL, p50_minutes = NULL, p85_minutes = NULL", "unknown refusal reason" },
+        { "UPDATE planner.prediction SET abstain_reason = 'bogus', status = 'abstained', p15_minutes = NULL, p50_minutes = NULL, p85_minutes = NULL, sample_minutes = NULL", "unknown refusal reason" },
         { "UPDATE planner.prediction SET user_estimate_minutes = 0", "estimate 0" },
         { "UPDATE planner.prediction SET user_estimate_minutes = -5", "negative estimate" },
         { "UPDATE planner.prediction SET risk_exceed_probability = -0.01", "probability below 0" },
@@ -120,7 +120,8 @@ public class PredictionSchemaTests : IDisposable
 
         var state = await Sql.SqlStateOfAsync(
             world.ConnectionString,
-            "UPDATE planner.prediction SET status = 'abstained', abstain_reason = 'too_few_issues', p15_minutes = NULL, p50_minutes = NULL, p85_minutes = NULL");
+            // A refusal has no sample either (plan 16, ck_prediction_sample_minutes).
+            "UPDATE planner.prediction SET status = 'abstained', abstain_reason = 'too_few_issues', p15_minutes = NULL, p50_minutes = NULL, p85_minutes = NULL, sample_minutes = NULL");
 
         state.ShouldBeNull();
     }
@@ -272,7 +273,7 @@ public class PredictionSchemaTests : IDisposable
         var previous = db.Database.GetMigrations().Single(name => name.EndsWith("_P13_TargetTime", StringComparison.Ordinal));
         await migrator.MigrateAsync(previous, TestContext.Current.CancellationToken);
 
-        // The connection is inserted with SQL: the model of today has columns this schema does not have yet (plan 15).
+        // The connection and the project are inserted with SQL: the model of today has columns this schema does not have yet (plans 15 and 18).
         var owner = await TestData.AddUserAsync(db);
         var connection = Guid.NewGuid();
         await Sql.ExecuteAsync(
@@ -282,13 +283,15 @@ public class PredictionSchemaTests : IDisposable
             VALUES (@id, @owner, 'jira', 'Acme', 'https://scrum.atlassian.net', 'api_token', 'protected', 'active', now(), now())
             """,
             ("id", connection), ("owner", owner));
-        var project = TestData.NewProject(connection, owner);
-        db.Projects.Add(project);
-        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var projectId = Guid.NewGuid();
         await Sql.ExecuteAsync(
             connectionString,
-            "UPDATE planner.project SET forecast_parameters = '{\"tauDays\": 30, \"k\": 7, \"nMin\": 20, \"kMinGroup\": 6}'::jsonb WHERE id = @id",
-            ("id", project.Id));
+            """
+            INSERT INTO planner.project (id, connection_id, external_id, external_key, name, created_at, updated_at, forecast_parameters, eligibility_settings, complexity_mapping, work_day_minutes)
+            VALUES (@id, @connection, '10000', 'SCRUM', 'Scrum project', now(), now(), '{"tauDays": 30, "k": 7, "nMin": 20, "kMinGroup": 6}'::jsonb,
+                    '{"minTargetMinutes": 10, "excludedResolutions": []}'::jsonb, '{"source": "auto", "builtAt": null, "rules": []}'::jsonb, 480)
+            """,
+            ("id", projectId), ("connection", connection));
         var author = await TestData.AddUserAsync(db);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         await Sql.ExecuteAsync(
@@ -299,12 +302,12 @@ public class PredictionSchemaTests : IDisposable
             VALUES (gen_random_uuid(), @project, @author, now(), now(), 1, 'A forecast of the earlier engine', '{}', '{}', now(), 'ok', 100, 200, 300,
                 'simple', 'high', 9.97, 12, false, 'simple', 'simple-1.0', '{"k": 10, "omega": {"text": 2}}'::jsonb, 'hash', 1, 5, 0.3)
             """,
-            ("project", project.Id), ("author", author));
-        var indexBefore = await Sql.ScalarAsync<int>(connectionString, "SELECT index_version FROM planner.project WHERE id = @id", ("id", project.Id));
+            ("project", projectId), ("author", author));
+        var indexBefore = await Sql.ScalarAsync<int>(connectionString, "SELECT index_version FROM planner.project WHERE id = @id", ("id", projectId));
 
         await migrator.MigrateAsync(null, TestContext.Current.CancellationToken);
 
-        var json = await Sql.ScalarAsync<string>(connectionString, "SELECT forecast_parameters::text FROM planner.project WHERE id = @id", ("id", project.Id));
+        var json = await Sql.ScalarAsync<string>(connectionString, "SELECT forecast_parameters::text FROM planner.project WHERE id = @id", ("id", projectId));
         JsonAssert.Equivalent(
             """
             { "alphaText": 0.6, "alphaLabels": 0.2, "alphaArea": 0.2, "nMin": 5, "sMin": 0.2, "wMax": 10, "epsBorder": 0.05, "nCl": 10, "analogsShown": 10,
@@ -312,7 +315,7 @@ public class PredictionSchemaTests : IDisposable
               "textMode": "words", "seed": 42, "kMinGroup": 6 }
             """,
             json!);
-        (await Sql.ScalarAsync<int>(connectionString, "SELECT index_version FROM planner.project WHERE id = @id", ("id", project.Id))).ShouldBe(indexBefore + 1);
+        (await Sql.ScalarAsync<int>(connectionString, "SELECT index_version FROM planner.project WHERE id = @id", ("id", projectId))).ShouldBe(indexBefore + 1);
 
         // No row is lost: the forecast is still there, read as a forecast of the earlier engine.
         (await Sql.ScalarAsync<long>(connectionString, "SELECT count(*) FROM planner.prediction")).ShouldBe(1L);

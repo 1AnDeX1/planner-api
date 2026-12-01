@@ -40,7 +40,7 @@ services:
       Seed__DemoFeedback: ${SEED_DEMO_FEEDBACK:-false} # optional: forecasts of several authors with actual times in DEMO (docs/operations.md)
       Seed__DemoFeedbackReset: ${SEED_DEMO_FEEDBACK_RESET:-false}
       Seed__DemoFeedbackLinkAccounts: ${SEED_DEMO_FEEDBACK_LINK_ACCOUNTS:-false}
-      Sync__IncrementalEnabled: "false"
+      Sync__IncrementalEnabled: "true" # the emergency switch of the scheduled imports; each project is off until a team lead sets a schedule
       Database__MigrateOnStartup: "true"
       DataProtection__KeysPath: /keys # key ring of the tracker-secret encryption; the volume below keeps it across restarts
     volumes:

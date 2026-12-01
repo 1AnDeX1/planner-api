@@ -11,6 +11,7 @@ using Planner.Domain.Predictions;
 
 namespace Planner.Application.UnitTests.Features;
 
+[Trait("UC", "UC-02")]
 public class ForecastTests
 {
     private static readonly JsonSerializerOptions Json = new() { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) } };
@@ -24,13 +25,24 @@ public class ForecastTests
         return result.Value;
     }
 
+    // A part that is left out here is left out of the request, so the stored one stays; an empty array is sent and clears it.
     private static RecalculateForecastCommand Recalc(
         ForecastWorld world,
         Guid forecastId,
         ExcludedAnalogInput[]? excluded = null,
         Guid[]? forced = null,
         int? estimate = null)
-        => new(world.Project.Id, forecastId, excluded, forced, estimate);
+        => new(
+            world.Project.Id,
+            forecastId,
+            excluded is null ? default : Sent(excluded),
+            forced is null ? default : SentForced(forced),
+            estimate is null ? default : Optional.Of(estimate));
+
+    private static Optional<IReadOnlyList<ExcludedAnalogInput>?> Sent(params ExcludedAnalogInput[]? excluded)
+        => Optional.Of<IReadOnlyList<ExcludedAnalogInput>?>(excluded);
+
+    private static Optional<IReadOnlyList<Guid>?> SentForced(params Guid[]? forced) => Optional.Of<IReadOnlyList<Guid>?>(forced);
 
     // ---- CreateForecast: access and validation -----------------------------------------------------------------------------
 
@@ -394,22 +406,26 @@ public class ForecastTests
         var id = Guid.NewGuid();
         var validator = new RecalculateForecastValidator();
         var field = (RecalculateForecastCommand command) => validator.Validate(command).Errors.Select(e => (JsonNamingPolicy.CamelCase.ConvertName(e.PropertyName), e.ErrorCode)).ToArray();
-        var ok = new RecalculateForecastCommand(Guid.NewGuid(), Guid.NewGuid(), null, null, null);
+        var ok = new RecalculateForecastCommand(Guid.NewGuid(), Guid.NewGuid());
 
         field(ok).ShouldBeEmpty();
-        field(ok with { Excluded = [.. Enumerable.Range(0, 201).Select(_ => new ExcludedAnalogInput(Guid.NewGuid(), null, null))] }).ShouldContain(("excluded", "too_many"));
-        field(ok with { Excluded = [new ExcludedAnalogInput(id, null, null), new ExcludedAnalogInput(id, null, null)] }).ShouldContain(("excluded", "duplicate"));
-        field(ok with { Excluded = [new ExcludedAnalogInput(id, "nonsense", null)] }).ShouldContain(("excluded", "invalid"));
-        field(ok with { Excluded = [new ExcludedAnalogInput(id, "other_technology", null)] }).ShouldContain(("excluded", "invalid"));
-        field(ok with { Excluded = [new ExcludedAnalogInput(id, "too_old", null)] }).ShouldContain(("excluded", "invalid"));
-        field(ok with { Excluded = [new ExcludedAnalogInput(id, "TooOld", null)] }).ShouldContain(("excluded", "invalid"));
-        field(ok with { Excluded = [new ExcludedAnalogInput(id, "otherTechnology", null)] }).ShouldBeEmpty();
-        field(ok with { Excluded = [new ExcludedAnalogInput(id, "other", new string('n', 501))] }).ShouldContain(("excluded", "too_long"));
-        field(ok with { Excluded = [new ExcludedAnalogInput(id, "other", new string('n', 500))] }).ShouldBeEmpty();
-        field(ok with { Forced = [id, id] }).ShouldContain(("forced", "duplicate"));
-        field(ok with { Forced = [.. Enumerable.Range(0, 201).Select(_ => Guid.NewGuid())] }).ShouldContain(("forced", "too_many"));
-        field(ok with { UserEstimateMinutes = 0 }).ShouldContain(("userEstimateMinutes", "out_of_range"));
-        field(ok with { UserEstimateMinutes = 600_001 }).ShouldContain(("userEstimateMinutes", "out_of_range"));
+        field(ok with { Excluded = Sent([.. Enumerable.Range(0, 201).Select(_ => new ExcludedAnalogInput(Guid.NewGuid(), null, null))]) }).ShouldContain(("excluded", "too_many"));
+        field(ok with { Excluded = Sent(new ExcludedAnalogInput(id, null, null), new ExcludedAnalogInput(id, null, null)) }).ShouldContain(("excluded", "duplicate"));
+        field(ok with { Excluded = Sent(new ExcludedAnalogInput(id, "nonsense", null)) }).ShouldContain(("excluded", "invalid"));
+        field(ok with { Excluded = Sent(new ExcludedAnalogInput(id, "other_technology", null)) }).ShouldContain(("excluded", "invalid"));
+        field(ok with { Excluded = Sent(new ExcludedAnalogInput(id, "too_old", null)) }).ShouldContain(("excluded", "invalid"));
+        field(ok with { Excluded = Sent(new ExcludedAnalogInput(id, "TooOld", null)) }).ShouldContain(("excluded", "invalid"));
+        field(ok with { Excluded = Sent(new ExcludedAnalogInput(id, "otherTechnology", null)) }).ShouldBeEmpty();
+        field(ok with { Excluded = Sent(new ExcludedAnalogInput(id, "other", new string('n', 501))) }).ShouldContain(("excluded", "too_long"));
+        field(ok with { Excluded = Sent(new ExcludedAnalogInput(id, "other", new string('n', 500))) }).ShouldBeEmpty();
+        field(ok with { Forced = SentForced(id, id) }).ShouldContain(("forced", "duplicate"));
+        field(ok with { Forced = SentForced([.. Enumerable.Range(0, 201).Select(_ => Guid.NewGuid())]) }).ShouldContain(("forced", "too_many"));
+        field(ok with { UserEstimateMinutes = Optional.Of<int?>(0) }).ShouldContain(("userEstimateMinutes", "out_of_range"));
+        field(ok with { UserEstimateMinutes = Optional.Of<int?>(600_001) }).ShouldContain(("userEstimateMinutes", "out_of_range"));
+
+        // Sent as null (or empty) clears the part, and that is allowed.
+        field(ok with { Excluded = Sent(null), Forced = SentForced(null), UserEstimateMinutes = Optional.Of<int?>(null) }).ShouldBeEmpty();
+        field(ok with { Excluded = Sent(), Forced = SentForced(), UserEstimateMinutes = Optional.Of<int?>(1) }).ShouldBeEmpty();
         await Task.CompletedTask;
     }
 
@@ -456,7 +472,7 @@ public class ForecastTests
             Recalc(world, forecast.Id, excluded: [new ExcludedAnalogInput(id, null, null)]), Ct);
         world.World.Audit.Records.Clear();
 
-        var result = await world.Recalculate().HandleAsync(Recalc(world, forecast.Id), Ct);
+        var result = await world.Recalculate().HandleAsync(Recalc(world, forecast.Id, excluded: []), Ct);
 
         world.World.Audit.Records.Select(r => r.Action).ShouldBe(
             [AuditActions.AnalogIncluded, AuditActions.PredictionRecalculated]);

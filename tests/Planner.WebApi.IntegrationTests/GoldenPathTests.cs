@@ -24,6 +24,12 @@ public sealed class GoldenPathApiFactory : SyncApiFactory
 /// The whole product in one test, from nothing to a result, as a user meets it (plan 11, 11.8). It is documentation written as code:
 /// every step says what it proves. The same path, as requests, is <c>docs/demo.http</c>.
 /// </summary>
+[Trait("UC", "UC-02")]
+[Trait("UC", "UC-03")]
+[Trait("UC", "UC-04")]
+[Trait("UC", "UC-05")]
+[Trait("UC", "UC-07")]
+[Trait("UC", "UC-09")]
 public class GoldenPathTests : IClassFixture<GoldenPathApiFactory>
 {
     private const string LeadEmail = "lead@demo.local";

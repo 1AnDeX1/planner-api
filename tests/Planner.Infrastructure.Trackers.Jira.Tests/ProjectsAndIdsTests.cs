@@ -7,6 +7,7 @@ using Planner.Infrastructure.Trackers.Jira.TestSupport;
 namespace Planner.Infrastructure.Trackers.Jira.Tests;
 
 /// <summary>Plan 08, tests 8 and 9: projects, statuses, and the listing of completed issues.</summary>
+[Trait("UC", "UC-01")]
 public class ProjectsAndIdsTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

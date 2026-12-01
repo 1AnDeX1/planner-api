@@ -13,6 +13,7 @@ namespace Planner.Application.UnitTests.Features;
 /// <c>GET /projects/{id}/forecast-parameters</c>: the values, defaults, engine and bounds a settings screen shows, and the text mode with the
 /// state of the index of concepts. Who may call it is covered with the other administrative functions in <see cref="ProjectAdministrationTests"/>.
 /// </summary>
+[Trait("UC", "UC-09")]
 public class GetForecastParametersTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

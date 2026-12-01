@@ -40,11 +40,13 @@ public class AnalyticsTests
 
         public Guid TeamLead => World.UserId;
 
+        public FakeHistoryProvider History { get; } = new();
+
         public FakeProjectAccess AccessOf(Guid userId) => new(new FakeCurrentUser(userId), World.Projects);
 
         public GetMyAccuracyHandler Accuracy(Guid userId) => new(AccessOf(userId), new FakeCurrentUser(userId), Queries);
 
-        public GetTrustHandler Trust(Guid userId) => new(AccessOf(userId), World.ProjectQueries, Queries, World.Time, new FakeHistoryProvider(), new HistoricalCoverageCalculator(new FakeModelProvider(), new Planner.Domain.Forecasting.Engines.ClusterForecastEngine()));
+        public GetTrustHandler Trust(Guid userId) => new(AccessOf(userId), World.ProjectQueries, Queries, World.Time, History, new HistoricalCoverageCalculator(new FakeModelProvider(), new Planner.Domain.Forecasting.Engines.ClusterForecastEngine()));
 
         public GetEstimationAnalyticsHandler Estimation(Guid userId) => new(AccessOf(userId), World.ProjectQueries, Queries);
 
@@ -54,10 +56,12 @@ public class AnalyticsTests
 
     // ---- The personal profile ---------------------------------------------------------------------------------------------
 
+    [Trait("UC", "UC-05")]
     [Fact]
     public void AccuracyQuery_HasNoWayToNameAUser()
         => typeof(GetMyAccuracyQuery).GetProperties().Select(property => property.Name).ShouldBe(["ProjectId"]);
 
+    [Trait("UC", "UC-05")]
     [Fact]
     public async Task Accuracy_AsksEverythingAboutTheCaller_TakenFromTheToken()
     {
@@ -70,6 +74,7 @@ public class AnalyticsTests
         scene.Queries.UsersAsked.Count.ShouldBe(3);
     }
 
+    [Trait("UC", "UC-05")]
     [Fact]
     public async Task Accuracy_ATeamLead_GetsTheirOwnNumbers_NotADevelopersOrAnyoneElses()
     {
@@ -81,6 +86,7 @@ public class AnalyticsTests
         scene.Queries.UsersAsked.Distinct().ShouldBe([scene.TeamLead]);
     }
 
+    [Trait("UC", "UC-05")]
     [Fact]
     public async Task Accuracy_Stranger_IsProjectNotFound_AndNothingIsAsked()
     {
@@ -92,6 +98,7 @@ public class AnalyticsTests
         scene.Queries.UsersAsked.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-05")]
     [Theory]
     [InlineData(null)]
     public async Task AccuracyValidator_MissingProject_IsRequired(Guid? projectId)
@@ -102,6 +109,7 @@ public class AnalyticsTests
         (await new GetMyAccuracyValidator().ValidateAsync(new GetMyAccuracyQuery(Guid.Empty), Ct)).Errors.Single().ErrorCode.ShouldBe("required");
     }
 
+    [Trait("UC", "UC-05")]
     [Fact]
     public async Task Accuracy_NotLinked_HasNoEstimateNumbers_ButForecastsAreStillCounted()
     {
@@ -117,6 +125,7 @@ public class AnalyticsTests
         result.Value.Factor.ShouldBe(1.5m);
     }
 
+    [Trait("UC", "UC-05")]
     [Fact]
     public async Task Accuracy_FewerThanFiveSamples_IsInsufficientData_WithoutNumbers()
     {
@@ -131,6 +140,7 @@ public class AnalyticsTests
         result.Value.Forecasts.ShouldBe(new AccuracyForecastsDto(AccuracyStatus.InsufficientData, null, null, 0.7, null, 0));
     }
 
+    [Trait("UC", "UC-05")]
     [Fact]
     public async Task Accuracy_FiveSamples_AreEnough_AndTheSharesAreCountsOverTheSample()
     {
@@ -145,6 +155,27 @@ public class AnalyticsTests
         result.Value.Forecasts.ShouldBe(new AccuracyForecastsDto(AccuracyStatus.Ok, 5, 0.8, 0.7, 1.05, 0));
     }
 
+    [Trait("UC", "UC-05")]
+    [Fact]
+    public async Task Accuracy_Points_AreTheCallersOwn_AndOnlyWhenTheForecastsAreShown()
+    {
+        var scene = new Scene();
+        scene.Queries.Points = [new AccuracyPointDto(100, 200, 400, 250)];
+        scene.Queries.Forecasts = new ForecastSample(4, 2, 1.0);
+
+        var few = await scene.Accuracy(scene.Developer.Id).HandleAsync(new GetMyAccuracyQuery(scene.Project.Id), Ct);
+
+        few.Value.Points.ShouldBeEmpty();
+
+        scene.Queries.Forecasts = new ForecastSample(5, 4, 1.0);
+        scene.Queries.UsersAsked.Clear();
+        var enough = await scene.Accuracy(scene.Developer.Id).HandleAsync(new GetMyAccuracyQuery(scene.Project.Id), Ct);
+
+        enough.Value.Points.ShouldBe([new AccuracyPointDto(100, 200, 400, 250)]);
+        scene.Queries.UsersAsked.Distinct().ShouldBe([scene.Developer.Id]);
+    }
+
+    [Trait("UC", "UC-05")]
     [Fact]
     public async Task Accuracy_AnswerHasNoPersonalIdentifiers()
     {
@@ -163,6 +194,7 @@ public class AnalyticsTests
 
     // ---- "Can I trust it" ---------------------------------------------------------------------------------------------------
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public void GroupSize_IsTheProjectSettingButNeverBelowThree()
     {
@@ -171,6 +203,7 @@ public class AnalyticsTests
         AnalyticsRules.GroupSize(7).ShouldBe(7);
     }
 
+    [Trait("UC", "UC-07")]
     [Theory]
     [InlineData("2026-11-05T10:00:00Z", 6, "2026-06-01T00:00:00Z")]
     [InlineData("2026-11-05T10:00:00Z", 1, "2026-11-01T00:00:00Z")]
@@ -181,6 +214,7 @@ public class AnalyticsTests
         => GetTrustHandler.FirstDayOfWindow(DateTimeOffset.Parse(now, CultureInfo.InvariantCulture), months)
             .ShouldBe(DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture));
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_AsksForTheWindowUpToNow_SixMonthsByDefault()
     {
@@ -193,6 +227,19 @@ public class AnalyticsTests
         scene.Queries.TrustTo.ShouldBe(scene.World.Time.GetUtcNow());
     }
 
+    [Trait("UC", "UC-07")]
+    [Fact]
+    [Trait("Plan", "20")]
+    public async Task Trust_TheCheckOnRecentIssues_UsesTheFeaturesAtCreation()
+    {
+        var scene = new Scene();
+
+        (await scene.Trust(scene.Developer.Id).HandleAsync(new GetTrustQuery(scene.Project.Id, null), Ct)).IsSuccess.ShouldBeTrue();
+
+        scene.History.Variants.ShouldBe([Planner.Domain.Forecasting.Model.FeatureVariant.Creation]);
+    }
+
+    [Trait("UC", "UC-07")]
     [Theory]
     [InlineData(0, true)]
     [InlineData(1, false)]
@@ -209,6 +256,7 @@ public class AnalyticsTests
         }
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_GroupOfTwoAuthors_IsHidden_AndEveryNumberIsNull()
     {
@@ -235,6 +283,7 @@ public class AnalyticsTests
         scene.Queries.TrustMinAuthors.ShouldBe(3, "the bar goes down to the SQL, which leaves the hidden months out of the whole window");
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_NothingHidden_DoesNotSayThatSomethingWasLeftOut()
     {
@@ -247,6 +296,7 @@ public class AnalyticsTests
         result.Value.HiddenGroupCount.ShouldBe(0);
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_EveryMonthHidden_LeavesAnEmptyOverall_AndCountsThem()
     {
@@ -266,6 +316,7 @@ public class AnalyticsTests
         result.Value.Months.ShouldAllBe(month => month.Hidden && month.ForecastCount == null && month.AuthorCount == null);
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_ExactlyKAuthors_IsShown_OneLessIsNot()
     {
@@ -285,6 +336,7 @@ public class AnalyticsTests
         result.Value.Months.Single(month => month.Month == "2026-09").Hidden.ShouldBeTrue();
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_FewForecastsFromEnoughAuthors_IsLowData_ButShown()
     {
@@ -302,6 +354,7 @@ public class AnalyticsTests
         result.Value.Months.Single().Hidden.ShouldBeFalse();
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_Empty_HasNoMonths_AndAnEmptyOverall()
     {
@@ -313,6 +366,7 @@ public class AnalyticsTests
         result.Value.Overall.ShouldBe(new TrustGroupDto(0, 0, false, true, null, null));
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_MonthsAreInChronologicalOrder()
     {
@@ -330,6 +384,7 @@ public class AnalyticsTests
         result.Value.Months.Select(month => month.Month).ShouldBe(["2026-08", "2026-09", "2026-10"]);
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_AnyMemberMayRead_AStrangerMayNot()
     {
@@ -340,6 +395,7 @@ public class AnalyticsTests
         (await scene.Trust(Guid.NewGuid()).HandleAsync(new GetTrustQuery(scene.Project.Id, 6), Ct)).Error!.Code.ShouldBe("project.not_found");
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_AnswerNamesNoOneAndNoIssue()
     {
@@ -357,6 +413,7 @@ public class AnalyticsTests
 
     // ---- Team analytics ---------------------------------------------------------------------------------------------------
 
+    [Trait("UC", "UC-06")]
     [Theory]
     [InlineData("type", EstimationGrouping.Type)]
     [InlineData("component", EstimationGrouping.Component)]
@@ -370,6 +427,7 @@ public class AnalyticsTests
         scene.Queries.Grouping.ShouldBe(expected);
     }
 
+    [Trait("UC", "UC-06")]
     [Theory]
     [InlineData("foo", "invalid")]
     [InlineData("Type", "invalid")]
@@ -382,6 +440,7 @@ public class AnalyticsTests
         result.Errors.Single().ErrorCode.ShouldBe(code);
     }
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public async Task Estimation_Developer_IsForbidden()
     {
@@ -393,6 +452,7 @@ public class AnalyticsTests
         scene.Queries.Grouping.ShouldBeNull();
     }
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public async Task Estimation_GroupOfTwoPeople_IsHidden_WithNoNumberAtAll_TheCountsIncluded()
     {
@@ -413,6 +473,7 @@ public class AnalyticsTests
         result.Value.Factor.ShouldBe(1.5m);
     }
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public async Task Estimation_ExactlyKPeople_IsShown_UsesTheProjectsSetting()
     {
@@ -427,6 +488,7 @@ public class AnalyticsTests
         result.Value.Groups.Single(group => group.Value == "b").Hidden.ShouldBeTrue();
     }
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public async Task Estimation_FewIssues_IsLowData_ButShownWhenEnoughPeople()
     {
@@ -438,6 +500,7 @@ public class AnalyticsTests
         result.Value.Groups.Single().ShouldBe(new EstimationGroupDto("small", false, true, 4, 3, 1.0, 0.5, 0.0, false));
     }
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public async Task Estimation_Order_ShownByIssueCountThenName_HiddenLastByName()
     {
@@ -456,6 +519,7 @@ public class AnalyticsTests
         result.Value.Groups.Select(group => group.Value).ShouldBe(["big", "alpha", "zeta", "hidden-a", "hidden-b"]);
     }
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public async Task Estimation_Empty_IsAnEmptyList()
     {
@@ -466,6 +530,7 @@ public class AnalyticsTests
         result.Value.Groups.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public void Estimation_AnswerCannotNamePeople()
     {
@@ -478,6 +543,7 @@ public class AnalyticsTests
 
     // ---- plan 14: overrun share, systematic underestimation --------------------------------------------------------------
 
+    [Trait("UC", "UC-06")]
     [Theory]
     [InlineData(10, 1.2, 6, true)]
     [InlineData(9, 1.5, 9, false)]
@@ -487,10 +553,12 @@ public class AnalyticsTests
     public void SystematicUnderestimation_NeedsTenIssues_AMedianOfOnePointTwo_AndSixtyPercentOverruns(int n, double median, int overruns, bool expected)
         => AnalyticsRules.IsSystematicUnderestimation(n, median, overruns).ShouldBe(expected);
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public void SystematicUnderestimation_WithoutAMedian_IsFalse()
         => AnalyticsRules.IsSystematicUnderestimation(20, null, 20).ShouldBeFalse();
 
+    [Trait("UC", "UC-06")]
     [Fact]
     public async Task Estimation_GroupsAndTheTeamCarryTheFlag_AHiddenGroupAndASmallTeamCarryNone()
     {
@@ -515,6 +583,7 @@ public class AnalyticsTests
         (await scene.Estimation(scene.TeamLead).HandleAsync(new GetEstimationAnalyticsQuery(scene.Project.Id, "type"), Ct)).Value.SystematicUnderestimation.ShouldBeNull();
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public async Task Trust_WithTooLittleHistory_SaysInsufficientDataForTheCoverage()
     {
@@ -527,6 +596,7 @@ public class AnalyticsTests
         result.Value.HistoricalCoverage.Nominal.ShouldBe(0.7);
     }
 
+    [Trait("UC", "UC-07")]
     [Fact]
     public void TheDefaultGroupSize_IsFive_AndTheFloorStaysThree()
     {

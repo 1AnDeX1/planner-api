@@ -1,4 +1,5 @@
 using Planner.Application.Abstractions.Forecasting;
+using Planner.Application.Common;
 using Planner.Application.Features.Forecasts;
 using Planner.Application.UnitTests.Fakes;
 using Planner.Domain.Forecasting.Model;
@@ -11,6 +12,7 @@ namespace Planner.Application.UnitTests.Features;
 /// issue are always in the same space; when the concepts cannot be had the whole forecast falls back to words and says why. No network: the
 /// service is a fake that answers what the test says.
 /// </summary>
+[Trait("UC", "UC-02")]
 public class ForecastTextModeTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -145,7 +147,12 @@ public class ForecastTextModeTests
         world.Extractor.Calls.ShouldBe(1);
 
         var result = await world.Recalculate().HandleAsync(
-            new RecalculateForecastCommand(world.Project.Id, created.Id, [new ExcludedAnalogInput(created.Analogs[0].IssueId, "anomaly", null)], null, 240), Ct);
+            new RecalculateForecastCommand(
+                world.Project.Id,
+                created.Id,
+                Excluded: Optional.Of<IReadOnlyList<ExcludedAnalogInput>?>([new ExcludedAnalogInput(created.Analogs[0].IssueId, "anomaly", null)]),
+                UserEstimateMinutes: Optional.Of<int?>(240)),
+            Ct);
 
         result.IsSuccess.ShouldBeTrue(result.Error?.Code);
         world.Extractor.Calls.ShouldBe(1, "the concepts of the new issue are stored with the forecast");
@@ -164,7 +171,7 @@ public class ForecastTextModeTests
 
         // The service is fine now, but a recalculation does not repeat the first attempt behind the user's back.
         world.Extractor.Answer = tasks => new ConceptExtraction(tasks.ToDictionary(t => t.Id, t => (IReadOnlyList<string>)["export"]), null);
-        var result = await world.Recalculate().HandleAsync(new RecalculateForecastCommand(world.Project.Id, created.Id, null, null, 300), Ct);
+        var result = await world.Recalculate().HandleAsync(new RecalculateForecastCommand(world.Project.Id, created.Id, UserEstimateMinutes: Optional.Of<int?>(300)), Ct);
 
         world.Extractor.Calls.ShouldBe(1);
         result.Value.TextMode.ShouldBe(new ForecastTextModeDto(TextMode.Claude, TextMode.Words, TextFallbackReason.ApiUnavailable));
@@ -177,7 +184,7 @@ public class ForecastTextModeTests
         var created = await CreateAsync(world);
 
         world.Project.ChangeForecastParameters(ForecastParameters.Default with { NCl = 1000, TextMode = TextMode.Claude }, world.World.Time.GetUtcNow());
-        var result = await world.Recalculate().HandleAsync(new RecalculateForecastCommand(world.Project.Id, created.Id, null, null, 300), Ct);
+        var result = await world.Recalculate().HandleAsync(new RecalculateForecastCommand(world.Project.Id, created.Id, UserEstimateMinutes: Optional.Of<int?>(300)), Ct);
 
         world.Extractor.Calls.ShouldBe(0);
         result.Value.TextMode.ShouldBe(new ForecastTextModeDto(TextMode.Words, TextMode.Words, null));

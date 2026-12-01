@@ -7,7 +7,8 @@ using Planner.Domain.Forecasting.Model;
 namespace Planner.Infrastructure.BackgroundJobs;
 
 /// <summary>
-/// Builds the cluster model of a project for its current parameters and leaves it in the cache (plan 14, docs/perf.md), so that the first forecast
+/// Builds the cluster models of a project for its current parameters, one per variant of the features (at creation and final, plan 20), and leaves
+/// them in the cache (plan 14, docs/perf.md), so that the first forecast
 /// after an import or a change of the parameters does not wait for the build. Idempotent: a model that is already cached is a hit, and a build that
 /// a forecast has already started is the same build (the provider shares it). It never fails what asked for it and never logs the content of an issue.
 /// A forecast that comes before the job is done builds the model itself: the job is an optimisation, not a dependency.
@@ -18,6 +19,9 @@ public sealed partial class BuildForecastModelJob
     private readonly IForecastModelProvider _models;
     private readonly IProjectQueries _projects;
     private readonly ILogger<BuildForecastModelJob> _logger;
+
+    /// <summary>The variants a model is built for, in this order: the default first.</summary>
+    public static IReadOnlyList<FeatureVariant> Variants { get; } = [FeatureVariant.Creation, FeatureVariant.Final];
 
     public BuildForecastModelJob(IHistoryProvider history, IForecastModelProvider models, IProjectQueries projects, ILogger<BuildForecastModelJob> logger)
     {
@@ -34,24 +38,31 @@ public sealed partial class BuildForecastModelJob
         try
         {
             var parameters = await _projects.GetForecastParametersAsync(projectId, ct);
-            var history = await _history.GetAsync(projectId, ct);
-            if (history.Issues.Count == 0 || history.NewestCompletedAt is not { } newest)
+            int? indexVersion = null;
+            foreach (var variant in Variants)
             {
-                LogSkipped(_logger, projectId, "no history");
-                return;
+                // The history of the final variant fills the final features that are missing before it is read (never a partial history).
+                var history = await _history.GetAsync(projectId, variant, ct);
+                if (history.Issues.Count == 0 || history.NewestCompletedAt is not { } newest)
+                {
+                    LogSkipped(_logger, projectId, "no history");
+                    return;
+                }
+
+                // The moment right after the newest issue: the model the cache keeps is valid for every forecast later than that.
+                var asOf = newest.AddTicks(1);
+                var model = await _models.GetAsync(history, parameters, parameters.TextMode, asOf, ct);
+
+                // In the mode claude a forecast falls back to the model of words when the concepts are not complete: have that one ready too.
+                if (parameters.TextMode == TextMode.Claude && model.TextModeUsed == TextMode.Words)
+                {
+                    await _models.GetAsync(history, parameters, TextMode.Words, asOf, ct);
+                }
+
+                indexVersion ??= history.IndexVersion;
             }
 
-            // The moment right after the newest issue: the model the cache keeps is valid for every forecast later than that.
-            var asOf = newest.AddTicks(1);
-            var model = await _models.GetAsync(history, parameters, parameters.TextMode, asOf, ct);
-
-            // In the mode claude a forecast falls back to the model of words when the concepts are not complete: have that one ready too.
-            if (parameters.TextMode == TextMode.Claude && model.TextModeUsed == TextMode.Words)
-            {
-                await _models.GetAsync(history, parameters, TextMode.Words, asOf, ct);
-            }
-
-            LogDone(_logger, projectId, history.IndexVersion);
+            LogDone(_logger, projectId, indexVersion!.Value);
         }
         catch (OperationCanceledException)
         {

@@ -10,6 +10,7 @@ using Planner.Infrastructure.IntegrationTests.Support;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
+[Trait("UC", "UC-08")]
 public class TokenServiceTests
 {
     private static readonly UserInfo Ann = new(Guid.NewGuid(), "ann@example.com", "Ann", true);

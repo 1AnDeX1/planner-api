@@ -9,6 +9,7 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary><c>GET /projects/{id}/forecast-parameters</c>: who may read it, what it says, that its bounds are the ones <c>PATCH</c> enforces, and that it writes nothing.</summary>
 [Collection(AdminTestGroup.Name)]
+[Trait("UC", "UC-09")]
 public class ForecastParametersReadApiTests
 {
     private readonly AdminFixture _fixture;

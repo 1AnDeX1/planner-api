@@ -16,17 +16,22 @@ internal sealed record JiraTenantInfo(string? CloudId);
 
 internal sealed record JiraProjectPage(bool? IsLast, int? StartAt, int? MaxResults, List<JiraProject>? Values);
 
-internal sealed record JiraProject(string? Id, string? Key, string? Name);
+/// <summary><c>ProjectTypeKey</c> is <c>software</c>, <c>service_desk</c> or <c>business</c>; only software projects have sprints.</summary>
+internal sealed record JiraProject(string? Id, string? Key, string? Name, string? ProjectTypeKey = null);
 
 internal sealed record JiraFieldDefinition(string? Id, string? Name, JiraFieldSchema? Schema);
 
-internal sealed record JiraFieldSchema(string? Type);
+/// <summary><c>Custom</c> is the type of a custom field, which tells the Sprint and Rank fields of Jira Software from others of the same name.</summary>
+internal sealed record JiraFieldSchema(string? Type, string? Custom = null);
 
 internal sealed record JiraSearchResponse(List<JiraSearchIssue>? Issues, string? NextPageToken, bool? IsLast);
 
 internal sealed record JiraSearchIssue(string? Id, JiraSearchFields? Fields);
 
 internal sealed record JiraSearchFields(JsonElement Updated);
+
+/// <summary>The answer of <c>search/jql</c> when the fields of the issues are asked for (the open issues, plan 17).</summary>
+internal sealed record JiraIssueSearchResponse(List<JiraIssue>? Issues, string? NextPageToken, bool? IsLast);
 
 internal sealed record JiraBulkFetchResponse(List<JiraIssue>? Issues, List<JsonElement>? IssueErrors);
 

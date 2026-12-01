@@ -276,8 +276,9 @@ public class TrackerIssueApiTests
         using var problem = await response.ExpectAsync(HttpStatusCode.BadRequest);
         problem.RootElement.GetProperty("code").GetString().ShouldBe("tracker.issue_type_not_found");
         var available = problem.RootElement.GetProperty("availableIssueTypes").EnumerateArray().Select(item => item.GetString()).ToList();
+        // Every issue of the project, the ones of the backlog included (plan 17 added the type Spike there).
         available.ShouldBe(
-            Truth.Project("DEMO").Issues.Select(issue => issue.IssueType).Distinct().Order(StringComparer.Ordinal).Select(type => (string?)type));
+            Truth.Project("DEMO").AllIssues.Select(issue => issue.IssueType).Distinct().Order(StringComparer.Ordinal).Select(type => (string?)type));
         (await StoredAsync(forecastId)).Key.ShouldBeNull();
     }
 

@@ -8,6 +8,7 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary>Plan 09, test 12: disconnecting a project deletes everything stored for it, and nothing else.</summary>
 [Collection(AdminTestGroup.Name)]
+[Trait("UC", "UC-09")]
 public class DeleteProjectApiTests
 {
     private readonly AdminFixture _fixture;

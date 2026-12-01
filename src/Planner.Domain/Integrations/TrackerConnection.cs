@@ -63,6 +63,12 @@ public sealed class TrackerConnection : AggregateRoot
 
     public DateTimeOffset UpdatedAt { get; private set; }
 
+    /// <summary>
+    /// When the owner last replaced the credentials; null while they are the ones the connection was made with. The scheduled imports
+    /// that stopped because the tracker rejected the old ones start again after it (plan 18).
+    /// </summary>
+    public DateTimeOffset? CredentialsUpdatedAt { get; private set; }
+
     public static TrackerConnection Create(
         Guid ownerUserId,
         TrackerType type,
@@ -96,6 +102,7 @@ public sealed class TrackerConnection : AggregateRoot
         Guard.NotEmpty(encryptedCredentials);
         EncryptedCredentials = encryptedCredentials;
         Status = ConnectionStatus.Active;
+        CredentialsUpdatedAt = now.ToUniversalTime();
         UpdatedAt = now;
     }
 

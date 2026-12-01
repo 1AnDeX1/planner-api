@@ -56,6 +56,7 @@ public sealed class JiraApiFactory : DatabaseApiFactory
 /// Plan 08, test 15: the whole import of SMALL through the Jira adapter, over HTTP to a WireMock server that speaks Jira's format. The rest of
 /// the system must not notice that the tracker is another one: the numbers are those of the generator's truth, as for the demo tracker.
 /// </summary>
+[Trait("UC", "UC-01")]
 public class JiraImportTests : IClassFixture<JiraApiFactory>, IDisposable
 {
     private const string Token = "tok-import-9f8e7d6c5b4a";

@@ -71,6 +71,8 @@ public static class DependencyInjection
         services.AddScoped<ISyncRunRepository, SyncRunRepository>();
         services.AddScoped<ITrackerPersonRepository, TrackerPersonRepository>();
         services.AddScoped<IPredictionRepository, PredictionRepository>();
+        services.AddScoped<ISprintPlanRepository, SprintPlanRepository>();
+        services.AddScoped<ISprintPlanQueries, SprintPlanQueries>();
         services.AddScoped<IMeQueries, MeQueries>();
         services.AddScoped<IConnectionQueries, ConnectionQueries>();
         services.AddScoped<IProjectQueries, ProjectQueries>();
@@ -79,6 +81,7 @@ public static class DependencyInjection
         services.AddScoped<IDataQualityQueries, DataQualityQueries>();
         services.AddScoped<IFacetsQueries, FacetsQueries>();
         services.AddScoped<ISyncRunQueries, SyncRunQueries>();
+        services.AddScoped<ISyncScheduleQueries, SyncScheduleQueries>();
         services.AddScoped<IAuditQueries, AuditQueries>();
         services.AddScoped<IPredictionQueries, PredictionQueries>();
         services.AddScoped<IIssueQueries, IssueQueries>();

@@ -13,6 +13,7 @@ namespace Planner.Application.UnitTests.Features;
 /// The import of a small batch (plan 13): the target time (logged time, else the estimate), the completion date from the tracker, the
 /// snapshot, the people. There are no statuses, timeline or raw history any more.
 /// </summary>
+[Trait("UC", "UC-01")]
 public class IssueImporterTests
 {
     private const string Ann = "acc-1";

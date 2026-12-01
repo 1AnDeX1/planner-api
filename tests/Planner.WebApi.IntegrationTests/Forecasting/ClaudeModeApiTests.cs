@@ -1,8 +1,10 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Planner.Infrastructure.BackgroundJobs;
 using Planner.Infrastructure.Forecasting.Anthropic;
+using Planner.Infrastructure.Persistence;
 using Planner.WebApi.IntegrationTests.Sync;
 using Planner.WebApi.IntegrationTests.TestSupport;
 using WireMock;
@@ -41,6 +43,7 @@ public sealed class ClaudeApiFactory : SyncApiFactory
 /// nowhere in what the application says.
 /// </summary>
 [Collection("claude-mode")]
+[Trait("UC", "UC-02")]
 public sealed class ClaudeModeApiTests : IAsyncLifetime
 {
     private readonly WireMockServer _server = WireMockServer.Start();
@@ -196,6 +199,54 @@ public sealed class ClaudeModeApiTests : IAsyncLifetime
         fallback.RootElement.GetProperty("textMode").GetProperty("requested").GetString().ShouldBe("claude");
         fallback.RootElement.GetProperty("textMode").GetProperty("used").GetString().ShouldBe("words");
         fallback.RootElement.GetProperty("textMode").GetProperty("fallbackReason").GetString().ShouldBe("apiUnavailable");
+    }
+
+    [DockerFact]
+    [Trait("Plan", "20")]
+    public async Task TheFinalVariant_HasItsOwnConcepts_AndItsOwnCompleteness()
+    {
+        using (await JsonAsync(await SendAsync(HttpMethod.Patch, "/forecast-parameters", new { textMode = "claude" }), HttpStatusCode.OK))
+        {
+        }
+
+        await RunTheJobAsync();
+
+        // DEMO's current texts are those of creation: the final features got copies, so the number of requests is that of one variant.
+        var eligible = Truth.Eligible("DEMO").Count;
+        _requests.ShouldBe((eligible + 19) / 20);
+
+        var final = new { title = "Export download csv archive dump", issueType = "story", components = new[] { "export" }, labels = new[] { "export", "files" }, confidentInTask = true };
+        using (var confident = await JsonAsync(await SendAsync(HttpMethod.Post, "/forecasts", final), HttpStatusCode.Created))
+        {
+            confident.RootElement.GetProperty("textMode").GetProperty("used").GetString().ShouldBe("claude");
+        }
+
+        // A tenth of the final features loses its concepts: that variant is incomplete, the one at creation is not.
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var lost = eligible / 10;
+            await db.Database.ExecuteSqlAsync(
+                $"""
+                UPDATE planner.issue_features_final SET concepts = NULL, concepts_version = NULL, concepts_built_at = NULL
+                WHERE issue_id IN (SELECT id FROM planner.issue WHERE project_id = {_world.ProjectId} AND is_eligible ORDER BY id LIMIT {lost})
+                """,
+                Ct);
+            var project = await db.Projects.SingleAsync(p => p.Id == _world.ProjectId, Ct);
+            project.BumpIndexVersion(DateTimeOffset.UtcNow);
+            await db.SaveChangesAsync(Ct);
+        }
+
+        using (var confident = await JsonAsync(await SendAsync(HttpMethod.Post, "/forecasts", final), HttpStatusCode.Created))
+        {
+            confident.RootElement.GetProperty("textMode").GetProperty("used").GetString().ShouldBe("words");
+            confident.RootElement.GetProperty("textMode").GetProperty("fallbackReason").GetString().ShouldBe("indexIncomplete");
+        }
+
+        using (var raw = await JsonAsync(await SendAsync(HttpMethod.Post, "/forecasts", ForecastBody), HttpStatusCode.Created))
+        {
+            raw.RootElement.GetProperty("textMode").GetProperty("used").GetString().ShouldBe("claude");
+        }
     }
 
     [DockerFact]

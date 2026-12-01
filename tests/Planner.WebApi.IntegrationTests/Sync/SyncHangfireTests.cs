@@ -9,6 +9,7 @@ namespace Planner.WebApi.IntegrationTests.Sync;
 /// The whole way with the real job server: the request is answered at once, Hangfire picks the job up in the same process, and the run
 /// shows its progress through the API. Nothing here is replaced.
 /// </summary>
+[Collection(HangfireTestGroup.Name)]
 public class SyncHangfireTests : IClassFixture<HangfireApiFactory>
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);

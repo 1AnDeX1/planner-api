@@ -1,0 +1,49 @@
+{
+    "_note":  "Recorded on 2026-11-29 from a live Jira Cloud site (plan 22). People, their addresses and the site are replaced; links, avatars and time zones are removed.",
+    "issueChangeLogs":  [
+                            {
+                                "issueId":  "10129",
+                                "changeHistories":  [
+                                                        {
+                                                            "id":  "10366",
+                                                            "author":  {
+                                                                           "accountId":  "000000:00000000-0000-0000-0000-000000000001",
+                                                                           "emailAddress":  "person@example.invalid",
+                                                                           "displayName":  "Recorded Person",
+                                                                           "active":  true,
+                                                                           "accountType":  "atlassian"
+                                                                       },
+                                                            "created":  1795981205511,
+                                                            "items":  [
+                                                                          {
+                                                                              "field":  "Story Points",
+                                                                              "fieldtype":  "custom",
+                                                                              "fieldId":  "customfield_10038",
+                                                                              "fromString":  "3",
+                                                                              "toString":  "5"
+                                                                          }
+                                                                      ]
+                                                        },
+                                                        {
+                                                            "id":  "10365",
+                                                            "author":  {
+                                                                           "accountId":  "000000:00000000-0000-0000-0000-000000000001",
+                                                                           "emailAddress":  "person@example.invalid",
+                                                                           "displayName":  "Recorded Person",
+                                                                           "active":  true,
+                                                                           "accountType":  "atlassian"
+                                                                       },
+                                                            "created":  1795981204388,
+                                                            "items":  [
+                                                                          {
+                                                                              "field":  "Story Points",
+                                                                              "fieldtype":  "custom",
+                                                                              "fieldId":  "customfield_10038",
+                                                                              "toString":  "3"
+                                                                          }
+                                                                      ]
+                                                        }
+                                                    ]
+                            }
+                        ]
+}

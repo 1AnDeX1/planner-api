@@ -5,6 +5,7 @@ using Planner.Domain.Integrations;
 using Planner.Domain.Issues;
 using Planner.Domain.Predictions;
 using Planner.Domain.Projects;
+using Planner.Domain.Sprints;
 using Planner.Domain.Sync;
 using Planner.Infrastructure.Identity;
 
@@ -35,6 +36,8 @@ public sealed class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
 
     public DbSet<Prediction> Predictions => Set<Prediction>();
+
+    public DbSet<SprintPlan> SprintPlans => Set<SprintPlan>();
 
     public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
 

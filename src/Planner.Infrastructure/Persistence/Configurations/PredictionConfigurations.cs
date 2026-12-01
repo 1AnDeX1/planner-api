@@ -33,6 +33,7 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "text_mode"), EnumColumns.CheckSql<TextMode>("text_mode"));
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "text_fallback"), EnumColumns.CheckSql<TextFallbackReason>("text_fallback"));
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "linked_source"), EnumColumns.CheckSql<LinkSource>("linked_source"));
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "feature_variant"), EnumColumns.CheckSql<FeatureVariant>("feature_variant"));
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "cluster_size"), "cluster_size > 0");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "cluster_similarity"), "cluster_similarity BETWEEN 0 AND 1");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "user_estimate_minutes"), "user_estimate_minutes > 0");
@@ -41,6 +42,8 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "status_p50"), "(status = 'ok') = (p50_minutes IS NOT NULL)");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "status_abstain_reason"), "(status = 'abstained') = (abstain_reason IS NOT NULL)");
             table.HasCheckConstraint(EnumColumns.CheckName(Table, "percentiles"), "p15_minutes IS NULL OR (p15_minutes <= p50_minutes AND p50_minutes <= p85_minutes)");
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "sample_minutes"), "sample_minutes IS NULL OR (status = 'ok' AND cardinality(sample_minutes) = analog_count)");
+            table.HasCheckConstraint(EnumColumns.CheckName(Table, "user_actions"), "jsonb_typeof(user_actions) = 'object'");
         });
 
         builder.HasKey(p => p.Id);
@@ -80,6 +83,7 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
         builder.Property(p => p.RiskExceedProbability);
         builder.Property(p => p.RiskLevel).HasConversion(new SnakeCaseEnumConverter<RiskLevel>()).HasColumnType("text");
         builder.Property(p => p.AnalogCount).IsRequired();
+        builder.Property(p => p.SampleMinutes!).HasIntArray();
         builder.Property(p => p.ClusterSize);
         builder.Property(p => p.ClusterSimilarity);
         builder.Property(p => p.ClusterMerged);
@@ -90,8 +94,12 @@ public sealed class PredictionConfiguration : IEntityTypeConfiguration<Predictio
         builder.Property(p => p.ModelVersion).IsRequired();
         builder.Property(p => p.Parameters).HasJsonColumn().IsRequired();
         builder.Property(p => p.ParamsHash).IsRequired();
+        builder.Property(p => p.FeatureVariant).HasSnakeCaseEnum().IsRequired().HasDefaultValue(FeatureVariant.Creation);
         builder.Property(p => p.IndexVersion).IsRequired();
         builder.Property(p => p.PreviousResult).HasPreviousResultColumn();
+
+        // The state of the author's actions; the flags of the analogs are derived from it (4.12).
+        builder.Property(p => p.UserActions).HasUserActionsColumn().IsRequired().HasDefaultValueSql("""'{"excluded":[],"forced":[]}'::jsonb""");
 
         builder.Property<uint>("xmin").HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
 

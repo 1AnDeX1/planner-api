@@ -58,7 +58,9 @@ public class FeedbackContractTests
     public void Contract_AccuracyProfile_HasTheThresholdsAndBothParts()
     {
         Schema("AccuracyProfileDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()
-            .ShouldBe(["estimates", "factor", "forecasts", "minSamples", "projectId"]);
+            .ShouldBe(["estimates", "factor", "forecasts", "minSamples", "points", "projectId"]);
+        Schema("AccuracyPointDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()
+            .ShouldBe(["actualEffortMinutes", "p15Minutes", "p50Minutes", "p85Minutes"]);
         Schema("AccuracyEstimatesDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()
             .ShouldBe(["issueCount", "medianActualToEstimate", "overrunShare", "status", "withinFactorShare"]);
         Schema("AccuracyForecastsDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()
@@ -70,7 +72,13 @@ public class FeedbackContractTests
     {
         string[] forbidden = ["userId", "personId", "primaryPersonId", "externalAccountId", "accountId", "email", "createdBy"];
 
-        foreach (var schema in new[] { "TrustDto", "TrustGroupDto", "TrustMonthDto", "EstimationAnalyticsDto", "EstimationGroupDto", "AccuracyProfileDto" })
+        foreach (var schema in new[]
+                 {
+                     "TrustDto", "TrustGroupDto", "TrustMonthDto", "EstimationAnalyticsDto", "EstimationGroupDto", "AccuracyProfileDto", "AccuracyPointDto",
+                     "CalibrationDto", "CalibrationBucketDto", "TypeAnalyticsDto", "TypeAccuracyDto", "DataCoverageDto", "TypeCoverageDto", "TimeSpreadDto",
+                     "RefusalsDto", "RefusalReasonDto", "SystemVsHumanDto", "ProjectOverviewDto", "OverviewDataDto", "OverviewForecastsDto",
+                     "OverviewSprintPlansDto", "OverviewSprintPlanDto", "OverviewCoverageDto", "OverviewTypeDto",
+                 })
         {
             Schema(schema).GetProperty("properties").EnumerateObject().Select(p => p.Name).Intersect(forbidden).ShouldBeEmpty(schema);
         }

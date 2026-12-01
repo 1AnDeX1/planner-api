@@ -5,6 +5,7 @@ using static Planner.Domain.UnitTests.Forecasting.ForecastBuilders;
 
 namespace Planner.Domain.UnitTests.Forecasting;
 
+[Trait("UC", "UC-02")]
 public class ClusterEngineTests
 {
     private static readonly int[] NineTimes = [45, 60, 75, 90, 90, 120, 150, 180, 360];

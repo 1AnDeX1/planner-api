@@ -46,10 +46,11 @@ public sealed class FakeTrackerAdapter : ITrackerAdapter
     public TrackerCapabilities Capabilities { get; } = new(
         CreationSnapshotNative: true,
         HasBulkHistory: true,
-        SupportsSprints: false,
+        SupportsSprints: true,
         SupportsLinks: false,
         MaxPageSize: 100,
-        CanCreateIssues: true);
+        CanCreateIssues: true,
+        SupportsBacklog: true);
 
     /// <summary>Forgets the calls counted by the <c>flaky.fake.local</c> scenario (for tests that reuse one adapter).</summary>
     public void ResetScenarios() => Interlocked.Exchange(ref _flakyHistoryCalls, 0);
@@ -108,7 +109,7 @@ public sealed class FakeTrackerAdapter : ITrackerAdapter
                     return Result.Failure<IReadOnlyList<TrackerIssue>>(TrackerErrors.NotFound());
                 }
 
-                var byId = project.Issues.ToDictionary(issue => issue.ExternalId, StringComparer.Ordinal);
+                var byId = project.AllIssues.ToDictionary(issue => issue.ExternalId, StringComparer.Ordinal);
                 var found = externalIds.Distinct(StringComparer.Ordinal)
                     .Select(id => byId.GetValueOrDefault(id))
                     .OfType<TrackerIssue>()
@@ -126,7 +127,7 @@ public sealed class FakeTrackerAdapter : ITrackerAdapter
         return Answer(
             connection,
             () => FindProject(projectKey) is { } project
-                ? Result.Success<TrackerIssue?>(project.Issues.FirstOrDefault(issue => string.Equals(issue.Key, issueKey.Trim(), StringComparison.OrdinalIgnoreCase)))
+                ? Result.Success<TrackerIssue?>(project.AllIssues.FirstOrDefault(issue => string.Equals(issue.Key, issueKey.Trim(), StringComparison.OrdinalIgnoreCase)))
                 : Result.Failure<TrackerIssue?>(TrackerErrors.NotFound()),
             ct);
     }
@@ -136,6 +137,21 @@ public sealed class FakeTrackerAdapter : ITrackerAdapter
         ArgumentNullException.ThrowIfNull(query);
 
         return Answer(connection, () => Result.Success(Roster.Find(query)), ct);
+    }
+
+    public Task<Result<TrackerBacklogPage>> SearchOpenIssuesAsync(
+        ConnectionInfo connection, string projectKey, BacklogQuery query, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentOutOfRangeException.ThrowIfNegative(query.Offset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(query.Limit);
+
+        return Answer(
+            connection,
+            () => FindProject(projectKey) is { } project
+                ? FakeBacklogSearch.Run(project, query with { Limit = Math.Min(query.Limit, Capabilities.MaxPageSize) })
+                : Result.Failure<TrackerBacklogPage>(TrackerErrors.NotFound()),
+            ct);
     }
 
     public Uri BuildIssueUrl(ConnectionInfo connection, string projectKey, string issueKey)

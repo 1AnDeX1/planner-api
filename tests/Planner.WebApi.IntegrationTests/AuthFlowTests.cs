@@ -9,6 +9,7 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 
 namespace Planner.WebApi.IntegrationTests;
 
+[Trait("UC", "UC-08")]
 public class AuthFlowTests : IClassFixture<DatabaseApiFactory>
 {
     private readonly DatabaseApiFactory _factory;

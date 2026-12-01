@@ -22,7 +22,7 @@ public class MappingDetailsTests
     {
         var logs = new CapturingLoggerProvider();
         var result = JiraFieldResolver.Resolve(fields, configured, logs.CreateLogger("test"));
-        return (result, logs.Records);
+        return (result.Count == 0 ? null : result[0], logs.Records);
     }
 
     [Fact]
@@ -220,13 +220,13 @@ public class MappingDetailsTests
     [Fact]
     public void ChangelogFieldIds_AreSevenWithStoryPoints_SixWithout_AndNeverStatusPriorityOrResolution()
     {
-        JiraFieldMap.ChangelogFieldIds(new StoryPointsField("customfield_10016", null)).Count.ShouldBe(7);
-        JiraFieldMap.ChangelogFieldIds(new StoryPointsField("customfield_10016", null)).Count.ShouldBeLessThanOrEqualTo(JiraFieldMap.MaxChangelogFieldIds);
-        JiraFieldMap.ChangelogFieldIds(null).ShouldNotContain("status");
-        JiraFieldMap.ChangelogFieldIds(null).ShouldNotContain("priority");
-        JiraFieldMap.ChangelogFieldIds(null).ShouldNotContain("resolution");
-        JiraFieldMap.ChangelogFieldIds(null).Count.ShouldBe(6);
-        JiraFieldMap.IssueFields(null).Intersect(["creator", "reporter"]).ShouldBeEmpty("only the assignee is asked for of the people fields");
-        JiraFieldMap.IssueFields(null).ShouldContain("assignee");
+        JiraFieldMap.ChangelogFieldIds([new StoryPointsField("customfield_10016", null)]).Count.ShouldBe(7);
+        JiraFieldMap.ChangelogFieldIds([new StoryPointsField("customfield_10016", null)]).Count.ShouldBeLessThanOrEqualTo(JiraFieldMap.MaxChangelogFieldIds);
+        JiraFieldMap.ChangelogFieldIds([]).ShouldNotContain("status");
+        JiraFieldMap.ChangelogFieldIds([]).ShouldNotContain("priority");
+        JiraFieldMap.ChangelogFieldIds([]).ShouldNotContain("resolution");
+        JiraFieldMap.ChangelogFieldIds([]).Count.ShouldBe(6);
+        JiraFieldMap.IssueFields([]).Intersect(["creator", "reporter"]).ShouldBeEmpty("only the assignee is asked for of the people fields");
+        JiraFieldMap.IssueFields([]).ShouldContain("assignee");
     }
 }

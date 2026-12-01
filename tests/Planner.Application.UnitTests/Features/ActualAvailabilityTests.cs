@@ -7,6 +7,7 @@ namespace Planner.Application.UnitTests.Features;
 /// Plan 13 (ADR 0014): the one place that says where the "actual time" of a forecast stands. The fact is the logged time of the linked issue
 /// and only of a usable one; an estimate is never a fact, and the reader is told why there is none.
 /// </summary>
+[Trait("UC", "UC-04")]
 public class ActualAvailabilityTests
 {
     private static IssueActualState Issue(bool isDone = true, bool isEligible = true, bool deleted = false, int? timeSpent = 120)

@@ -64,13 +64,20 @@ public sealed record AccuracyForecastsDto(
     double? MedianActualToP50,
     int UnavailableCount);
 
-/// <summary>The personal profile of accuracy. Seen by its owner only.</summary>
+/// <summary>One of the caller's own forecasts against its actual time: a point of their calibration chart.</summary>
+public sealed record AccuracyPointDto(int P15Minutes, int P50Minutes, int P85Minutes, int ActualEffortMinutes);
+
+/// <summary>
+/// The personal profile of accuracy. Seen by its owner only. <c>Points</c> are the forecasts behind <c>Forecasts</c> one by one, the oldest
+/// first, for a calibration chart; empty while that part is <c>insufficientData</c>.
+/// </summary>
 public sealed record AccuracyProfileDto(
     Guid ProjectId,
     int MinSamples,
     decimal Factor,
     AccuracyEstimatesDto Estimates,
-    AccuracyForecastsDto Forecasts);
+    AccuracyForecastsDto Forecasts,
+    IReadOnlyList<AccuracyPointDto> Points);
 
 /// <summary>
 /// The profile of the caller. There is no way to ask for anybody else's: the query holds the project and nothing more, and the user is read
@@ -111,12 +118,16 @@ public sealed class GetMyAccuracyHandler : IQueryHandler<GetMyAccuracyQuery, Acc
         // The caller, from the token. A team lead is a caller like any other: they get their own numbers.
         var userId = _currentUser.RequireUserId();
 
+        var estimates = await EstimatesAsync(projectId, userId, ct);
+        var forecasts = await ForecastsAsync(projectId, userId, ct);
+
         return new AccuracyProfileDto(
             projectId,
             AnalyticsRules.MinSamples,
             AnalyticsRules.Factor,
-            await EstimatesAsync(projectId, userId, ct),
-            await ForecastsAsync(projectId, userId, ct));
+            estimates,
+            forecasts,
+            forecasts.Status == AccuracyStatus.Ok ? await _queries.GetOwnForecastPointsAsync(projectId, userId, ct) : []);
     }
 
     private async Task<AccuracyEstimatesDto> EstimatesAsync(Guid projectId, Guid userId, CancellationToken ct)

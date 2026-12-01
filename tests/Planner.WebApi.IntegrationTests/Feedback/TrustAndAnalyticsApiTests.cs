@@ -63,6 +63,7 @@ public class TrustAndAnalyticsApiTests
 
     // ---- 10. can I trust it -----------------------------------------------------------------------------------------------
 
+    [Trait("UC", "UC-07")]
     [DockerFact]
     public async Task Trust_ShowsAMonthOfThreeAuthors_HidesAMonthOfTwo_AndNamesNoOne()
     {
@@ -187,6 +188,7 @@ public class TrustAndAnalyticsApiTests
     /// The whole window is checked against the table read by SQL of the test, with a hidden month made as lopsided as possible
     /// (the shortest issues), so that a median taken over it would be visibly different.
     /// </summary>
+    [Trait("UC", "UC-07")]
     [DockerFact]
     public async Task Trust_Overall_IsComputedFromTheShownMonthsOnly_CheckedAgainstTheTable()
     {
@@ -262,6 +264,7 @@ public class TrustAndAnalyticsApiTests
         }
     }
 
+    [Trait("UC", "UC-07")]
     [DockerFact]
     public async Task Trust_DefaultWindowIsSixMonths_AndOnlyMembersMayRead()
     {
@@ -279,6 +282,7 @@ public class TrustAndAnalyticsApiTests
         await (await w.SendAsync(w.Lead, HttpMethod.Get, TrustUrl(w, 25))).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "months", "out_of_range");
     }
 
+    [Trait("UC", "UC-07")]
     [DockerFact]
     public async Task Trust_GroupSizeFollowsTheProjectSetting()
     {
@@ -389,6 +393,7 @@ public class TrustAndAnalyticsApiTests
         order.ShouldBe(shownFirst);
     }
 
+    [Trait("UC", "UC-06")]
     [DockerFact]
     public async Task Estimation_ByType_OnDemo_GivesThreeShownGroups_AndTheIssuesAddUp()
     {
@@ -409,6 +414,7 @@ public class TrustAndAnalyticsApiTests
         ShouldMatch(answer.RootElement, rows, 3);
     }
 
+    [Trait("UC", "UC-06")]
     [DockerFact]
     public async Task Estimation_ByComponent_HidesTheGroupsOfTwoPeople_WithNoNumberAtAll()
     {
@@ -451,6 +457,7 @@ public class TrustAndAnalyticsApiTests
             .Single(group => group.GetProperty("value").GetString() == "crafted-trio").GetProperty("hidden").GetBoolean().ShouldBeTrue();
     }
 
+    [Trait("UC", "UC-06")]
     [DockerFact]
     public async Task Estimation_NeedsATeamLead_AndAKnownGrouping()
     {
@@ -464,6 +471,7 @@ public class TrustAndAnalyticsApiTests
         await (await w.SendAsync(w.Lead, HttpMethod.Get, $"/api/v1/projects/{w.ProjectId}/analytics/estimation")).AssertProblemAsync(HttpStatusCode.BadRequest, "validation.failed", "groupBy", "required");
     }
 
+    [Trait("UC", "UC-06")]
     [DockerFact]
     public async Task Estimation_NamesNoPerson_InAnyGroup()
     {

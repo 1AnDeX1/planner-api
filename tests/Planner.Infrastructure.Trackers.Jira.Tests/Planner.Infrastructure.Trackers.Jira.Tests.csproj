@@ -15,6 +15,13 @@
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
+  <!-- Coverage runs under VSTest (docs/testing.md): dotnet build -p:Coverage=true, then dotnet vstest with the XPlat Code Coverage collector. The normal run does not load these. -->
+  <ItemGroup Condition="'$(Coverage)' == 'true'">
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="coverlet.collector" PrivateAssets="all" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="Shouldly" />
@@ -25,6 +32,8 @@
     <ProjectReference Include="..\..\src\Planner.Domain\Planner.Domain.csproj" />
     <ProjectReference Include="..\..\src\Planner.Infrastructure.Trackers.Jira\Planner.Infrastructure.Trackers.Jira.csproj" />
     <ProjectReference Include="..\Planner.Infrastructure.Trackers.Jira.TestSupport\Planner.Infrastructure.Trackers.Jira.TestSupport.csproj" />
+    <!-- The seed tool of plan 22: unit tests of its requests and files, with a stand-in instead of the network. -->
+    <ProjectReference Include="..\..\tools\Planner.JiraSeed\Planner.JiraSeed.csproj" />
   </ItemGroup>
 
   <ItemGroup>

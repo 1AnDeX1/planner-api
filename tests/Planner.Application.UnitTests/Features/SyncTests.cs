@@ -8,6 +8,7 @@ using Planner.Domain.Sync;
 
 namespace Planner.Application.UnitTests.Features;
 
+[Trait("UC", "UC-01")]
 public class SyncTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -9,6 +9,10 @@ public class ResilienceTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // The time limit of an attempt, in seconds of the test clock, for the tests whose requests must be answered. The pump moves that clock while a
+    // request to the stub is under way, so the limit has to leave a real request seconds even on a busy machine (docs/testing.md).
+    private const int PumpedLimitSeconds = 300;
+
     private static WireMock.ResponseMessage Ok() => JiraDatasetServer.Json(200, Fixtures.Json("myself.json"));
 
     private static WireMock.ResponseMessage Status(int status, string? retryAfter = null)
@@ -18,7 +22,7 @@ public class ResilienceTests
     public async Task TooManyRequests_WithRetryAfter_IsRepeatedAfterThatPause_AndSucceeds()
     {
         using var stub = new StubJira().WithConnectionBasics().OnSequence("GET", "/rest/api/3/myself", () => Status(429, "3"), Ok);
-        using var harness = Harness.Create(fakeTime: true);
+        using var harness = Harness.Create(options => options.RequestTimeoutSeconds = PumpedLimitSeconds, fakeTime: true);
         var started = harness.Time!.GetUtcNow();
         await using var pump = FakeTimePump.Start(harness.Time!, TimeSpan.FromMilliseconds(500));
 
@@ -32,7 +36,7 @@ public class ResilienceTests
     [Fact]
     public async Task RetryAfter_AsADate_IsHonouredToo()
     {
-        using var harness = Harness.Create(fakeTime: true);
+        using var harness = Harness.Create(options => options.RequestTimeoutSeconds = PumpedLimitSeconds, fakeTime: true);
         using var stub = new StubJira().WithConnectionBasics().OnSequence(
             "GET",
             "/rest/api/3/myself",
@@ -93,7 +97,7 @@ public class ResilienceTests
     public async Task WithoutRetryAfter_ThePauseGrowsFromHalfASecond_NeverBeyondThirty()
     {
         using var stub = new StubJira().WithConnectionBasics().OnSequence("GET", "/rest/api/3/myself", () => Status(503), () => Status(503), () => Status(503), Ok);
-        using var harness = Harness.Create(fakeTime: true);
+        using var harness = Harness.Create(options => options.RequestTimeoutSeconds = PumpedLimitSeconds, fakeTime: true);
         var started = harness.Time!.GetUtcNow();
         await using var pump = FakeTimePump.Start(harness.Time!, TimeSpan.FromMilliseconds(100));
 
@@ -124,6 +128,7 @@ public class ResilienceTests
     {
         var current = 0;
         var highest = 0;
+        var full = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stub = new StubJira().OnAsync("GET", "/rest/api/3/project/search", async _ =>
         {
             var now = Interlocked.Increment(ref current);
@@ -132,7 +137,15 @@ public class ResilienceTests
             {
             }
 
-            await Task.Delay(80);
+            // The first requests are held until as many are in flight as the limit allows, however far apart a busy machine sends them; then a
+            // moment more, in which one request too many would show.
+            if (now >= limit)
+            {
+                full.TrySetResult();
+            }
+
+            await full.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            await Task.Delay(250);
             Interlocked.Decrement(ref current);
             return JiraDatasetServer.Json(200, new JsonObject { ["isLast"] = true, ["values"] = new JsonArray() });
         });
@@ -148,15 +161,23 @@ public class ResilienceTests
     [Fact]
     public async Task Cancelling_WhileWaitingForJira_Throws()
     {
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stub = new StubJira().OnAsync("GET", "/rest/api/3/myself", async _ =>
         {
-            await Task.Delay(1500);
+            arrived.TrySetResult();
+            await answer.Task;
             return Ok();
         });
         using var harness = Harness.Create();
         using var source = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        source.CancelAfter(TimeSpan.FromMilliseconds(150));
+        var call = harness.Adapter.TestConnectionAsync(Harness.Connection(stub.Url), source.Token);
 
-        await Should.ThrowAsync<OperationCanceledException>(() => harness.Adapter.TestConnectionAsync(Harness.Connection(stub.Url), source.Token));
+        // Cancelled when Jira has the request and has not answered it.
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        await source.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => call);
+        answer.SetResult();
     }
 }

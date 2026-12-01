@@ -168,4 +168,15 @@ internal sealed class TrackerWorld
 
     public RecomputeRequester RecomputeRequester()
         => new(SyncRuns, UnitOfWork, Dispatcher, CurrentUser, Time);
+
+    public InMemorySyncScheduleQueries Schedules => new(Projects, SyncRuns, Connections);
+
+    public ScheduledSyncStarter ScheduledSync()
+        => new(Schedules, SyncRuns, UnitOfWork, Dispatcher, Options.Create(SyncSettings), Time, NullLogger<ScheduledSyncStarter>.Instance);
+
+    public GetSyncScheduleHandler GetSyncSchedule()
+        => new(Access, Schedules, Options.Create(SyncSettings), Time);
+
+    public UpdateSyncScheduleHandler UpdateSyncSchedule()
+        => new(Access, Projects, Schedules, Audit, Options.Create(SyncSettings), Time);
 }

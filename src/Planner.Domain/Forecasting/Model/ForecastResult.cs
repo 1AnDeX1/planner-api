@@ -40,6 +40,10 @@ public sealed record ClusterInfo(int Size, double Similarity, bool Merged);
 /// <param name="AnalogCount">The issues the percentiles are made of (the cluster minus the excluded plus the added); 0 when there was no cluster.</param>
 /// <param name="TextModeUsed">The space the text was compared in; the fallback reason (if any) is added by the caller that chose the model.</param>
 /// <param name="Concepts">The concepts of the new issue, when the model is in the mode <c>claude</c>.</param>
+/// <param name="SampleMinutes">
+/// The times the percentiles were made of (all <see cref="AnalogCount"/> of them, not only the analogs shown), in ascending order; null for a
+/// refusal. Kept with the forecast, because the sum of a sprint plan draws from it (docs/forecasting.md).
+/// </param>
 public sealed record ForecastResult(
     ForecastStatus Status,
     AbstainReason? AbstainReason,
@@ -58,4 +62,5 @@ public sealed record ForecastResult(
     IReadOnlyList<NearestIssue> Nearest,
     string Engine,
     string ModelVersion,
-    double NominalCoverage);
+    double NominalCoverage,
+    IReadOnlyList<int>? SampleMinutes = null);

@@ -37,6 +37,7 @@ public static class AuditVisibility
         AuditActions.MemberRoleChanged,
         AuditActions.MemberRemoved,
         AuditActions.SyncRequested,
+        AuditActions.SyncScheduleChanged,
     ];
 }
 

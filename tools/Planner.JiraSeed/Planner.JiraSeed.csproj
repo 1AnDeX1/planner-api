@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- A developer tool of plan 22: fills a Jira Cloud test project with issues of the demo dataset. Not part of the application. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Planner.Application\Planner.Application.csproj" />
+    <ProjectReference Include="..\..\src\Planner.Domain\Planner.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Planner.Infrastructure.Trackers.Fake\Planner.Infrastructure.Trackers.Fake.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Planner.Infrastructure.Trackers.Jira.Tests" />
+  </ItemGroup>
+
+</Project>

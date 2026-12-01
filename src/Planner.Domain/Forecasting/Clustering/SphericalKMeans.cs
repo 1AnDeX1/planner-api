@@ -35,7 +35,8 @@ public static class SphericalKMeans
         int dimension,
         int k,
         DeterministicRandom random,
-        int maxIterations = DefaultMaxIterations)
+        int maxIterations = DefaultMaxIterations,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(points);
         ArgumentNullException.ThrowIfNull(random);
@@ -45,7 +46,7 @@ public static class SphericalKMeans
         }
 
         var n = points.Count;
-        var centers = SeedCenters(points, dimension, k, random);
+        var centers = SeedCenters(points, dimension, k, random, cancellationToken);
         var assignments = new int[n];
         Array.Fill(assignments, -1);
         var similarities = new double[n];
@@ -54,7 +55,8 @@ public static class SphericalKMeans
 
         for (var iteration = 0; iteration < maxIterations; iteration++)
         {
-            var changed = Assign(points, centers, assignments, similarities);
+            cancellationToken.ThrowIfCancellationRequested();
+            var changed = Assign(points, centers, assignments, similarities, cancellationToken);
             if (!changed)
             {
                 break;
@@ -71,7 +73,8 @@ public static class SphericalKMeans
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static double[][] SeedCenters(IReadOnlyList<SparseVector> points, int dimension, int k, DeterministicRandom random)
+    private static double[][] SeedCenters(
+        IReadOnlyList<SparseVector> points, int dimension, int k, DeterministicRandom random, CancellationToken cancellationToken)
     {
         var array = points as SparseVector[] ?? [.. points];
         var n = array.Length;
@@ -84,10 +87,11 @@ public static class SphericalKMeans
         // What goes in nearest[i] depends on the point i and the seed only, so the numbers are those of a loop; the draws below stay in order.
         void Raise(int seed, bool first)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             array[seed].AddTo(layout);
             if (n >= ParallelFrom)
             {
-                Parallel.For(0, (n + BlockSize - 1) / BlockSize, block =>
+                Parallel.For(0, (n + BlockSize - 1) / BlockSize, new ParallelOptions { CancellationToken = cancellationToken }, block =>
                 {
                     var to = Math.Min(n, (block + 1) * BlockSize);
                     for (var i = block * BlockSize; i < to; i++)
@@ -166,7 +170,8 @@ public static class SphericalKMeans
     // other, each against all the points of the block: a centre stays in the processor's cache while the points go by, instead of every point
     // walking through all the centres. For one point the centres are still compared in the order of their numbers with a strict "larger", and
     // every similarity is the same dot product, so what each point gets is the same as in the plain loop over points.
-    private static bool Assign(IReadOnlyList<SparseVector> points, double[][] centers, int[] assignments, double[] similarities)
+    private static bool Assign(
+        IReadOnlyList<SparseVector> points, double[][] centers, int[] assignments, double[] similarities, CancellationToken cancellationToken)
     {
         var array = points as SparseVector[] ?? [.. points];
         var previous = (int[])assignments.Clone();
@@ -187,6 +192,7 @@ public static class SphericalKMeans
 
             for (var c = 1; c < centers.Length; c++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var center = centers[c];
                 for (var i = from; i < to; i++)
                 {
@@ -202,7 +208,7 @@ public static class SphericalKMeans
 
         if (array.Length >= ParallelFrom)
         {
-            Parallel.For(0, blocks, Block);
+            Parallel.For(0, blocks, new ParallelOptions { CancellationToken = cancellationToken }, Block);
         }
         else
         {

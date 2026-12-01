@@ -38,7 +38,8 @@ public class PredictionTests
     private static ForecastResult AbstainedResult(List<HistoricalIssue> history)
         => Run(RequestFor(Input), history, Parameters with { NMin = 500 });
 
-    private static Dictionary<Guid, ExclusionInfo> NoExclusions() => [];
+    private static UserActions Excluding(Guid issueId, ExclusionReason reason, string? note = null)
+        => new([new UserExclusion(issueId, reason, note)], []);
 
     [Trait("Req", "FR-18")]
     [Fact]
@@ -47,7 +48,7 @@ public class PredictionTests
         var history = History();
         var result = OkResult(history);
 
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 7, AsOf, result, NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 7, AsOf, result, UserActions.None, Now);
 
         prediction.ProjectId.ShouldBe(ProjectId);
         prediction.CreatedByUserId.ShouldBe(Author);
@@ -106,9 +107,9 @@ public class PredictionTests
         var history = History();
         var firstId = OkResult(history).Analogs[0].IssueId;
         var result = OkResult(history, excluded: [firstId]);
-        var exclusions = new Dictionary<Guid, ExclusionInfo> { [firstId] = new(ExclusionReason.Anomaly, "one-off migration") };
+        var actions = Excluding(firstId, ExclusionReason.Anomaly, "one-off migration");
 
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, result, exclusions, Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, result, actions, Now);
 
         var excluded = prediction.Analogs.Single(a => a.AnalogIssueId == firstId);
         excluded.ExcludedByUser.ShouldBeTrue();
@@ -122,7 +123,7 @@ public class PredictionTests
     {
         var result = AbstainedResult(History());
 
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, result, NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, result, UserActions.None, Now);
 
         prediction.Status.ShouldBe(ForecastStatus.Abstained);
         prediction.AbstainReason.ShouldBe(AbstainReason.TooFewIssues);
@@ -147,7 +148,7 @@ public class PredictionTests
     [Fact]
     public void Create_ParameterSnapshot_IsTheParametersGivenNotAReference()
     {
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()), NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()), UserActions.None, Now);
 
         // The stored hash is the hash of the stored parameters, which is what makes the record reproducible.
         prediction.Parameters.Hash().ShouldBe(prediction.ParamsHash);
@@ -159,41 +160,41 @@ public class PredictionTests
     [InlineData(-5)]
     public void Create_NonPositiveEstimate_Throws(int estimate)
         => Should.Throw<DomainException>(() => Prediction.Create(
-            ProjectId, Author, Input with { UserEstimateMinutes = estimate }, Parameters, 1, AsOf, OkResult(History()), NoExclusions(), Now));
+            ProjectId, Author, Input with { UserEstimateMinutes = estimate }, Parameters, 1, AsOf, OkResult(History()), UserActions.None, Now));
 
     [Fact]
     public void Create_BlankTitle_Throws()
         => Should.Throw<DomainException>(() => Prediction.Create(
-            ProjectId, Author, Input with { Title = "  " }, Parameters, 1, AsOf, OkResult(History()), NoExclusions(), Now));
+            ProjectId, Author, Input with { Title = "  " }, Parameters, 1, AsOf, OkResult(History()), UserActions.None, Now));
 
     [Fact]
     public void Create_EmptyIds_Throw()
     {
         var result = OkResult(History());
 
-        Should.Throw<DomainException>(() => Prediction.Create(Guid.Empty, Author, Input, Parameters, 1, AsOf, result, NoExclusions(), Now));
-        Should.Throw<DomainException>(() => Prediction.Create(ProjectId, Guid.Empty, Input, Parameters, 1, AsOf, result, NoExclusions(), Now));
+        Should.Throw<DomainException>(() => Prediction.Create(Guid.Empty, Author, Input, Parameters, 1, AsOf, result, UserActions.None, Now));
+        Should.Throw<DomainException>(() => Prediction.Create(ProjectId, Guid.Empty, Input, Parameters, 1, AsOf, result, UserActions.None, Now));
     }
 
     [Fact]
     public void Create_OkWithoutMedian_Throws()
         => Should.Throw<DomainException>(() => Prediction.Create(
-            ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()) with { P50Minutes = null }, NoExclusions(), Now));
+            ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()) with { P50Minutes = null }, UserActions.None, Now));
 
     [Fact]
     public void Create_AbstainedWithMedian_Throws()
         => Should.Throw<DomainException>(() => Prediction.Create(
-            ProjectId, Author, Input, Parameters, 1, AsOf, AbstainedResult(History()) with { P50Minutes = 100, P15Minutes = 90, P85Minutes = 110 }, NoExclusions(), Now));
+            ProjectId, Author, Input, Parameters, 1, AsOf, AbstainedResult(History()) with { P50Minutes = 100, P15Minutes = 90, P85Minutes = 110 }, UserActions.None, Now));
 
     [Fact]
     public void Create_AbstainedWithoutReason_Throws()
         => Should.Throw<DomainException>(() => Prediction.Create(
-            ProjectId, Author, Input, Parameters, 1, AsOf, AbstainedResult(History()) with { AbstainReason = null }, NoExclusions(), Now));
+            ProjectId, Author, Input, Parameters, 1, AsOf, AbstainedResult(History()) with { AbstainReason = null }, UserActions.None, Now));
 
     [Fact]
     public void Create_OkWithAReason_Throws()
         => Should.Throw<DomainException>(() => Prediction.Create(
-            ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()) with { AbstainReason = AbstainReason.NoHistory }, NoExclusions(), Now));
+            ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()) with { AbstainReason = AbstainReason.NoHistory }, UserActions.None, Now));
 
     [Fact]
     public void Create_DecreasingPercentiles_Throw()
@@ -201,9 +202,9 @@ public class PredictionTests
         var result = OkResult(History());
 
         Should.Throw<DomainException>(() => Prediction.Create(
-            ProjectId, Author, Input, Parameters, 1, AsOf, result with { P15Minutes = result.P50Minutes + 1 }, NoExclusions(), Now));
+            ProjectId, Author, Input, Parameters, 1, AsOf, result with { P15Minutes = result.P50Minutes + 1 }, UserActions.None, Now));
         Should.Throw<DomainException>(() => Prediction.Create(
-            ProjectId, Author, Input, Parameters, 1, AsOf, result with { P85Minutes = result.P50Minutes - 1 }, NoExclusions(), Now));
+            ProjectId, Author, Input, Parameters, 1, AsOf, result with { P85Minutes = result.P50Minutes - 1 }, UserActions.None, Now));
     }
 
     [Theory]
@@ -213,14 +214,14 @@ public class PredictionTests
     public void Create_RiskProbabilityOutsideZeroToOne_Throws(double probability)
         => Should.Throw<DomainException>(() => Prediction.Create(
             ProjectId, Author, Input, Parameters, 1, AsOf,
-            OkResult(History()) with { Risk = new RiskAssessment(probability, RiskLevel.High) }, NoExclusions(), Now));
+            OkResult(History()) with { Risk = new RiskAssessment(probability, RiskLevel.High) }, UserActions.None, Now));
 
     [Fact]
     public void Recalculate_RaisesTheRevision_KeepsThePreviousNumbers_AndSwapsTheAnalogs()
     {
         var history = History();
         var first = OkResult(history);
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, first, NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, first, UserActions.None, Now);
         var excludedId = first.Analogs[0].IssueId;
         var second = OkResult(history, excluded: [excludedId], estimate: 240);
         var later = Now.AddMinutes(5);
@@ -229,7 +230,7 @@ public class PredictionTests
             prediction.ToInput() with { UserEstimateMinutes = 240 },
             indexVersion: 2,
             second,
-            new Dictionary<Guid, ExclusionInfo> { [excludedId] = new(ExclusionReason.TooOld, null) },
+            Excluding(excludedId, ExclusionReason.TooOld),
             later);
 
         prediction.Revision.ShouldBe(2);
@@ -257,9 +258,9 @@ public class PredictionTests
     public void Recalculate_NeverChangesTheMomentOfTheForecastNorTheParameters()
     {
         var history = History();
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), UserActions.None, Now);
 
-        prediction.Recalculate(prediction.ToInput(), 5, OkResult(history), NoExclusions(), Now.AddHours(1));
+        prediction.Recalculate(prediction.ToInput(), 5, OkResult(history), UserActions.None, Now.AddHours(1));
 
         prediction.AsOf.ShouldBe(AsOf);
         prediction.Parameters.ShouldBe(Parameters);
@@ -272,10 +273,10 @@ public class PredictionTests
     public void Recalculate_ChangedDescription_Throws()
     {
         var history = History();
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), UserActions.None, Now);
 
-        Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput() with { Title = "Another" }, 2, OkResult(history), NoExclusions(), Now));
-        Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput() with { Labels = ["other"] }, 2, OkResult(history), NoExclusions(), Now));
+        Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput() with { Title = "Another" }, 2, OkResult(history), UserActions.None, Now));
+        Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput() with { Labels = ["other"] }, 2, OkResult(history), UserActions.None, Now));
         prediction.Revision.ShouldBe(1);
     }
 
@@ -283,13 +284,13 @@ public class PredictionTests
     public void Recalculate_NoEstimate_ClearsTheEstimateAndTheRisk()
     {
         var history = History();
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), UserActions.None, Now);
 
         prediction.Recalculate(
             prediction.ToInput() with { UserEstimateMinutes = null },
             2,
             Run(Request("story", ["export"], ["excel"], ["export", "report"]), history, Parameters),
-            NoExclusions(),
+            UserActions.None,
             Now);
 
         prediction.UserEstimateMinutes.ShouldBeNull();
@@ -302,9 +303,9 @@ public class PredictionTests
     public void Recalculate_ToARefusal_ReplacesTheAnalogsByTheNearestIssues()
     {
         var history = History();
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), UserActions.None, Now);
 
-        prediction.Recalculate(prediction.ToInput(), 2, AbstainedResult(history), NoExclusions(), Now);
+        prediction.Recalculate(prediction.ToInput(), 2, AbstainedResult(history), UserActions.None, Now);
 
         prediction.Status.ShouldBe(ForecastStatus.Abstained);
         prediction.P50Minutes.ShouldBeNull();
@@ -316,9 +317,9 @@ public class PredictionTests
     public void Recalculate_FromARefusal_RemembersThatThereWereNoNumbers()
     {
         var history = History();
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, AbstainedResult(history), NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, AbstainedResult(history), UserActions.None, Now);
 
-        prediction.Recalculate(prediction.ToInput(), 2, OkResult(history), NoExclusions(), Now);
+        prediction.Recalculate(prediction.ToInput(), 2, OkResult(history), UserActions.None, Now);
 
         prediction.PreviousResult!.P50Minutes.ShouldBeNull();
         prediction.PreviousResult.RiskLevel.ShouldBeNull();
@@ -330,20 +331,97 @@ public class PredictionTests
     public void Recalculate_InvalidResult_ChangesNothing()
     {
         var history = History();
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), UserActions.None, Now);
         var p50 = prediction.P50Minutes;
 
-        Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput(), 2, OkResult(history) with { P50Minutes = null }, NoExclusions(), Now));
+        Should.Throw<DomainException>(() => prediction.Recalculate(prediction.ToInput(), 2, OkResult(history) with { P50Minutes = null }, UserActions.None, Now));
 
         prediction.Revision.ShouldBe(1);
         prediction.P50Minutes.ShouldBe(p50);
         prediction.PreviousResult.ShouldBeNull();
     }
 
+    // ---- the actions of the author are state of the forecast (plan 17a) -------------------------------------------------
+
+    [Fact]
+    public void Create_WithoutActions_HasNone()
+    {
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()), UserActions.None, Now);
+
+        prediction.UserActions.Excluded.ShouldBeEmpty();
+        prediction.UserActions.Forced.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Recalculate_ToARefusal_KeepsTheActions_AlthoughNoRowHoldsThem()
+    {
+        var history = History();
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), UserActions.None, Now);
+        var actions = new UserActions([new UserExclusion(history[0].Id, ExclusionReason.Other, "mine")], [history[1].Id]);
+
+        prediction.Recalculate(prediction.ToInput(), 2, AbstainedResult(history), actions, Now);
+
+        prediction.UserActions.ShouldBe(actions);
+        prediction.Analogs.ShouldAllBe(a => a.Kind == AnalogKind.Nearest && !a.ExcludedByUser && !a.AddedManually);
+    }
+
+    [Fact]
+    public void Recalculate_InvalidResult_KeepsTheStoredActions()
+    {
+        var history = History();
+        var actions = Excluding(history[0].Id, ExclusionReason.Anomaly);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(history), actions, Now);
+
+        Should.Throw<DomainException>(
+            () => prediction.Recalculate(prediction.ToInput(), 2, OkResult(history) with { P50Minutes = null }, UserActions.None, Now));
+
+        prediction.UserActions.ShouldBe(actions);
+    }
+
+    [Fact]
+    public void UserActions_AreEqualByValue_TheListsKeptApart()
+    {
+        var id = Guid.CreateVersion7();
+        var other = Guid.CreateVersion7();
+        var actions = new UserActions([new UserExclusion(id, ExclusionReason.TooOld, "n")], [other]);
+
+        actions.ShouldBe(new UserActions([new UserExclusion(id, ExclusionReason.TooOld, "n")], [other]));
+        actions.GetHashCode().ShouldBe(new UserActions([new UserExclusion(id, ExclusionReason.TooOld, "n")], [other]).GetHashCode());
+        actions.ShouldNotBe(new UserActions([new UserExclusion(id, ExclusionReason.TooOld, "another")], [other]));
+        actions.ShouldNotBe(new UserActions([new UserExclusion(id, null, "n")], [other]));
+        actions.ShouldNotBe(new UserActions([], [id, other]));
+        new UserActions([], []).ShouldBe(UserActions.None);
+    }
+
+    [Fact]
+    public void UserActions_AnIssueTwiceInOneList_Throws_ButMayBeInBoth()
+    {
+        var id = Guid.CreateVersion7();
+
+        Should.Throw<DomainException>(() => new UserActions([new UserExclusion(id, null, null), new UserExclusion(id, null, "again")], []));
+        Should.Throw<DomainException>(() => new UserActions([], [id, id]));
+        new UserActions([new UserExclusion(id, null, null)], [id]).Forced.ShouldBe([id]);
+    }
+
+    [Theory]
+    [InlineData(null, "stored", "stored")]
+    [InlineData(null, null, null)]
+    [InlineData("new", "stored", "new")]
+    [InlineData("new", null, "new")]
+    [InlineData("", "stored", null)]
+    [InlineData("", null, null)]
+    [InlineData(" ", "stored", " ")]
+    public void UserExclusion_NoteAfter_KeepsReplacesOrRemovesTheStoredNote(string? sent, string? stored, string? expected)
+        => UserExclusion.NoteAfter(sent, stored).ShouldBe(expected);
+
+    [Fact]
+    public void UserExclusion_AsText_NeverShowsTheNote()
+        => new UserExclusion(Guid.CreateVersion7(), ExclusionReason.Other, "a private note").ToString().ShouldNotContain("private");
+
     [Fact]
     public void ToInput_ReturnsTheStoredInput()
     {
-        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()), NoExclusions(), Now);
+        var prediction = Prediction.Create(ProjectId, Author, Input, Parameters, 1, AsOf, OkResult(History()), UserActions.None, Now);
 
         prediction.ToInput().ShouldBe(Input, new PredictionInputComparer());
     }

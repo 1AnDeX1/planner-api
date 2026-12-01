@@ -22,6 +22,12 @@ public interface IImportQueries
     /// <summary>The story points of the snapshots of the completed issues that have them; the input of the first complexity mapping.</summary>
     Task<IReadOnlyList<decimal>> ListStoryPointsForComplexityAsync(Guid projectId, CancellationToken ct);
 
+    /// <summary>
+    /// Usable issues (eligible, not deleted in the tracker) that have no final features of <paramref name="featureVersion"/> (plan 20):
+    /// those of a database written before plan 20, or built by an older algorithm.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ListIssuesWithoutFinalFeaturesAsync(Guid projectId, int featureVersion, int take, CancellationToken ct);
+
     /// <summary>Eligible and not eligible issues among the stored ones that are not deleted in the tracker.</summary>
     Task<EligibilityCounts> CountEligibilityAsync(Guid projectId, CancellationToken ct);
 }

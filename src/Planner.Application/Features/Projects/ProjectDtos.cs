@@ -66,7 +66,7 @@ public record ForecastParametersDto(
 /// What can be done with the project. <c>SupportsIssueCreation</c>: the owner of the project's connection has allowed the creation of
 /// issues and the tracker can do it (plan 15).
 /// </summary>
-public sealed record CapabilitiesDto(bool SupportsSprints, bool SupportsLinks, bool SupportsIssueCreation)
+public sealed record CapabilitiesDto(bool SupportsSprints, bool SupportsLinks, bool SupportsIssueCreation, bool SupportsBacklog = false)
 {
     public static CapabilitiesDto None { get; } = new(false, false, false);
 }

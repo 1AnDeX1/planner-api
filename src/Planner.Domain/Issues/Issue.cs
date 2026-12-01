@@ -96,6 +96,16 @@ public sealed class Issue : AggregateRoot
     /// <summary>The snapshot of the issue at creation; null until it is built.</summary>
     public IssueFeatures? Features { get; private set; }
 
+    /// <summary>
+    /// The features of the issue as it is now in the tracker (variant <c>final</c>, plan 20); rebuilt from the current fields every time the
+    /// issue is created or takes over a new state. Null for an issue loaded from a database written before plan 20 until it is rebuilt
+    /// (<see cref="RebuildFinalFeatures"/>).
+    /// </summary>
+    public IssueFeatures? FinalFeatures { get; private set; }
+
+    /// <summary>Whether <see cref="FinalFeatures"/> exist and were built by the current algorithm.</summary>
+    public bool HasCurrentFinalFeatures => FinalFeatures?.FeatureVersion == IssueFeatures.CurrentVersion;
+
     /// <summary>A new issue, with its target time and eligibility derived from what the tracker reports.</summary>
     public static Issue Create(Guid projectId, IssueCurrentState state, EligibilitySettings settings, DateTimeOffset now)
     {
@@ -132,6 +142,21 @@ public sealed class Issue : AggregateRoot
 
         // The concepts belong to the text: they stay while the summary and the description do.
         Features = features.CarryConceptsFrom(Features);
+    }
+
+    /// <summary>
+    /// Builds <see cref="FinalFeatures"/> again from the current fields of the issue (never from the tracker). The concepts stay when the text
+    /// did not change; otherwise those of the snapshot at creation are taken when it has the same text (no new request to the service).
+    /// </summary>
+    public void RebuildFinalFeatures(DateTimeOffset now)
+    {
+        var final = IssueFeaturesBuilder.BuildFinal(IssueType, Components, Labels, Summary, Description, now).CarryConceptsFrom(FinalFeatures);
+        if (final.ConceptsVersion is null && Features is not null)
+        {
+            final = final.CarryConceptsFrom(Features);
+        }
+
+        FinalFeatures = final;
     }
 
     /// <summary>Recomputes the complexity of the snapshot from its stored story points; an issue without a snapshot is left alone.</summary>
@@ -181,6 +206,9 @@ public sealed class Issue : AggregateRoot
         LastSyncedAt = now.ToUniversalTime();
 
         Reevaluate(settings);
+
+        // The final variant follows every new state of the issue; the snapshot at creation does not (plan 20).
+        RebuildFinalFeatures(now);
     }
 
     // The target time and the eligibility are a pure function of the stored fields; nothing else decides them.

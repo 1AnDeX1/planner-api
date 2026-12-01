@@ -66,6 +66,8 @@ public class ProjectAdministrationTests
         };
     }
 
+    [Trait("UC", "UC-08")]
+    [Trait("UC", "UC-09")]
     [Theory]
     [MemberData(nameof(Functions))]
     public async Task EveryFunction_Developer_IsForbiddenAndChangesNothing(string function)
@@ -86,6 +88,8 @@ public class ProjectAdministrationTests
         project.IndexVersion.ShouldBe(versions);
     }
 
+    [Trait("UC", "UC-08")]
+    [Trait("UC", "UC-09")]
     [Theory]
     [MemberData(nameof(Functions))]
     public async Task EveryFunction_Stranger_GetsNotFound(string function)
@@ -102,6 +106,8 @@ public class ProjectAdministrationTests
         world.Identity.EmailLookups.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-08")]
+    [Trait("UC", "UC-09")]
     [Theory]
     [MemberData(nameof(Functions))]
     public async Task EveryFunction_UnknownProject_LooksLikeAStranger(string function)
@@ -117,6 +123,7 @@ public class ProjectAdministrationTests
 
     // ---- 3. members
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task ListMembers_TeamLeadsFirstThenByName_WithOneIdentityQuery()
     {
@@ -135,6 +142,7 @@ public class ProjectAdministrationTests
         world.Identity.ListByIdsCalls.ShouldBe(1);
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task AddMember_NormalizesTheEmail_AddsTheUserAndAuditsWithoutTheAddress()
     {
@@ -162,6 +170,7 @@ public class ProjectAdministrationTests
         Serialize(record).ToLowerInvariant().ShouldNotContain("dan@example.com");
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task AddMember_AsTeamLead_IsAccepted()
     {
@@ -174,6 +183,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.Single().Details!["role"].ShouldBe("teamLead");
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task AddMember_UnknownAddress_IsUserNotFound()
     {
@@ -187,6 +197,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task AddMember_InactiveUser_IsUserNotFound()
     {
@@ -199,6 +210,7 @@ public class ProjectAdministrationTests
         project.Members.Count.ShouldBe(1);
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task AddMember_AlreadyAMember_IsAConflict()
     {
@@ -213,6 +225,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-08")]
     [Theory]
     [InlineData(null, "developer", "email", "required")]
     [InlineData("", "developer", "email", "required")]
@@ -226,6 +239,7 @@ public class ProjectAdministrationTests
     public void AddMember_Validation_ReportsCodes(string? email, string? role, string field, string code)
         => ValidationCodes(new AddMemberValidator(), new AddMemberCommand(Guid.NewGuid(), email, role), field).ShouldBe([code]);
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public void AddMember_Validation_TooLongEmail_IsReported()
     {
@@ -234,10 +248,12 @@ public class ProjectAdministrationTests
         ValidationCodes(new AddMemberValidator(), new AddMemberCommand(Guid.NewGuid(), email, "developer"), "email").ShouldBe(["too_long"]);
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public void AddMember_Validation_ValidInput_HasNoErrors()
         => new AddMemberValidator().Validate(new AddMemberCommand(Guid.NewGuid(), " Dan@Example.com ", "teamLead")).IsValid.ShouldBeTrue();
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task ChangeMemberRole_Promote_ChangesTheRoleAndAudits()
     {
@@ -255,6 +271,7 @@ public class ProjectAdministrationTests
         record.Details!.ShouldBe(new Dictionary<string, object?> { ["from"] = "developer", ["to"] = "teamLead" });
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task ChangeMemberRole_SameRole_IsSuccessWithoutAudit()
     {
@@ -268,6 +285,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task ChangeMemberRole_NotAMember_IsNotFound()
     {
@@ -279,6 +297,7 @@ public class ProjectAdministrationTests
         result.Error.Type.ShouldBe(ErrorType.NotFound);
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task ChangeMemberRole_LoweringTheLastTeamLead_IsAConflict()
     {
@@ -293,6 +312,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task ChangeMemberRole_LoweringATeamLeadWhenAnotherStays_Succeeds()
     {
@@ -307,6 +327,7 @@ public class ProjectAdministrationTests
         project.Members.Count(member => member.Role == ProjectRole.TeamLead).ShouldBe(2);
     }
 
+    [Trait("UC", "UC-08")]
     [Theory]
     [InlineData(null, "required")]
     [InlineData("", "required")]
@@ -315,6 +336,7 @@ public class ProjectAdministrationTests
     public void ChangeMemberRole_Validation_ReportsCodes(string? role, string code)
         => ValidationCodes(new ChangeMemberRoleValidator(), new ChangeMemberRoleCommand(Guid.NewGuid(), Guid.NewGuid(), role), "role").ShouldBe([code]);
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task RemoveMember_Developer_RemovesAndAudits_KeepsTheRest()
     {
@@ -331,6 +353,7 @@ public class ProjectAdministrationTests
         record.Details!.ShouldBe(new Dictionary<string, object?> { ["role"] = "developer" });
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task RemoveMember_NotAMember_IsNotFound()
     {
@@ -342,6 +365,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task RemoveMember_TheLastTeamLead_IsAConflict()
     {
@@ -356,6 +380,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-08")]
     [Fact]
     public async Task RemoveMember_ATeamLeadRemovingThemselves_WorksWhenAnotherTeamLeadStays()
     {
@@ -371,6 +396,7 @@ public class ProjectAdministrationTests
 
     // ---- 5. forecast parameters
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task UpdateForecastParameters_PartialBody_ChangesOnlyThoseKeys()
     {
@@ -389,6 +415,7 @@ public class ProjectAdministrationTests
         result.Value.WMax.ShouldBe(before.WMax);
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task UpdateForecastParameters_Audit_ListsOnlyTheKeysThatReallyChanged()
     {
@@ -403,6 +430,7 @@ public class ProjectAdministrationTests
         Serialize(record.Details).ShouldBe("""{"changes":[{"key":"nCl","from":10,"to":12}]}""");
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task UpdateForecastParameters_TheTextMode_IsAuditedAsItsName()
     {
@@ -414,6 +442,7 @@ public class ProjectAdministrationTests
         Serialize(world.Audit.Records.Single().Details).ShouldBe("""{"changes":[{"key":"textMode","from":"words","to":"claude"}]}""");
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task UpdateForecastParameters_TheWeights_AreChangedTogether()
     {
@@ -428,6 +457,7 @@ public class ProjectAdministrationTests
             """{"changes":[{"key":"alphaText","from":0.6,"to":1},{"key":"alphaLabels","from":0.2,"to":0},{"key":"alphaArea","from":0.2,"to":0}]}""");
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task UpdateForecastParameters_UnknownKey_IsReported_AndNothingIsApplied()
     {
@@ -443,6 +473,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-09")]
     [Theory]
     [InlineData("""{"nCl":"5"}""", "nCl", "invalid")]
     [InlineData("""{"nCl":5.5}""", "nCl", "invalid")]
@@ -466,6 +497,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-09")]
     [Theory]
     [InlineData("""{"nMin":501}""", "nMin", "out_of_range")]
     [InlineData("""{"nCl":3}""", "nCl", "out_of_range")]
@@ -486,6 +518,7 @@ public class ProjectAdministrationTests
         project.ForecastParameters.ShouldBe(ForecastParameters.Default);
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task UpdateForecastParameters_AllProblemsComeTogether()
     {
@@ -507,6 +540,7 @@ public class ProjectAdministrationTests
         ]);
     }
 
+    [Trait("UC", "UC-09")]
     [Theory]
     [InlineData("{}")]
     [InlineData("""{"nCl":10}""")]
@@ -525,6 +559,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task UpdateForecastParameters_NoBody_IsAnEmptyPatch()
     {
@@ -536,6 +571,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task UpdateForecastParameters_ThePrivacyThreshold_IsStoredToo()
     {
@@ -552,6 +588,7 @@ public class ProjectAdministrationTests
 
     // ---- 6. the journal
 
+    [Trait("UC", "UC-09")]
     [Theory]
     [InlineData("prediction.created")]
     [InlineData("prediction.recalculated")]
@@ -562,6 +599,7 @@ public class ProjectAdministrationTests
     public void ListAuditEntries_Validation_ActionOutsideTheWhiteList_IsInvalid(string action)
         => ValidationCodes(new ListAuditEntriesValidator(), new ListAuditEntriesQuery(Guid.NewGuid(), 1, 20, action, null, null), "action").ShouldBe(["invalid"]);
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public void ListAuditEntries_Validation_EveryVisibleActionIsAccepted_AndPagingIsChecked()
     {
@@ -576,19 +614,21 @@ public class ProjectAdministrationTests
         ValidationCodes(validator, new ListAuditEntriesQuery(Guid.NewGuid(), 1, 101, null, null, null), "pageSize").ShouldBe(["out_of_range"]);
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public void AuditVisibility_IsExactlyTheAdministrativeActions_AndHidesEverythingPrivate()
     {
         AuditVisibility.ProjectActions.ShouldBe(
             [
                 "project.created", "project.deleted", "complexity_mapping.changed",
-                "parameters.changed", "member.added", "member.role_changed", "member.removed", "sync.requested",
+                "parameters.changed", "member.added", "member.role_changed", "member.removed", "sync.requested", "sync.schedule_changed",
             ],
             ignoreOrder: true);
         AuditVisibility.ProjectActions.ShouldAllBe(action => AuditActions.All.Contains(action));
         AuditVisibility.ProjectActions.ShouldNotContain(action => action.StartsWith("prediction.") || action.StartsWith("analog.") || action.StartsWith("tracker_link."));
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task ListAuditEntries_NeverReturnsPredictionAnalogOrTrackerLinkEntries_EvenIfTheyAreStored()
     {
@@ -607,6 +647,7 @@ public class ProjectAdministrationTests
         result.Value.Items.ShouldNotContain(entry => entry.Action.StartsWith("prediction.") || entry.Action.StartsWith("analog.") || entry.Action.StartsWith("tracker_link."));
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task ListAuditEntries_PassesTheFiltersAndPaging()
     {
@@ -631,6 +672,7 @@ public class ProjectAdministrationTests
 
     // ---- 7. deleting the project
 
+    [Trait("UC", "UC-09")]
     [Theory]
     [InlineData("DEMO")]
     [InlineData("demo")]
@@ -646,6 +688,7 @@ public class ProjectAdministrationTests
         world.Projects.DeletedWithData.ShouldBe([project.Id]);
     }
 
+    [Trait("UC", "UC-09")]
     [Theory]
     [InlineData("OTHER")]
     [InlineData("DEM")]
@@ -662,12 +705,14 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-09")]
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     public void DeleteProject_Validation_MissingKey_IsRequired(string? confirmKey)
         => ValidationCodes(new DeleteProjectValidator(), new DeleteProjectCommand(Guid.NewGuid(), confirmKey), "confirmKey").ShouldBe(["required"]);
 
+    [Trait("UC", "UC-09")]
     [Theory]
     [InlineData(SyncStatus.Queued)]
     [InlineData(SyncStatus.Running)]
@@ -690,6 +735,7 @@ public class ProjectAdministrationTests
         world.Audit.Records.ShouldBeEmpty();
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task DeleteProject_ARunThatDiedLongAgo_DoesNotBlock()
     {
@@ -703,6 +749,7 @@ public class ProjectAdministrationTests
         world.Projects.DeletedWithData.ShouldBe([project.Id]);
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task DeleteProject_FinishedRuns_DoNotBlock()
     {
@@ -717,6 +764,7 @@ public class ProjectAdministrationTests
         result.IsSuccess.ShouldBeTrue();
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task DeleteProject_DeletesFirstThenAudits_InTheSameUnitOfWork()
     {
@@ -739,6 +787,7 @@ public class ProjectAdministrationTests
         Serialize(record.Details).ShouldBe("""{"externalKey":"DEMO","issueCount":715}""");
     }
 
+    [Trait("UC", "UC-09")]
     [Fact]
     public async Task DeleteProject_ADeveloperWhoKnowsTheKey_IsStillForbidden()
     {

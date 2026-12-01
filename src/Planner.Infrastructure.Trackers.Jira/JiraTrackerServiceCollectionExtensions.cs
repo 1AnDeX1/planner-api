@@ -45,6 +45,8 @@ public static class JiraTrackerServiceCollectionExtensions
         services.TryAddSingleton<JiraSiteCache>();
         services.TryAddSingleton<JiraHttpClient>();
         services.TryAddSingleton<JiraIssueReader>();
+        services.TryAddSingleton<JiraBacklogCache>();
+        services.TryAddSingleton<JiraBacklogReader>();
 
         var client = services.AddHttpClient(JiraHttpClient.ClientName)
             // Our own, short log line instead of the one of the factory, which prints the whole address with its query.

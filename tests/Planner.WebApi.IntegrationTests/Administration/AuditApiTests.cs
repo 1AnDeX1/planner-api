@@ -9,6 +9,7 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary>Plan 09, test 11: the journal of administrative actions, and what it never shows.</summary>
 [Collection(AdminTestGroup.Name)]
+[Trait("UC", "UC-09")]
 public class AuditApiTests
 {
     private readonly AdminFixture _fixture;

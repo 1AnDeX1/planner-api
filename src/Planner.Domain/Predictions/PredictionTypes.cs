@@ -26,6 +26,9 @@ public enum LinkSource
 
     /// <summary>Planner created the issue in the tracker from the forecast (plan 15).</summary>
     Created,
+
+    /// <summary>The forecast was made from an open issue of the tracker and linked to it at once (plan 17).</summary>
+    Backlog,
 }
 
 /// <summary>What the user described. Components and labels are normalized (<see cref="Issues.FeatureNormalizer"/>) and sorted.</summary>
@@ -36,9 +39,6 @@ public sealed record PredictionInput(
     IReadOnlyList<string> Components,
     IReadOnlyList<string> Labels,
     int? UserEstimateMinutes);
-
-/// <summary>Why and, if the user wrote it, a note about an exclusion. The note is private to the author and never reaches the audit log.</summary>
-public sealed record ExclusionInfo(ExclusionReason? Reason, string? Note);
 
 /// <summary>The numbers of the revision that a recalculation replaced, for "was → now" (docs/DATABASE.md, 4.11, <c>previous_result</c>).</summary>
 public sealed record PreviousResult(

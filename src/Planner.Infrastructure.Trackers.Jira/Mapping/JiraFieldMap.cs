@@ -95,34 +95,19 @@ internal static class JiraFieldMap
             ? storyPoints?.Id ?? TrackerFields.StoryPoints
             : SystemFields.First(field => field.Kind == kind).CanonicalId;
 
-    /// <summary>The <c>fieldIds</c> of <c>changelog/bulkfetch</c>: the six system fields (no status, priority or resolution: Planner does not follow them) and, when the site has one, Story Points (10 at most).</summary>
-    public static IReadOnlyList<string> ChangelogFieldIds(StoryPointsField? storyPoints)
-    {
-        List<string> ids = [.. SystemFields.Select(field => field.CanonicalId)];
-        if (storyPoints is not null)
-        {
-            ids.Add(storyPoints.Id);
-        }
-
-        return ids;
-    }
+    /// <summary>The <c>fieldIds</c> of <c>changelog/bulkfetch</c>: the six system fields (no status, priority or resolution: Planner does not follow them) and the Story Points fields of the site (two at most, so 10 is never passed).</summary>
+    public static IReadOnlyList<string> ChangelogFieldIds(IReadOnlyList<StoryPointsField> storyPoints)
+        => [.. SystemFields.Select(field => field.CanonicalId), .. storyPoints.Select(field => field.Id)];
 
     /// <summary>
     /// The <c>fields</c> of <c>issue/bulkfetch</c>. The times are the logged time and the estimate (<c>timespent</c>, <c>timeoriginalestimate</c>: totals of the issue, never the worklog records or their authors: <c>worklog</c> and the <c>aggregate*</c> fields are not asked for) and the completion dates (<c>resolutiondate</c>, <c>statuscategorychangedate</c>). Of the people fields only <c>assignee</c> is asked for, and only its <c>accountId</c> is read
     /// (the assignee since creation of an issue that was never reassigned, which Jira does not log); <c>creator</c> and <c>reporter</c> are left out.
     /// </summary>
-    public static IReadOnlyList<string> IssueFields(StoryPointsField? storyPoints)
-    {
-        List<string> fields =
+    public static IReadOnlyList<string> IssueFields(IReadOnlyList<StoryPointsField> storyPoints)
+        =>
         [
             "summary", "description", "issuetype", "priority", "components", "labels", "parent", "status", "resolution", "resolutiondate", "statuscategorychangedate",
             "created", "updated", "timeoriginalestimate", "timespent", "assignee",
+            .. storyPoints.Select(field => field.Id),
         ];
-        if (storyPoints is not null)
-        {
-            fields.Add(storyPoints.Id);
-        }
-
-        return fields;
-    }
 }

@@ -20,6 +20,7 @@ internal sealed class AuditRow
 /// log are searched for what must not be there: accounts, names of people, e-mail addresses, the text of a forecast.
 /// </summary>
 [Collection(FeedbackTestGroup.Name)]
+[Trait("UC", "UC-05")]
 public class FeedbackPrivacyTests
 {
     private const string PrivateTitle = "Zebra-Private export of the quokka archive";

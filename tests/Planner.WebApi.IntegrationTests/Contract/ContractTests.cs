@@ -77,14 +77,16 @@ public partial class OpenApiCompletenessTests
     [
         "getForecastParameters", "updateForecastParameters", "deleteProject",
         "startSync", "listSyncRuns", "getDataQuality", "listMembers", "addMember", "changeMemberRole", "removeMember", "listAuditEntries",
-        "getEstimationAnalytics", "listProjectTrackerLinks", "revokeTrackerLink",
+        "getEstimationAnalytics", "listProjectTrackerLinks", "revokeTrackerLink", "getSyncSchedule", "updateSyncSchedule",
+        "getDataCoverageAnalytics", "getSystemVsHumanAnalytics",
     ];
 
     private static readonly string[] OperationsWithExamples =
     [
         "login", "createConnection", "createProject", "createForecast", "recalculateForecast", "getDataQuality", "addMember",
         "getForecastParameters", "updateForecastParameters", "getForecastInputOptions",
-        "updateConnectionSettings", "createForecastTrackerIssue",
+        "updateConnectionSettings", "createForecastTrackerIssue", "createSprintPlan", "previewSprintPlan",
+        "getBacklog", "createForecastFromBacklog", "createForecastsFromBacklog",
     ];
 
     private static async Task<(JsonObject Document, IReadOnlyList<OpenApiContract.Operation> Operations)> LoadAsync()
@@ -163,12 +165,12 @@ public partial class OpenApiCompletenessTests
         var (_, operations) = await LoadAsync();
         var byId = operations.ToDictionary(operation => operation.Id);
 
-        foreach (var id in new[] { "register", "login", "refreshSession", "logout", "createForecast", "recalculateForecast", "linkForecast", "createForecastTrackerIssue", "searchIssues", "searchTrackerPersons", "startSync", "addMember" })
+        foreach (var id in new[] { "register", "login", "refreshSession", "logout", "createForecast", "recalculateForecast", "linkForecast", "createForecastTrackerIssue", "searchIssues", "searchTrackerPersons", "startSync", "addMember", "previewSprintPlan", "getBacklog", "createForecastFromBacklog", "createForecastsFromBacklog" })
         {
             byId[id].Has("429").ShouldBeTrue($"{id} is rate limited and does not say so");
         }
 
-        foreach (var id in new[] { "createForecast", "recalculateForecast", "createForecastTrackerIssue" })
+        foreach (var id in new[] { "createForecast", "recalculateForecast", "createForecastTrackerIssue", "createSprintPlan", "updateSprintPlan", "previewSprintPlan", "createForecastFromBacklog", "createForecastsFromBacklog" })
         {
             byId[id].Has("413").ShouldBeTrue($"{id} has a lower limit on the body and does not say so");
         }

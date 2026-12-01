@@ -9,6 +9,7 @@ namespace Planner.Infrastructure.IntegrationTests;
 
 /// <summary>The forecast aggregate through EF: what is stored is what is read back, a recalculation swaps the analogs, a race is detected.</summary>
 [Collection(PostgresCollectionDefinition.Name)]
+[Trait("UC", "UC-02")]
 public class PredictionPersistenceTests : IDisposable
 {
     private readonly PostgresFixture _postgres;
@@ -39,8 +40,9 @@ public class PredictionPersistenceTests : IDisposable
         var world = await PredictionWorld.CreateAsync(_postgres, issueCount: 14);
         var excludedId = world.Run().Analogs[0].IssueId;
         var result = world.Run(excluded: [excludedId]);
-        var exclusions = new Dictionary<Guid, ExclusionInfo> { [excludedId] = new(ExclusionReason.OtherTechnology, "a note") };
-        var saved = await world.SaveNewPredictionAsync(result, exclusions);
+        var forcedId = result.Analogs[1].IssueId;
+        var actions = new UserActions([new UserExclusion(excludedId, ExclusionReason.OtherTechnology, "a note")], [forcedId]);
+        var saved = await world.SaveNewPredictionAsync(result, actions);
 
         var read = await ReadAsync(world, saved.Id);
 
@@ -98,6 +100,14 @@ public class PredictionPersistenceTests : IDisposable
         excluded.ExclusionReason.ShouldBe(ExclusionReason.OtherTechnology);
         excluded.ExclusionNote.ShouldBe("a note");
         read.Analogs.Where(a => a.AnalogIssueId != excludedId).ShouldAllBe(a => a.ExclusionReason == null && a.ExclusionNote == null);
+        read.UserActions.ShouldBe(actions);
+
+        // The stored form of the column (docs/DATABASE.md, 4.11): the names of the document, the reason spelled as in the database.
+        var stored = await Sql.ScalarAsync<string>(
+            world.ConnectionString, "SELECT user_actions::text FROM planner.prediction WHERE id = @id", ("id", saved.Id));
+        JsonAssert.Equivalent(
+            $$"""{ "excluded": [{ "issueId": "{{excludedId}}", "reason": "other_technology", "note": "a note" }], "forced": ["{{forcedId}}"] }""",
+            stored!);
     }
 
     [DockerFact]
@@ -143,7 +153,7 @@ public class PredictionPersistenceTests : IDisposable
                 prediction.ToInput() with { UserEstimateMinutes = 200 },
                 2,
                 world.Run(excluded: [excludedId], estimate: 200),
-                new Dictionary<Guid, ExclusionInfo> { [excludedId] = new(ExclusionReason.Anomaly, null) },
+                new UserActions([new UserExclusion(excludedId, ExclusionReason.Anomaly, null)], []),
                 PredictionWorld.AsOf.AddMinutes(5));
             await repository.ReplaceAnalogsAsync(prediction.Id, prediction.Analogs, Ct);
             await db.SaveChangesAsync(Ct);
@@ -163,6 +173,7 @@ public class PredictionPersistenceTests : IDisposable
         read.AsOf.ShouldBe(saved.AsOf);
         read.Analogs.Count.ShouldBe(13);
         read.Analogs.Single(a => a.AnalogIssueId == excludedId).ExcludedByUser.ShouldBeTrue();
+        read.UserActions.ShouldBe(new UserActions([new UserExclusion(excludedId, ExclusionReason.Anomaly, null)], []), "the change of the state is saved");
         (await Sql.ScalarAsync<long>(world.ConnectionString, "SELECT count(*) FROM planner.prediction_analog")).ShouldBe(13L);
     }
 
@@ -185,7 +196,7 @@ public class PredictionPersistenceTests : IDisposable
         {
             leftPrediction.Recalculate(
                 leftPrediction.ToInput(), 2, world.Run(excluded: [first.Analogs[0].IssueId]),
-                new Dictionary<Guid, ExclusionInfo>(), PredictionWorld.AsOf.AddMinutes(1));
+                UserActions.None, PredictionWorld.AsOf.AddMinutes(1));
             await leftRepository.ReplaceAnalogsAsync(leftPrediction.Id, leftPrediction.Analogs, Ct);
             await left.SaveChangesAsync(Ct);
             await transaction.CommitAsync(Ct);
@@ -196,7 +207,7 @@ public class PredictionPersistenceTests : IDisposable
         {
             rightPrediction.Recalculate(
                 rightPrediction.ToInput(), 2, world.Run(excluded: [first.Analogs[1].IssueId]),
-                new Dictionary<Guid, ExclusionInfo>(), PredictionWorld.AsOf.AddMinutes(2));
+                UserActions.None, PredictionWorld.AsOf.AddMinutes(2));
             await rightRepository.ReplaceAnalogsAsync(rightPrediction.Id, rightPrediction.Analogs, Ct);
 
             await Should.ThrowAsync<DbUpdateConcurrencyException>(() => right.SaveChangesAsync(Ct));

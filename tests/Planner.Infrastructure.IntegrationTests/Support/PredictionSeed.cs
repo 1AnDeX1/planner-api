@@ -3,6 +3,7 @@ using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Issues;
 using Planner.Domain.Predictions;
 using Planner.Domain.Projects;
+using Planner.Domain.Sprints;
 using Planner.Infrastructure.Persistence;
 
 namespace Planner.Infrastructure.IntegrationTests.Support;
@@ -54,7 +55,7 @@ internal sealed record PredictionWorld(IssueWorld World, IReadOnlyList<Issue> Is
         return new ClusterForecastEngine().Run(request, ClusterModelBuilder.Build(Snapshot(), effective, AsOf, TextMode.Words), effective);
     }
 
-    public Prediction NewPrediction(ForecastResult? result = null, IReadOnlyDictionary<Guid, ExclusionInfo>? exclusions = null)
+    public Prediction NewPrediction(ForecastResult? result = null, UserActions? actions = null)
         => Prediction.Create(
             World.ProjectId,
             AuthorId,
@@ -63,17 +64,38 @@ internal sealed record PredictionWorld(IssueWorld World, IReadOnlyList<Issue> Is
             1,
             AsOf,
             result ?? Run(),
-            exclusions ?? new Dictionary<Guid, ExclusionInfo>(),
+            actions ?? UserActions.None,
             AsOf);
 
-    public async Task<Prediction> SaveNewPredictionAsync(ForecastResult? result = null, IReadOnlyDictionary<Guid, ExclusionInfo>? exclusions = null)
+    public async Task<Prediction> SaveNewPredictionAsync(ForecastResult? result = null, UserActions? actions = null)
     {
         await using var db = World.OpenContext();
-        var prediction = NewPrediction(result, exclusions);
+        var prediction = NewPrediction(result, actions);
         db.Predictions.Add(prediction);
         await db.SaveChangesAsync();
         return prediction;
     }
+
+    /// <summary>A plan of the author over forecasts (plan 16), in their order.</summary>
+    public SprintPlan NewSprintPlan(string name, params Prediction[] forecasts)
+        => SprintPlan.Create(
+            World.ProjectId,
+            AuthorId,
+            name,
+            new SprintPlanSettings(1_000, 0.85, 2_000),
+            [.. forecasts.Select(Candidate)],
+            AsOf);
+
+    public static SprintCandidate Candidate(Prediction forecast)
+        => new(
+            forecast.Id,
+            forecast.ProjectId,
+            forecast.CreatedByUserId,
+            forecast.Status,
+            forecast.AbstainReason,
+            forecast.SampleMinutes,
+            forecast.UserEstimateMinutes,
+            forecast.Confidence);
 
     public static HistoricalIssue Historical(Issue issue)
     {

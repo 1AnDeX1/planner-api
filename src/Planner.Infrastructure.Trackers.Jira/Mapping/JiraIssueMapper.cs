@@ -103,6 +103,61 @@ internal static class JiraIssueMapper
             Changes: changelog.Changes);
     }
 
+    /// <summary>
+    /// An open issue as it is now (plan 17), from the fields of a search. Nothing about people is read. <c>null</c> when a required field is
+    /// missing.
+    /// </summary>
+    public static TrackerBacklogIssue? MapOpen(JiraIssue raw, string? sprintFieldId, int position)
+    {
+        ArgumentNullException.ThrowIfNull(raw);
+
+        var fields = raw.Fields;
+        if (fields.ValueKind != JsonValueKind.Object
+            || Blank(raw.Key) is not { } key
+            || Text(Property(fields, "issuetype"), "name") is not { } issueType
+            || Text(Property(fields, "status"), "name") is not { } status)
+        {
+            return null;
+        }
+
+        return new TrackerBacklogIssue(
+            Key: key,
+            Summary: Property(fields, "summary") is { ValueKind: JsonValueKind.String } summary ? summary.GetString()!.Trim() : string.Empty,
+            DescriptionPlain: DescriptionOf(Property(fields, "description")),
+            IssueType: issueType,
+            Components: DistinctInOrder(NamesOf(Property(fields, "components"))),
+            Labels: LabelsOf(Property(fields, "labels")),
+            OriginalEstimateMinutes: MinutesOf(Property(fields, "timeoriginalestimate")),
+            Status: status,
+            SprintName: sprintFieldId is null ? null : SprintNameOf(Property(fields, sprintFieldId)),
+            Position: position);
+    }
+
+    /// <summary>
+    /// The running sprint of the Sprint field, else a planned one; closed sprints name nothing (the issue is back on the backlog).
+    /// <b>verify</b>: the field is a list of objects with <c>name</c> and <c>state</c>.
+    /// </summary>
+    private static string? SprintNameOf(JsonElement? sprints)
+    {
+        if (sprints is not { ValueKind: JsonValueKind.Array } items)
+        {
+            return null;
+        }
+
+        foreach (var state in new[] { "active", "future" })
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                if (string.Equals(Text(item, "state"), state, StringComparison.OrdinalIgnoreCase) && Text(item, "name") is { } name)
+                {
+                    return name;
+                }
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The components an issue has now (names, sorted): the starting point for the sets of the history.</summary>
     internal static IReadOnlyList<string> ComponentsOf(JsonElement fields)
         => [.. NameSets.Of(NamesOf(Property(fields, "components")))];

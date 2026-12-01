@@ -27,6 +27,8 @@ public class FakeTrackerAdapterContractTests : TrackerAdapterContractTests
 
     protected override string KnownIssueKey => StandardFakeDataSource.Dataset.Projects.Single(project => project.Key == "DEMO").Issues[0].Key;
 
+    protected override string ProjectWithoutSprintsKey => "SMALL";
+
     protected override string KnownPersonQuery => "Olena";
 
     protected override string KnownPersonAccountId => "acc-1";
@@ -65,7 +67,7 @@ public class FakeTrackerAdapterContractTests : TrackerAdapterContractTests
 
     [Fact]
     public void Capabilities_AreTheDocumentedOnes()
-        => new FakeTrackerAdapter().Capabilities.ShouldBe(new TrackerCapabilities(true, true, false, false, 100, CanCreateIssues: true));
+        => new FakeTrackerAdapter().Capabilities.ShouldBe(new TrackerCapabilities(true, true, true, false, 100, CanCreateIssues: true, SupportsBacklog: true));
 
     [Theory]
     [InlineData("rejected.fake.local", "tracker.credentials_rejected", ErrorType.Validation)]

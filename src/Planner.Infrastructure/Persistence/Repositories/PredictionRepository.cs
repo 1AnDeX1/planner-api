@@ -27,6 +27,14 @@ public sealed class PredictionRepository : IPredictionRepository
             ct);
     }
 
+    public async Task<IReadOnlyList<LinkedForecastRef>> ListOwnedLinkedAsync(Guid projectId, Guid userId, string issueKey, CancellationToken ct)
+        => await _db.Predictions.AsNoTracking()
+            .Where(p => p.ProjectId == projectId && p.CreatedByUserId == userId && p.LinkedExternalKey == issueKey)
+            .OrderByDescending(p => p.CreatedAt)
+            .ThenByDescending(p => p.Id)
+            .Select(p => new LinkedForecastRef(p.Id, p.ActualEffortMinutes))
+            .ToListAsync(ct);
+
     public void Add(Prediction prediction) => _db.Predictions.Add(prediction);
 
     public async Task ReplaceAnalogsAsync(Guid predictionId, IReadOnlyCollection<PredictionAnalog> analogs, CancellationToken ct)

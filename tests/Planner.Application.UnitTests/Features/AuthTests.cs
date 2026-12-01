@@ -4,6 +4,7 @@ using Planner.Application.UnitTests.Fakes;
 
 namespace Planner.Application.UnitTests.Features;
 
+[Trait("UC", "UC-08")]
 public class AuthTests
 {
     private const string GoodPassword = "correct horse battery";

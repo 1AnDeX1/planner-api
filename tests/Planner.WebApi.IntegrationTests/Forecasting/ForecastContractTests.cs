@@ -36,19 +36,35 @@ public class ForecastContractTests
     }
 
     [Fact]
-    public void Contract_RecalculateForecast_HasExamplesAndDescribesTheFullStateAndTheLimitation()
+    public void Contract_RecalculateForecast_HasExamplesAndDescribesTheStoredActions()
     {
         var operation = Operation("/api/v1/projects/{projectId}/forecasts/{forecastId}/recalculate", "post");
 
         operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").TryGetProperty("example", out _).ShouldBeTrue();
-        operation.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json")
-            .GetProperty("example").GetProperty("previous").GetProperty("revision").GetInt32().ShouldBe(1);
+        var example = operation.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("example");
+        example.GetProperty("previous").GetProperty("revision").GetInt32().ShouldBe(1);
+        example.GetProperty("userActions").GetProperty("excluded").GetArrayLength().ShouldBe(1);
 
         var description = operation.GetProperty("description").GetString()!;
-        description.ShouldContain("complete");
-        description.ShouldContain("abstained");
-        description.ShouldContain("not stored");
-        description.ShouldContain("empty body cancels");
+        description.ShouldContain("stored with the forecast, also when the result is a refusal");
+        description.ShouldContain("left out of the body keeps the stored value");
+        description.ShouldContain("userActions");
+        description.ShouldNotContain("empty body cancels");
+    }
+
+    [Fact]
+    public void Contract_TheMembersOfARecalculation_AreAllOptional_AndAForecastAlwaysHasTheActions()
+    {
+        var schemas = Root.GetProperty("components").GetProperty("schemas");
+
+        var request = schemas.GetProperty("RecalculateForecastRequest");
+        request.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order().ShouldBe(["excluded", "forced", "userEstimateMinutes"]);
+        request.TryGetProperty("required", out _).ShouldBeFalse("a member that is left out keeps the stored value");
+
+        var forecast = schemas.GetProperty("ForecastDto");
+        forecast.GetProperty("required").EnumerateArray().Select(name => name.GetString()).ShouldContain("userActions");
+        schemas.GetProperty("UserActionsDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order().ShouldBe(["excluded", "forced"]);
+        schemas.GetProperty("UserExclusionDto").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order().ShouldBe(["issueId", "note", "reason"]);
     }
 
     [Fact]

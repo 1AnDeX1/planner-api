@@ -11,6 +11,7 @@ public sealed class LowLimitsApiFactory : DatabaseApiFactory
         ["RateLimiting:Enabled"] = "true",
         ["RateLimiting:ForecastPerMinute"] = "3",
         ["RateLimiting:AdminPerHour"] = "2",
+        ["RateLimiting:SprintPreviewPerMinute"] = "2",
     };
 }
 
@@ -165,6 +166,58 @@ public class RateLimitingTests
 
         (await client.GetAsync(url, ann.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
         (await client.GetAsync(url, bob.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.NotFound, "Bob has an allowance of his own");
+    }
+
+    [DockerFact]
+    [Trait("UC", "UC-12")]
+    public async Task BacklogEndpoints_ShareTheForecastLimitOfTheUser()
+    {
+        var client = _low.CreateClient();
+        var user = await client.RegisterAsync();
+        var project = $"/api/v1/projects/{Guid.NewGuid()}";
+
+        async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body)
+        {
+            var request = new HttpRequestMessage(method, project + path) { Content = body is null ? null : JsonContent.Create(body) };
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", user.AccessToken);
+            return await client.SendAsync(request, Ct);
+        }
+
+        // The project does not exist; the limiter does not care. The limit of this application is 3.
+        (await SendAsync(HttpMethod.Get, "/backlog", null)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await SendAsync(HttpMethod.Post, "/forecasts/from-backlog", new { externalKey = "DEMO-1" })).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await SendAsync(HttpMethod.Post, "/forecasts/from-backlog/batch", new { externalKeys = new List<string> { "DEMO-1" } })).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        var limited = await SendAsync(HttpMethod.Get, "/backlog", null);
+
+        limited.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        using var problem = await limited.ReadJsonAsync();
+        problem.RootElement.GetProperty("code").GetString().ShouldBe("rate.limited");
+    }
+
+    [DockerFact]
+    [Trait("Plan", "16")]
+    public async Task SprintPreviewLimit_IsItsOwn_AndPerUser()
+    {
+        var client = _low.CreateClient();
+        var ann = await client.RegisterAsync();
+        var bob = await client.RegisterAsync();
+        var url = $"/api/v1/projects/{Guid.NewGuid()}/sprint-plans/preview";
+
+        async Task<HttpStatusCode> PreviewAsync(string token)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = JsonContent.Create(new { capacityMinutes = 100, forecastIds = new[] { Guid.NewGuid() } }),
+            };
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            return (await client.SendAsync(request, Ct)).StatusCode;
+        }
+
+        // The project does not exist; the limiter does not care. The limit of previews is 2 in this application, that of forecasts 3.
+        (await PreviewAsync(ann.AccessToken)).ShouldBe(HttpStatusCode.NotFound);
+        (await PreviewAsync(ann.AccessToken)).ShouldBe(HttpStatusCode.NotFound);
+        (await PreviewAsync(ann.AccessToken)).ShouldBe(HttpStatusCode.TooManyRequests);
+        (await PreviewAsync(bob.AccessToken)).ShouldBe(HttpStatusCode.NotFound, "Bob has an allowance of his own");
     }
 
     [DockerFact]

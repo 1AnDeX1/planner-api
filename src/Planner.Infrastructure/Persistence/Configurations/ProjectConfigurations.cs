@@ -13,7 +13,11 @@ public sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
 {
     public void Configure(EntityTypeBuilder<Project> builder)
     {
-        builder.ToTable("project", table => table.HasCheckConstraint(EnumColumns.CheckName("project", "work_day_minutes"), "work_day_minutes BETWEEN 1 AND 1440"));
+        builder.ToTable("project", table =>
+        {
+            table.HasCheckConstraint(EnumColumns.CheckName("project", "work_day_minutes"), "work_day_minutes BETWEEN 1 AND 1440");
+            table.HasCheckConstraint(EnumColumns.CheckName("project", "auto_sync_mode"), EnumColumns.CheckSql<AutoSyncMode>("auto_sync_mode"));
+        });
 
         builder.HasKey(p => p.Id);
         builder.Property(p => p.Id).ValueGeneratedNever();
@@ -31,6 +35,8 @@ public sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
 
         builder.Property(p => p.ComplexityMappingVersion).IsRequired().HasDefaultValue(0);
         builder.Property(p => p.IndexVersion).IsRequired().HasDefaultValue(1).HasSentinel(1);
+
+        builder.Property(p => p.AutoSyncMode).HasSnakeCaseEnum().IsRequired().HasDefaultValue(AutoSyncMode.Off);
 
         builder.Property(p => p.SyncWatermark);
         builder.Property(p => p.LastFullSyncAt);

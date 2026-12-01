@@ -21,6 +21,10 @@ public static class JiraDatasetRenderer
 {
     public const string StoryPointsFieldId = "customfield_10016";
     public const string StoryPointsFieldName = "Story point estimate";
+    public const string SprintFieldId = "customfield_10020";
+    public const string SprintFieldType = "com.pyxis.greenhopper.jira:gh-sprint";
+    public const string RankFieldId = "customfield_10019";
+    public const string RankFieldType = "com.pyxis.greenhopper.jira:gh-lexo-rank";
     public const string TimeZone = "Europe/Kyiv";
 
 
@@ -43,14 +47,18 @@ public static class JiraDatasetRenderer
         ["id"] = project.ExternalId,
         ["key"] = project.Key,
         ["name"] = project.Name,
-        ["projectTypeKey"] = "software",
+        // Only a project with a running sprint in the demo data is one of Jira Software here.
+        ["projectTypeKey"] = project.Backlog.SprintName is null ? "business" : "software",
     };
 
 
     public static JsonArray Fields() =>
     [
         new JsonObject { ["id"] = "summary", ["name"] = "Summary", ["custom"] = false, ["schema"] = new JsonObject { ["type"] = "string", ["system"] = "summary" } },
-        new JsonObject { ["id"] = "customfield_10020", ["name"] = "Sprint", ["custom"] = true, ["schema"] = new JsonObject { ["type"] = "array", ["items"] = "json" } },
+        // A field somebody made and named like the one of Jira Software: the type, not the name, tells them apart.
+        new JsonObject { ["id"] = "customfield_10001", ["name"] = "Sprint", ["custom"] = true, ["schema"] = new JsonObject { ["type"] = "string", ["custom"] = "com.atlassian.jira.plugin.system.customfieldtypes:textfield" } },
+        new JsonObject { ["id"] = SprintFieldId, ["name"] = "Sprint", ["custom"] = true, ["schema"] = new JsonObject { ["type"] = "array", ["items"] = "json", ["custom"] = SprintFieldType } },
+        new JsonObject { ["id"] = RankFieldId, ["name"] = "Rank", ["custom"] = true, ["schema"] = new JsonObject { ["type"] = "any", ["custom"] = RankFieldType } },
         new JsonObject
         {
             ["id"] = StoryPointsFieldId,

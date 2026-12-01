@@ -45,6 +45,15 @@ public sealed class ImportQueries : IImportQueries
             .Select(issue => issue.Features!.StoryPoints!.Value)
             .ToListAsync(ct);
 
+    public async Task<IReadOnlyList<Guid>> ListIssuesWithoutFinalFeaturesAsync(Guid projectId, int featureVersion, int take, CancellationToken ct)
+        => await _db.Issues.AsNoTracking()
+            .Where(issue => issue.ProjectId == projectId && issue.IsEligible && !issue.DeletedInTracker)
+            .Where(issue => issue.FinalFeatures == null || issue.FinalFeatures.FeatureVersion != featureVersion)
+            .OrderBy(issue => issue.Id)
+            .Select(issue => issue.Id)
+            .Take(take)
+            .ToListAsync(ct);
+
     public async Task<EligibilityCounts> CountEligibilityAsync(Guid projectId, CancellationToken ct)
     {
         var groups = await _db.Issues.AsNoTracking()

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Planner.Application.Abstractions.Persistence;
+using Planner.Application.Features.Analytics;
 using Planner.Domain.Forecasting.Model;
 using Planner.Domain.Issues;
 using Planner.Domain.Predictions;
@@ -155,6 +156,48 @@ public sealed class AccuracyQueries : IAccuracyQueries
 
         var sample = AccuracyMath.Summarise(rows, factor);
         return new EstimationGroupRow(string.Empty, sample.IssueCount, sample.PersonCount, sample.MedianRatio, sample.WithinCount, sample.OverrunCount);
+    }
+
+    public async Task<IReadOnlyList<AccuracyPointDto>> GetOwnForecastPointsAsync(Guid projectId, Guid currentUserId, CancellationToken ct)
+        => await ResolvedForecasts(projectId)
+            .Where(p => p.CreatedByUserId == currentUserId)
+            .OrderBy(p => p.CreatedAt)
+            .ThenBy(p => p.Id)
+            .Select(p => new AccuracyPointDto(p.P15Minutes!.Value, p.P50Minutes!.Value, p.P85Minutes!.Value, p.ActualEffortMinutes!.Value))
+            .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<ResolvedForecast>> GetResolvedForecastsAsync(Guid projectId, CancellationToken ct)
+        => await ResolvedForecasts(projectId)
+            .Select(p => new ResolvedForecast(
+                p.CreatedAt,
+                p.CreatedByUserId,
+                p.IssueType,
+                p.P15Minutes!.Value,
+                p.P50Minutes!.Value,
+                p.P85Minutes!.Value,
+                p.ActualEffortMinutes!.Value))
+            .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<IssueTime>> GetIssueTimesAsync(Guid projectId, CancellationToken ct)
+        => await _db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == projectId && i.IsEligible && !i.DeletedInTracker && i.Features != null)
+            .Select(i => new IssueTime(i.Features!.IssueType, i.TargetMinutes!.Value, i.PrimaryPersonId))
+            .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<ForecastOutcome>> GetForecastOutcomesAsync(Guid projectId, CancellationToken ct)
+        => await _db.Predictions.AsNoTracking()
+            .Where(p => p.ProjectId == projectId)
+            .Select(p => new ForecastOutcome(p.IssueType, p.CreatedByUserId, p.Status, p.AbstainReason))
+            .ToListAsync(ct);
+
+    public Task<int> CountPrimaryPersonsAsync(Guid projectId, IReadOnlyCollection<Guid> issueIds, CancellationToken ct)
+    {
+        var ids = issueIds.ToArray();
+        return _db.Issues.AsNoTracking()
+            .Where(i => i.ProjectId == projectId && ids.Contains(i.Id) && i.PrimaryPersonId != null)
+            .Select(i => i.PrimaryPersonId)
+            .Distinct()
+            .CountAsync(ct);
     }
 
     private static void Add(Dictionary<string, List<EstimatedIssueRow>> groups, string value, EstimatedIssueRow row)

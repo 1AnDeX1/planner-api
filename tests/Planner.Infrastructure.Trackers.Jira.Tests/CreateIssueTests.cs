@@ -53,9 +53,12 @@ public class CreateIssueTests
             ["errors"] = errors,
         });
 
-    private static (Harness Harness, ITrackerIssueCreator Creator) Create(Action<JiraOptions>? configure = null)
+    // A real time limit of the tests that run into one: far more than a request to the stub takes on a busy machine.
+    private const int RealLimitSeconds = 8;
+
+    private static (Harness Harness, ITrackerIssueCreator Creator) Create(Action<JiraOptions>? configure = null, bool fakeTime = false)
     {
-        var harness = Harness.Create(configure);
+        var harness = Harness.Create(configure, fakeTime);
         return (harness, harness.Creator);
     }
 
@@ -291,18 +294,21 @@ public class CreateIssueTests
     [Fact]
     public async Task Create_NoAnswerInTime_IsUnavailable_AfterOneRequest()
     {
+        // The answer does not come while the request is under way, however long the machine takes: only the limit can end it.
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stub = Stub().OnAsync("POST", IssuePath, async _ =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(3), CancellationToken.None);
+            await answer.Task;
             return Created();
         });
-        var (harness, creator) = Create(options => options.RequestTimeoutSeconds = 1);
+        var (harness, creator) = Create(options => options.RequestTimeoutSeconds = RealLimitSeconds);
         using var _ = harness;
 
         var result = await creator.CreateIssueAsync(Harness.Connection(stub.Url), Request(), Ct);
 
         result.Error!.Code.ShouldBe(TrackerErrors.UnavailableCode);
         Posts(stub).Count.ShouldBe(1);
+        answer.SetResult();
     }
 
     [Fact]
@@ -464,14 +470,14 @@ public class CreateIssueTests
         var (harness, creator) = Create(options =>
         {
             options.MaxConcurrentRequests = OneSlot;
-            // Short, and yet not so short that a slow reading request on a busy machine would run out of it.
-            options.RequestTimeoutSeconds = 2;
+            // The wait for the slot runs out of this; the reading requests and the second creation stay far within it on a busy machine.
+            options.RequestTimeoutSeconds = RealLimitSeconds;
         });
         using var _ = harness;
         var other = TakeTheSlotAfterTheReads(stub, harness);
 
         var result = await creator.CreateIssueAsync(Harness.Connection(stub.Url), Request(components: ["backend"]), Ct)
-            .WaitAsync(TimeSpan.FromSeconds(20), Ct);
+            .WaitAsync(TimeSpan.FromSeconds(60), Ct);
 
         result.Error!.Code.ShouldBe("tracker.request_not_sent");
         result.Error.Type.ShouldBe(ErrorType.ExternalService);
@@ -488,23 +494,29 @@ public class CreateIssueTests
     [Fact]
     public async Task Create_TheTimeLimitStartsWhenTheRequestIsSent_NotWhileItWaitsForItsSlot()
     {
-        // Two seconds of waiting and two of answering: each is within the limit of three, their sum is not.
+        // The request waits for its slot longer than the whole limit (10 s against 8 s) and is then answered in 2 s: it succeeds only if the
+        // limit counts from the sending. The limit of the request is the one of HttpClient and runs on real time. The wait for the slot has a
+        // limit of the same length, which runs on the clock of the adapter: here that is a clock nobody moves, so the wait cannot run out.
+        var waiting = TimeSpan.FromSeconds(RealLimitSeconds + 2);
         using var stub = Stub().OnAsync("POST", IssuePath, async _ =>
         {
             await Task.Delay(TimeSpan.FromSeconds(2), CancellationToken.None);
             return Created();
         });
-        var (harness, creator) = Create(options =>
-        {
-            options.MaxConcurrentRequests = OneSlot;
-            options.RequestTimeoutSeconds = 3;
-        });
+        var (harness, creator) = Create(
+            options =>
+            {
+                options.MaxConcurrentRequests = OneSlot;
+                options.RequestTimeoutSeconds = RealLimitSeconds;
+            },
+            fakeTime: true);
         using var _ = harness;
         var other = TakeTheSlotAfterTheReads(stub, harness);
 
         var creating = creator.CreateIssueAsync(Harness.Connection(stub.Url), Request(components: ["backend"]), Ct);
-        var slot = await await other.WaitAsync(TimeSpan.FromSeconds(20), Ct);
-        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+        var slot = await await other.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        await Task.Delay(waiting, Ct);
+        creating.IsCompleted.ShouldBeFalse("the request is still waiting for its slot");
         Posts(stub).ShouldBeEmpty();
         slot.Dispose();
         var result = await creating;
@@ -523,13 +535,14 @@ public class CreateIssueTests
         var other = TakeTheSlotAfterTheReads(stub, harness);
 
         var creating = creator.CreateIssueAsync(Harness.Connection(stub.Url), Request(components: ["backend"]), caller.Token);
-        var slot = await await other.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        var slot = await await other.WaitAsync(TimeSpan.FromSeconds(60), Ct);
 
-        // Long enough for the creator to have read the answer of the components and to be waiting.
-        await Task.Delay(TimeSpan.FromMilliseconds(500), Ct);
+        // Long enough, on a busy machine too, for the creator to have read the answer of the components and to be waiting.
+        await Task.Delay(TimeSpan.FromSeconds(5), Ct);
+        creating.IsCompleted.ShouldBeFalse("the request is still waiting for its slot");
         await caller.CancelAsync();
 
-        await Should.ThrowAsync<OperationCanceledException>(() => creating.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        await Should.ThrowAsync<OperationCanceledException>(() => creating.WaitAsync(TimeSpan.FromSeconds(60), Ct));
         Posts(stub).ShouldBeEmpty();
         slot.Dispose();
     }

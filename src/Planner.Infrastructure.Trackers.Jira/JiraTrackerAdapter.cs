@@ -27,12 +27,14 @@ internal sealed class JiraTrackerAdapter : ITrackerAdapter
     private readonly JiraHttpClient _http;
     private readonly JiraIssueReader _issues;
     private readonly JiraSiteCache _cache;
+    private readonly JiraBacklogReader _backlog;
 
-    public JiraTrackerAdapter(JiraHttpClient http, JiraIssueReader issues, JiraSiteCache cache)
+    public JiraTrackerAdapter(JiraHttpClient http, JiraIssueReader issues, JiraSiteCache cache, JiraBacklogReader backlog)
     {
         _http = http;
         _issues = issues;
         _cache = cache;
+        _backlog = backlog;
     }
 
     public TrackerType Type => TrackerType.Jira;
@@ -40,10 +42,11 @@ internal sealed class JiraTrackerAdapter : ITrackerAdapter
     public TrackerCapabilities Capabilities { get; } = new(
         CreationSnapshotNative: false,
         HasBulkHistory: true,
-        SupportsSprints: false,
+        SupportsSprints: true,
         SupportsLinks: false,
         MaxPageSize: 100,
-        CanCreateIssues: true);
+        CanCreateIssues: true,
+        SupportsBacklog: true);
 
     public async Task<Result<ConnectionCheck>> TestConnectionAsync(ConnectionInfo connection, CancellationToken ct)
     {
@@ -64,7 +67,7 @@ internal sealed class JiraTrackerAdapter : ITrackerAdapter
             return Result.Failure<ConnectionCheck>(server.Error!);
         }
 
-        // TODO(verify): GET {BaseUrl}/_edge/tenant_info is not in the public API reference; without a cloud id the connection simply has none.
+        // GET {BaseUrl}/_edge/tenant_info is not in the public API reference (it answered on a live site, 2026-11-29); without a cloud id the connection simply has none.
         var tenant = await _http.GetAsync<JiraTenantInfo>(connection, "/_edge/tenant_info", authenticated: false, ct).ConfigureAwait(false);
         var cloudId = tenant.IsSuccess ? Blank(tenant.Value.CloudId) : null;
 
@@ -283,12 +286,26 @@ internal sealed class JiraTrackerAdapter : ITrackerAdapter
         return hits;
     }
 
+    public async Task<Result<TrackerBacklogPage>> SearchOpenIssuesAsync(
+        ConnectionInfo connection, string projectKey, BacklogQuery query, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectKey);
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentOutOfRangeException.ThrowIfNegative(query.Offset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(query.Limit);
+        ct.ThrowIfCancellationRequested();
+
+        return await _backlog
+            .SearchAsync(connection, projectKey, query with { Limit = Math.Min(query.Limit, Capabilities.MaxPageSize) }, ct)
+            .ConfigureAwait(false);
+    }
+
     public Uri BuildIssueUrl(ConnectionInfo connection, string projectKey, string issueKey)
         => new($"{connection.BaseUrl.TrimEnd('/')}/browse/{Uri.EscapeDataString(issueKey)}", UriKind.Absolute);
 
     private async Task<Result> EnsureProjectAsync(ConnectionInfo connection, string projectKey, CancellationToken ct)
     {
-        // TODO(verify): 404 means "no such project or no permission to see it".
+        // 404 for a project that does not exist (live, 2026-11-29). TODO(verify): the same for one the account may not see.
         var project = await _http.GetAsync<JiraProject>(connection, $"/rest/api/3/project/{Uri.EscapeDataString(projectKey)}", authenticated: true, ct).ConfigureAwait(false);
         return project.IsFailure ? Result.Failure(project.Error!) : Result.Success();
     }

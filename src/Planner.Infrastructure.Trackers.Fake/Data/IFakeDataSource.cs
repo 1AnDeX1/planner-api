@@ -8,7 +8,14 @@ public sealed record FakeProjectData(
     string ExternalId,
     string Key,
     string Name,
-    IReadOnlyList<TrackerIssue> Issues);
+    IReadOnlyList<TrackerIssue> Issues)
+{
+    /// <summary>What the project has on its backlog beyond <see cref="Issues"/> (plan 17): further open issues, the order and the sprint.</summary>
+    public FakeBacklog Backlog { get; init; } = FakeBacklog.None;
+
+    /// <summary>Every issue of the project: the generated ones and the ones that exist only on the backlog.</summary>
+    public IEnumerable<TrackerIssue> AllIssues => Issues.Concat(Backlog.ExtraIssues);
+}
 
 /// <summary>Where <see cref="FakeTrackerAdapter"/> gets its data. Tests give it small data sets of their own.</summary>
 public interface IFakeDataSource

@@ -96,6 +96,12 @@ public sealed class Prediction : AggregateRoot
     /// <summary>The issues the percentiles are made of: the cluster minus the excluded plus the added by hand (the basis of a refusal's message too).</summary>
     public int AnalogCount { get; private set; }
 
+    /// <summary>
+    /// The <see cref="AnalogCount"/> times the percentiles were made of, in ascending order (plan 16): what a sprint plan draws from. Null for a
+    /// refusal and for a forecast saved before plan 16, until it is calculated again. The stored analogs are only the shown part of it.
+    /// </summary>
+    public IReadOnlyList<int>? SampleMinutes { get; private set; }
+
     // The cluster of the new issue; all of it is null for a refusal and for a forecast of the earlier engine (<c>simple</c>).
     public int? ClusterSize { get; private set; }
 
@@ -121,6 +127,15 @@ public sealed class Prediction : AggregateRoot
 
     public string ParamsHash { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// The features of the history the forecast compares with (plan 20): <see cref="FeatureVariant.Final"/> when the author said they are
+    /// confident in the task. Part of the snapshot and of <see cref="ParamsHash"/>; a recalculation keeps it.
+    /// </summary>
+    public FeatureVariant FeatureVariant { get; private set; }
+
+    /// <summary>The switch "I am confident in the task" as the API shows it.</summary>
+    public bool ConfidentInTask => FeatureVariant == FeatureVariant.Final;
+
     /// <summary><c>project.index_version</c> of the history this revision was calculated from.</summary>
     public int IndexVersion { get; private set; }
 
@@ -129,7 +144,13 @@ public sealed class Prediction : AggregateRoot
 
     public IReadOnlyCollection<PredictionAnalog> Analogs => _analogs;
 
-    /// <param name="exclusions">The reason and note for each excluded issue the user gave, by issue id.</param>
+    /// <summary>
+    /// What the author did to the analogs, kept whatever the result is (a refusal included). The only source of truth about these actions: the
+    /// flags of <see cref="Analogs"/> are for showing them and say nothing about an issue that is not among the rows.
+    /// </summary>
+    public UserActions UserActions { get; private set; } = UserActions.None;
+
+    /// <param name="actions">The actions the result was calculated with; <see cref="UserActions.None"/> for a new forecast of the application.</param>
     public static Prediction Create(
         Guid projectId,
         Guid authorUserId,
@@ -138,17 +159,19 @@ public sealed class Prediction : AggregateRoot
         int indexVersion,
         DateTimeOffset asOf,
         ForecastResult result,
-        IReadOnlyDictionary<Guid, ExclusionInfo> exclusions,
-        DateTimeOffset now)
+        UserActions actions,
+        DateTimeOffset now,
+        FeatureVariant featureVariant = FeatureVariant.Creation)
     {
         Guard.NotEmpty(projectId);
         Guard.NotEmpty(authorUserId);
         Guard.NotNull(input);
         Guard.NotNull(parameters);
         Guard.NotNull(result);
-        Guard.NotNull(exclusions);
+        Guard.NotNull(actions);
         EnsureValidInput(input);
         EnsureValidResult(result);
+        Guard.Against(!Enum.IsDefined(featureVariant), "Unknown feature variant.");
 
         var prediction = new Prediction(Ids.New())
         {
@@ -164,29 +187,31 @@ public sealed class Prediction : AggregateRoot
             Labels = [.. input.Labels],
             AsOf = ToStoredPrecision(asOf),
             Parameters = parameters,
-            ParamsHash = parameters.Hash(),
+            ParamsHash = parameters.Hash(featureVariant),
+            FeatureVariant = featureVariant,
         };
 
         prediction.ApplyInputEstimate(input.UserEstimateMinutes);
-        prediction.ApplyResult(result, indexVersion, exclusions);
+        prediction.ApplyResult(result, indexVersion, actions);
         return prediction;
     }
 
     /// <summary>
     /// A new revision. Only the estimate of <paramref name="input"/> may differ from the stored input; the moment of the forecast
-    /// and the parameter snapshot stay. The analogs are replaced as a whole; the repository saves that (see
+    /// and the parameter snapshot stay. <paramref name="actions"/> is the new state of the author's actions as a whole (the caller keeps what
+    /// was not changed) and is stored also when the result is a refusal. The analogs are replaced as a whole; the repository saves that (see
     /// <c>IPredictionRepository.ReplaceAnalogsAsync</c>).
     /// </summary>
     public void Recalculate(
         PredictionInput input,
         int indexVersion,
         ForecastResult result,
-        IReadOnlyDictionary<Guid, ExclusionInfo> exclusions,
+        UserActions actions,
         DateTimeOffset now)
     {
         Guard.NotNull(input);
         Guard.NotNull(result);
-        Guard.NotNull(exclusions);
+        Guard.NotNull(actions);
         EnsureValidInput(input);
         EnsureValidResult(result);
         Guard.Against(!SameDescription(input), "Only the estimate of a forecast can change; its description cannot.");
@@ -196,7 +221,7 @@ public sealed class Prediction : AggregateRoot
         UpdatedAt = ToStoredPrecision(now);
 
         ApplyInputEstimate(input.UserEstimateMinutes);
-        ApplyResult(result, indexVersion, exclusions);
+        ApplyResult(result, indexVersion, actions);
     }
 
     /// <summary>The same rule for rows that are not loaded as aggregates (the list of forecasts).</summary>
@@ -275,8 +300,9 @@ public sealed class Prediction : AggregateRoot
         UserEstimateMinutes = estimate;
     }
 
-    private void ApplyResult(ForecastResult result, int indexVersion, IReadOnlyDictionary<Guid, ExclusionInfo> exclusions)
+    private void ApplyResult(ForecastResult result, int indexVersion, UserActions actions)
     {
+        UserActions = actions;
         Status = result.Status;
         AbstainReason = result.AbstainReason;
         P15Minutes = result.P15Minutes;
@@ -287,6 +313,7 @@ public sealed class Prediction : AggregateRoot
         RiskExceedProbability = result.Risk?.ExceedProbability;
         RiskLevel = result.Risk?.Level;
         AnalogCount = result.AnalogCount;
+        SampleMinutes = result.SampleMinutes is { } sample ? [.. sample] : null;
         ClusterSize = result.Cluster?.Size;
         ClusterSimilarity = result.Cluster?.Similarity;
         ClusterMerged = result.Cluster?.Merged;
@@ -298,13 +325,14 @@ public sealed class Prediction : AggregateRoot
         IndexVersion = indexVersion;
 
         _analogs.Clear();
-        _analogs.AddRange(BuildAnalogs(result, exclusions));
+        _analogs.AddRange(BuildAnalogs(result, actions));
     }
 
-    private IEnumerable<PredictionAnalog> BuildAnalogs(ForecastResult result, IReadOnlyDictionary<Guid, ExclusionInfo> exclusions)
+    private IEnumerable<PredictionAnalog> BuildAnalogs(ForecastResult result, UserActions actions)
     {
         if (result.Status == ForecastStatus.Ok)
         {
+            var exclusions = actions.Excluded.ToDictionary(item => item.IssueId);
             foreach (var analog in result.Analogs)
             {
                 var info = analog.Excluded ? exclusions.GetValueOrDefault(analog.IssueId) : null;
@@ -328,7 +356,7 @@ public sealed class Prediction : AggregateRoot
             yield break;
         }
 
-        // A refusal keeps the nearest issues only: what the user did to the analogs is not stored (a known limitation).
+        // A refusal keeps the nearest issues only; what the user did to the analogs is in UserActions.
         foreach (var nearest in result.Nearest)
         {
             yield return new PredictionAnalog(
@@ -382,6 +410,15 @@ public sealed class Prediction : AggregateRoot
         Guard.Against(
             result.Status == ForecastStatus.Ok && (result.P15Minutes is null || result.P85Minutes is null),
             "An ok forecast has all three percentiles.");
+        if (result.SampleMinutes is { } sample)
+        {
+            Guard.Against(result.Status != ForecastStatus.Ok, "Only an ok forecast keeps a sample.");
+            Guard.Against(sample.Count != result.AnalogCount, "The sample holds the time of every analog.");
+            Guard.Against(
+                sample.Where((minutes, index) => minutes <= 0 || (index > 0 && minutes < sample[index - 1])).Any(),
+                "The sample holds positive times in ascending order.");
+        }
+
         // Written as a negation so that NaN fails too.
         Guard.Against(
             result.Risk is { } risk && !(risk.ExceedProbability >= 0 && risk.ExceedProbability <= 1),

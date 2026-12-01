@@ -195,6 +195,10 @@ namespace Planner.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<DateTimeOffset?>("CredentialsUpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("credentials_updated_at");
+
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasColumnType("text")
@@ -595,6 +599,13 @@ namespace Planner.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("engine");
 
+                    b.Property<string>("FeatureVariant")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("creation")
+                        .HasColumnName("feature_variant");
+
                     b.Property<int>("IndexVersion")
                         .HasColumnType("integer")
                         .HasColumnName("index_version");
@@ -674,6 +685,10 @@ namespace Planner.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("risk_level");
 
+                    b.Property<int[]>("SampleMinutes")
+                        .HasColumnType("integer[]")
+                        .HasColumnName("sample_minutes");
+
                     b.Property<string>("Source")
                         .HasColumnType("text")
                         .HasColumnName("source");
@@ -699,6 +714,13 @@ namespace Planner.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
+
+                    b.Property<string>("UserActions")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("user_actions")
+                        .HasDefaultValueSql("'{\"excluded\":[],\"forced\":[]}'::jsonb");
 
                     b.Property<int?>("UserEstimateMinutes")
                         .HasColumnType("integer")
@@ -745,7 +767,9 @@ namespace Planner.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_prediction_engine", "engine IN ('simple', 'cluster')");
 
-                            t.HasCheckConstraint("ck_prediction_linked_source", "linked_source IN ('manual', 'created')");
+                            t.HasCheckConstraint("ck_prediction_feature_variant", "feature_variant IN ('creation', 'final')");
+
+                            t.HasCheckConstraint("ck_prediction_linked_source", "linked_source IN ('manual', 'created', 'backlog')");
 
                             t.HasCheckConstraint("ck_prediction_percentiles", "p15_minutes IS NULL OR (p15_minutes <= p50_minutes AND p50_minutes <= p85_minutes)");
 
@@ -754,6 +778,8 @@ namespace Planner.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_prediction_risk_exceed_probability", "risk_exceed_probability BETWEEN 0 AND 1");
 
                             t.HasCheckConstraint("ck_prediction_risk_level", "risk_level IN ('low', 'medium', 'high')");
+
+                            t.HasCheckConstraint("ck_prediction_sample_minutes", "sample_minutes IS NULL OR (status = 'ok' AND cardinality(sample_minutes) = analog_count)");
 
                             t.HasCheckConstraint("ck_prediction_source", "source IN ('simple', 'cluster')");
 
@@ -766,6 +792,8 @@ namespace Planner.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_prediction_text_fallback", "text_fallback IN ('index_incomplete', 'no_key', 'api_unavailable', 'invalid_response')");
 
                             t.HasCheckConstraint("ck_prediction_text_mode", "text_mode IN ('words', 'claude')");
+
+                            t.HasCheckConstraint("ck_prediction_user_actions", "jsonb_typeof(user_actions) = 'object'");
 
                             t.HasCheckConstraint("ck_prediction_user_estimate_minutes", "user_estimate_minutes > 0");
                         });
@@ -865,6 +893,13 @@ namespace Planner.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("archived_at");
 
+                    b.Property<string>("AutoSyncMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("off")
+                        .HasColumnName("auto_sync_mode");
+
                     b.Property<string>("ComplexityMapping")
                         .IsRequired()
                         .HasColumnType("jsonb")
@@ -955,6 +990,8 @@ namespace Planner.Infrastructure.Persistence.Migrations
 
                     b.ToTable("project", "planner", t =>
                         {
+                            t.HasCheckConstraint("ck_project_auto_sync_mode", "auto_sync_mode IN ('off', 'hourly', 'every_6h', 'daily')");
+
                             t.HasCheckConstraint("ck_project_work_day_minutes", "work_day_minutes BETWEEN 1 AND 1440");
                         });
                 });
@@ -994,6 +1031,119 @@ namespace Planner.Infrastructure.Persistence.Migrations
                     b.ToTable("project_member", "planner", t =>
                         {
                             t.HasCheckConstraint("ck_project_member_role", "role IN ('developer', 'team_lead')");
+                        });
+                });
+
+            modelBuilder.Entity("Planner.Domain.Sprints.SprintPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("CapacityMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("capacity_minutes");
+
+                    b.Property<DateTimeOffset>("ComputedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("computed_at");
+
+                    b.Property<double>("Confidence")
+                        .HasColumnType("double precision")
+                        .HasColumnName("confidence");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("InputHash")
+                        .IsRequired()
+                        .HasColumnType("character(64)")
+                        .HasColumnName("params_hash");
+
+                    b.Property<int>("Iterations")
+                        .HasColumnType("integer")
+                        .HasColumnName("iterations");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("Result")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("result");
+
+                    b.Property<long>("Seed")
+                        .HasColumnType("bigint")
+                        .HasColumnName("seed");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_sprint_plan");
+
+                    b.HasIndex("OwnerUserId")
+                        .HasDatabaseName("ix_sprint_plan_owner_user_id");
+
+                    b.HasIndex("ProjectId", "OwnerUserId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_sprint_plan_project_owner_name");
+
+                    b.ToTable("sprint_plan", "planner", t =>
+                        {
+                            t.HasCheckConstraint("ck_sprint_plan_capacity_minutes", "capacity_minutes > 0");
+
+                            t.HasCheckConstraint("ck_sprint_plan_confidence", "confidence IN (0.5, 0.7, 0.85, 0.95)");
+
+                            t.HasCheckConstraint("ck_sprint_plan_iterations", "iterations BETWEEN 2000 AND 50000");
+                        });
+                });
+
+            modelBuilder.Entity("Planner.Domain.Sprints.SprintPlanItem", b =>
+                {
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("PredictionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("prediction_id");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.HasKey("PlanId", "PredictionId")
+                        .HasName("pk_sprint_plan_item");
+
+                    b.HasIndex("PredictionId")
+                        .HasDatabaseName("ix_sprint_plan_item_prediction_id");
+
+                    b.HasIndex("PlanId", "Position")
+                        .IsUnique()
+                        .HasDatabaseName("ux_sprint_plan_item_plan_position");
+
+                    b.ToTable("sprint_plan_item", "planner", t =>
+                        {
+                            t.HasCheckConstraint("ck_sprint_plan_item_position", "position >= 1");
                         });
                 });
 
@@ -1428,7 +1578,83 @@ namespace Planner.Infrastructure.Persistence.Migrations
                                 .HasConstraintName("fk_issue_features_issue_id");
                         });
 
+                    b.OwnsOne("Planner.Domain.Issues.IssueFeatures", "FinalFeatures", b1 =>
+                        {
+                            b1.Property<Guid>("IssueId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("issue_id");
+
+                            b1.Property<DateTimeOffset>("BuiltAt")
+                                .HasColumnType("timestamp with time zone")
+                                .HasColumnName("built_at");
+
+                            b1.Property<string[]>("Components")
+                                .IsRequired()
+                                .ValueGeneratedOnAdd()
+                                .HasColumnType("text[]")
+                                .HasColumnName("components")
+                                .HasDefaultValueSql("'{}'");
+
+                            b1.Property<string[]>("Concepts")
+                                .HasColumnType("text[]")
+                                .HasColumnName("concepts");
+
+                            b1.Property<DateTimeOffset?>("ConceptsBuiltAt")
+                                .HasColumnType("timestamp with time zone")
+                                .HasColumnName("concepts_built_at");
+
+                            b1.Property<string>("ConceptsVersion")
+                                .HasColumnType("text")
+                                .HasColumnName("concepts_version");
+
+                            b1.Property<string>("Description")
+                                .IsRequired()
+                                .ValueGeneratedOnAdd()
+                                .HasColumnType("text")
+                                .HasDefaultValue("")
+                                .HasColumnName("description_plain");
+
+                            b1.Property<int>("FeatureVersion")
+                                .HasColumnType("integer")
+                                .HasColumnName("feature_version");
+
+                            b1.Property<string>("IssueType")
+                                .IsRequired()
+                                .HasColumnType("text")
+                                .HasColumnName("issue_type");
+
+                            b1.Property<string[]>("Labels")
+                                .IsRequired()
+                                .ValueGeneratedOnAdd()
+                                .HasColumnType("text[]")
+                                .HasColumnName("labels")
+                                .HasDefaultValueSql("'{}'");
+
+                            b1.Property<string>("Summary")
+                                .IsRequired()
+                                .HasColumnType("text")
+                                .HasColumnName("summary");
+
+                            b1.Property<string[]>("Tokens")
+                                .IsRequired()
+                                .ValueGeneratedOnAdd()
+                                .HasColumnType("text[]")
+                                .HasColumnName("tokens")
+                                .HasDefaultValueSql("'{}'");
+
+                            b1.HasKey("IssueId")
+                                .HasName("pk_issue_features_final");
+
+                            b1.ToTable("issue_features_final", "planner");
+
+                            b1.WithOwner()
+                                .HasForeignKey("IssueId")
+                                .HasConstraintName("fk_issue_features_final_issue_id");
+                        });
+
                     b.Navigation("Features");
+
+                    b.Navigation("FinalFeatures");
                 });
 
             modelBuilder.Entity("Planner.Domain.Predictions.Prediction", b =>
@@ -1503,6 +1729,40 @@ namespace Planner.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_project_member_asp_net_users_user_id");
                 });
 
+            modelBuilder.Entity("Planner.Domain.Sprints.SprintPlan", b =>
+                {
+                    b.HasOne("Planner.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_sprint_plan_asp_net_users_owner_user_id");
+
+                    b.HasOne("Planner.Domain.Projects.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_sprint_plan_project_project_id");
+                });
+
+            modelBuilder.Entity("Planner.Domain.Sprints.SprintPlanItem", b =>
+                {
+                    b.HasOne("Planner.Domain.Sprints.SprintPlan", null)
+                        .WithMany("Items")
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_sprint_plan_item_sprint_plan_plan_id");
+
+                    b.HasOne("Planner.Domain.Predictions.Prediction", null)
+                        .WithMany()
+                        .HasForeignKey("PredictionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_sprint_plan_item_prediction_prediction_id");
+                });
+
             modelBuilder.Entity("Planner.Domain.Sync.SyncRun", b =>
                 {
                     b.HasOne("Planner.Domain.Projects.Project", null)
@@ -1543,6 +1803,11 @@ namespace Planner.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Planner.Domain.Projects.Project", b =>
                 {
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("Planner.Domain.Sprints.SprintPlan", b =>
+                {
+                    b.Navigation("Items");
                 });
 #pragma warning restore 612, 618
         }

@@ -8,6 +8,7 @@ using Planner.Infrastructure.Trackers.Jira.Tests.Support;
 
 namespace Planner.Infrastructure.Trackers.Jira.Tests;
 
+[Trait("UC", "UC-01")]
 public class ChangelogTests
 {
     private static readonly StoryPointsField Points = new("customfield_10016", "Story point estimate");

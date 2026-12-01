@@ -3,6 +3,7 @@ using Npgsql;
 using Planner.Application.Common;
 using Planner.Application.Features.Connections;
 using Planner.Application.Features.Projects;
+using Planner.Application.Features.SprintPlans;
 
 namespace Planner.Infrastructure.Persistence;
 
@@ -30,6 +31,13 @@ internal static class PersistenceConflicts
 
             // Two runs of one project were queued at the same moment.
             (UniqueViolation, Configurations.SyncRunConfiguration.ActiveRunIndex) => Error.Conflict(SyncConflictCode),
+
+            // Two plans of one name were saved at the same moment.
+            (UniqueViolation, Configurations.SprintPlanConfiguration.NameIndex) => Error.Conflict(SprintPlanErrors.NameTakenCode),
+
+            // One plan was changed twice at the same moment: the tasks of the other request are already there.
+            (UniqueViolation, Configurations.SprintPlanItemConfiguration.KeyName or Configurations.SprintPlanItemConfiguration.PositionIndex)
+                => Error.Conflict(CommonErrors.ConcurrencyConflictCode),
 
             // A connection row is deleted while a project still refers to it.
             (ForeignKeyViolation, "fk_project_tracker_connections_connection_id") => Error.Conflict(DeleteConnectionHandler.InUseCode),

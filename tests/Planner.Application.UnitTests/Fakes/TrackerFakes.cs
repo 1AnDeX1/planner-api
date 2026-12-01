@@ -78,7 +78,7 @@ internal sealed class ScriptedTrackerAdapter : ITrackerAdapter
     {
         Seen.Add(connection);
         KeysAsked.Add(issueKey);
-        return Task.FromResult(IssueByKeyResult);
+        return Task.FromResult(IssueByKey?.Invoke(issueKey) ?? IssueByKeyResult);
     }
 
     public Task<Result<IReadOnlyList<TrackerPersonHit>>> FindPersonsAsync(ConnectionInfo connection, string query, CancellationToken ct)
@@ -86,6 +86,22 @@ internal sealed class ScriptedTrackerAdapter : ITrackerAdapter
         Seen.Add(connection);
         PersonQueries.Add(query);
         return Task.FromResult(PersonsResult);
+    }
+
+    /// <summary>When set, the answer of <see cref="GetIssueByKeyAsync"/> depends on the key asked for.</summary>
+    public Func<string, Result<TrackerIssue?>>? IssueByKey { get; set; }
+
+    public Result<TrackerBacklogPage> BacklogResult { get; set; } = new TrackerBacklogPage([], false);
+
+    /// <summary>The searches of the open issues, as they arrived.</summary>
+    public List<(string ProjectKey, BacklogQuery Query)> BacklogQueries { get; } = [];
+
+    public Task<Result<TrackerBacklogPage>> SearchOpenIssuesAsync(
+        ConnectionInfo connection, string projectKey, BacklogQuery query, CancellationToken ct)
+    {
+        Seen.Add(connection);
+        BacklogQueries.Add((projectKey, query));
+        return Task.FromResult(BacklogResult);
     }
 
     public Uri BuildIssueUrl(ConnectionInfo connection, string projectKey, string issueKey)
@@ -152,6 +168,9 @@ internal sealed class InMemoryProjectRepository : IProjectRepository
 
     public Task<Project?> GetAsync(Guid id, CancellationToken ct)
         => Task.FromResult(Items.FirstOrDefault(project => project.Id == id));
+
+    // The in-memory aggregate is the only copy: there is nothing newer to read.
+    public Task ReloadAsync(Project project, CancellationToken ct) => Task.CompletedTask;
 
     public Task<bool> ExistsAsync(Guid connectionId, string externalKey, CancellationToken ct)
         => Task.FromResult(Items.Any(project => project.ConnectionId == connectionId && project.ExternalKey == externalKey));

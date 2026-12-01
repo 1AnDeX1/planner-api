@@ -5,6 +5,7 @@ using Planner.Domain.Projects;
 
 namespace Planner.Domain.UnitTests.Projects;
 
+[Trait("UC", "UC-09")]
 public class ForecastParametersTests
 {
     private static ForecastParameters Default => ForecastParameters.Default;

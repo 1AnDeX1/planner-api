@@ -80,7 +80,7 @@ public class ProjectPersistenceTests
         var json = await Sql.ScalarAsync<string>(connectionString, "SELECT eligibility_settings::text FROM planner.project WHERE id = @id", ("id", projectId));
 
         JsonAssert.Equivalent(
-            """{ "minTargetMinutes": 10, "excludedResolutions": ["Won't Fix","Duplicate","Cannot Reproduce"] }""",
+            """{ "minTargetMinutes": 10, "excludedResolutions": ["Won't Fix","Duplicate","Cannot Reproduce","Won't Do"] }""",
             json!);
     }
 

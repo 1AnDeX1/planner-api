@@ -53,13 +53,13 @@ public sealed class FakeTrackerIssueCreator : ITrackerIssueCreator
             return TrackerErrors.NotFound();
         }
 
-        var types = project.Issues.Select(issue => issue.IssueType).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+        var types = project.AllIssues.Select(issue => issue.IssueType).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
         if (!types.Contains(request.IssueTypeName.Trim(), StringComparer.OrdinalIgnoreCase))
         {
             return TrackerErrors.IssueTypeNotFound(types);
         }
 
-        var components = new HashSet<string>(project.Issues.SelectMany(issue => issue.Components), StringComparer.OrdinalIgnoreCase);
+        var components = new HashSet<string>(project.AllIssues.SelectMany(issue => issue.Components), StringComparer.OrdinalIgnoreCase);
         var (_, sanitized) = TrackerLabels.Sanitize(request.Labels);
 
         return new CreatedIssue(
@@ -72,7 +72,7 @@ public sealed class FakeTrackerIssueCreator : ITrackerIssueCreator
 
     private int NextNumber(FakeProjectData project)
     {
-        var highest = project.Issues
+        var highest = project.AllIssues
             .Select(issue => int.TryParse(issue.Key.AsSpan(issue.Key.LastIndexOf('-') + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0)
             .DefaultIfEmpty(0)
             .Max();

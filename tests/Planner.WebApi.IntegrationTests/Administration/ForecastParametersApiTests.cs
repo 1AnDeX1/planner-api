@@ -11,6 +11,7 @@ namespace Planner.WebApi.IntegrationTests.Administration;
 
 /// <summary>Plan 09, test 10: changing the forecast parameters of a project with a real history, and what it does and does not affect.</summary>
 [Collection(AdminTestGroup.Name)]
+[Trait("UC", "UC-09")]
 public class ForecastParametersApiTests
 {
     private readonly AdminFixture _fixture;

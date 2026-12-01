@@ -1,18 +1,19 @@
 # planner-api
 
-Backend of **Planner** — a planning system for Scrum projects. For a *new* task it forecasts the actual active
-working time (reconstructed from tracker status history) as a **P15 / P50 / P85** range from similar completed tasks,
-shows the analog tasks, refuses to forecast when data is insufficient, and reports the risk of exceeding an estimate.
+Backend of **Planner** — a planning system for Scrum projects. For a *new* task it forecasts the time the task will take (the time logged on
+it, else its estimate, of completed tasks) as a **P15 / P50 / P85** range from a cluster of similar completed tasks of the same type, shows the
+analog tasks, refuses to forecast when data is insufficient, and reports the risk of exceeding an estimate. It also plans a sprint from the
+forecasts, reads the backlog of the tracker, can create an issue from a forecast, and shows analytics of plan against fact.
 
-ASP.NET Core (.NET 10), Clean Architecture, PostgreSQL. This is a thesis project; the work is split into plans in
-[`plans/`](plans/) and is carried out one plan at a time (the status table is in [`CLAUDE.md`](CLAUDE.md)). **The backend of the minimum
-product is ready**: sign-in, projects and tracker connections, import and data quality, forecasts with analogs, feedback and analytics,
-project administration, hardening. The Jira adapter (plan 08) is done, **not yet run against a live Jira** ([`docs/jira-smoke.md`](docs/jira-smoke.md)). Next: the real mathematics (`plans/later/`) and the front end (a separate repository).
+ASP.NET Core (.NET 10), Clean Architecture, PostgreSQL. This is a thesis project; the work was split into plans (the status table is in
+[`CLAUDE.md`](CLAUDE.md)), carried out one at a time. The Jira Cloud adapter was checked on one live site (2026-11-29, one company-managed
+Scrum project; [`docs/jira-smoke.md`](docs/jira-smoke.md)). The front end is a separate repository (`planner-web`). The map of the documents is
+[`docs/README.md`](docs/README.md).
 
 ```mermaid
 flowchart LR
     W["WebApi<br/>controllers, middleware"] --> A["Application<br/>use cases, ports"]
-    I["Infrastructure<br/>EF Core, Hangfire, trackers"] --> A
+    I["Infrastructure<br/>EF Core, Hangfire, tracker adapters"] --> A
     A --> D["Domain<br/>entities, forecast engine"]
     I --> D
     W -. composition root .-> I
@@ -52,8 +53,8 @@ With `Seed__Demo=true` (the compose stack) the start-up creates `lead@demo.local
 curl -s -H "Content-Type: application/json" -d '{"email":"lead@demo.local","password":"<SEED_PASSWORD>"}' http://localhost:5080/api/v1/auth/login
 # 2. the projects of the user, with their readiness
 curl -s -H "Authorization: Bearer <accessToken>" http://localhost:5080/api/v1/projects
-# 3. a forecast: P15/P50/P85 of active minutes, confidence, risk, ten analogs
-curl -s -H "Authorization: Bearer <accessToken>" -H "Content-Type: application/json" -d '{"title":"Export download csv archive dump","issueType":"story","components":["export"],"labels":["export","files"],"complexity":5,"userEstimateMinutes":300}' http://localhost:5080/api/v1/projects/<DEMO id>/forecasts
+# 3. a forecast: P15/P50/P85 of minutes, confidence, risk, up to ten analogs
+curl -s -H "Authorization: Bearer <accessToken>" -H "Content-Type: application/json" -d '{"title":"Export download csv archive dump","issueType":"story","components":["export"],"labels":["export","files"],"userEstimateMinutes":300}' http://localhost:5080/api/v1/projects/<DEMO id>/forecasts
 ```
 
 The whole path (exclude an analog and recalculate, tie a forecast to an issue, the profile of accuracy, "can I trust it", parameters, the
@@ -89,8 +90,8 @@ for `dotnet run` use `dotnet user-secrets set Seed:Password <password> --project
 with `Seed__Demo=true` in Production. A second start changes nothing.
 
 Optionally, `Seed__DemoFeedback=true` (compose: `SEED_DEMO_FEEDBACK=true` in `.env`; rebuild with `docker compose up -d --build api`) also fills
-`DEMO` with 44 forecasts of five authors that have an actual time, so that "can I trust it" and "my accuracy" show data (one month of the trust
-page is hidden on purpose, by the rule of small groups). `Seed__DemoFeedbackReset=true` makes them again, `Seed__DemoFeedbackLinkAccounts=true`
+`DEMO` with forecasts that have an actual time (62 of seven authors with the default `kMinGroup` of 5), so that "can I trust it" and "my
+accuracy" show data (one month of the trust page is hidden on purpose, by the rule of small groups). `Seed__DemoFeedbackReset=true` makes them again, `Seed__DemoFeedbackLinkAccounts=true`
 also confirms a tracker account for each author. Off by default, refused in Production; how to use it, what it leaves behind and what to do if
 it stops the start: [docs/operations.md](docs/operations.md#demo-feedback-seed-optional), the design: [ADR 0013](docs/adr/0013-demo-feedback-seed.md).
 
@@ -141,8 +142,8 @@ token answers `401` with `"code":"auth.unauthorized"`. `GET /api/v1/meta` needs 
 ## Tracker connections and projects
 
 A user connects a tracker, picks one of its projects and becomes that project's team lead (design: [docs/trackers.md](docs/trackers.md),
-[ADR 0006](docs/adr/0006-tracker-port.md)). Only the demo tracker (`fake`) exists so far; it is on in Development and in the compose
-stack (`Trackers__EnableFake=true`). Its address decides what happens, so `https://demo.fake.local` works and `https://down.fake.local`
+[ADR 0006](docs/adr/0006-tracker-port.md)). Two trackers exist: Jira Cloud (`jira`, an API token) and the demo tracker (`fake`), which is on in
+Development and in the compose stack (`Trackers__EnableFake=true`). Its address decides what happens, so `https://demo.fake.local` works and `https://down.fake.local`
 simulates an outage (all scenario hosts are in [docs/trackers.md](docs/trackers.md)). With a token from *Authentication* above
 (`curl.exe` in Windows PowerShell):
 
@@ -206,17 +207,18 @@ when Docker is not available; a step that cannot start the container fails with 
 ```
 planner-api/
 ├─ CLAUDE.md, README.md
-├─ plans/                 implementation plans (00-architecture.md first); plans/later/: plans of L1..L4, not started
-├─ later/                 the mathematics of L1 (frozen: nothing here is used by the code)
-├─ docs/                  architecture.md, operations.md, perf.md, api.md, DATABASE.md, adr/, per-topic documents
+├─ plans/                 implementation plans (00-architecture.md first); kept on the author's machine, not in the repository
+├─ docs/                  README.md (the map), architecture.md, forecasting.md, DATABASE.md, adr/, per-topic documents
 ├─ openapi/               planner.v1.json (generated by the build)
 ├─ src/
-│  ├─ Planner.Domain/                       entities, value objects, pure logic, the forecast engine (no packages)
+│  ├─ Planner.Domain/                       entities, value objects, pure logic, the forecast engine and sprint simulation (no packages)
 │  ├─ Planner.Application/                  use cases, ports, Result, decorators
 │  ├─ Planner.Infrastructure/               EF Core/PostgreSQL, identity, Hangfire jobs, history cache, secret protection
 │  ├─ Planner.Infrastructure.Trackers.Fake/ the demo tracker (data with a known truth)
+│  ├─ Planner.Infrastructure.Trackers.Jira/ the Jira Cloud adapter
 │  └─ Planner.WebApi/                       controllers, middleware, composition root
-├─ tests/                 unit, integration (Testcontainers), contract, architecture and performance tests
+├─ tools/Planner.JiraSeed/ fills a test project of Jira for the live check (plan 22)
+├─ tests/                 unit, integration (Testcontainers), contract, architecture, quality and performance tests
 ├─ docker/Dockerfile, docker-compose.yml
 ```
 
@@ -231,15 +233,15 @@ to the tracker stays in it (types, field names, paging, the vocabulary); the res
 fixtures (WireMock.Net), and write `TODO(verify)` and a line in [docs/open-questions.md](docs/open-questions.md) for everything taken from
 documentation and not from a real system. See [docs/trackers.md](docs/trackers.md) and [ADR 0006](docs/adr/0006-tracker-port.md).
 
-## Plans and `later/`
+## Plans
 
 `plans/` has one plan per step (`00-architecture.md` is the shared reference; `CLAUDE.md` holds the rules, the status and the decisions that
-bind later steps). `plans/later/` holds plans that are not started (L1 real mathematics, L2 sprint forecast, L3 evaluation, L4 Azure DevOps) and
-`later/` the mathematics for L1: both are frozen, and the code must not use them until their plan is taken up.
+bind later steps). What is left out of the product is listed in [docs/open-questions.md](docs/open-questions.md).
 
 ## Documents
 
-[architecture](docs/architecture.md) · [operations](docs/operations.md) · [performance](docs/perf.md) · [endpoints](docs/api.md) ·
+[map](docs/README.md) · [traceability](docs/traceability.md) · [acceptance](docs/acceptance.md) · [testing](docs/testing.md) ·
+[quality](docs/quality.md) · [architecture](docs/architecture.md) · [operations](docs/operations.md) · [performance](docs/perf.md) · [endpoints](docs/api.md) ·
 [API changelog](docs/api-changelog.md) · [error codes](docs/error-codes.md) · [database](docs/DATABASE.md) · [privacy](docs/privacy.md) ·
 [import](docs/sync.md) · [forecasting](docs/forecasting.md) · [analytics](docs/analytics.md) · [project administration](docs/projects-admin.md) ·
 [trackers](docs/trackers.md) · [demo data](docs/fake-dataset.md) · [demo requests](docs/demo.http) · [open questions](docs/open-questions.md) ·

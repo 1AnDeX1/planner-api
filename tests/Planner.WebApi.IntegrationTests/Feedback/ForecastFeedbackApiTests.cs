@@ -13,6 +13,7 @@ namespace Planner.WebApi.IntegrationTests.Feedback;
 /// that fills it.
 /// </summary>
 [Collection(FeedbackTestGroup.Name)]
+[Trait("UC", "UC-04")]
 public class ForecastFeedbackApiTests
 {
     private readonly FeedbackFixture _fixture;

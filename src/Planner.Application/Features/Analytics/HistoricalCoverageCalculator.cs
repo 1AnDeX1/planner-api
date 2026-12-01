@@ -44,8 +44,28 @@ public sealed class HistoricalCoverageCalculator
         _engine = engine;
     }
 
-    public async Task<HistoricalCoverageDto> CalculateAsync(HistorySnapshot history, ForecastParameters parameters, DateTimeOffset now, CancellationToken ct)
+    /// <summary>The backtest in the variant of <paramref name="history"/>.</summary>
+    public Task<HistoricalCoverageDto> CalculateAsync(HistorySnapshot history, ForecastParameters parameters, DateTimeOffset now, CancellationToken ct)
+        => CalculateAsync(history, history.Variant, parameters, now, ct);
+
+    /// <summary>
+    /// The backtest in <paramref name="variant"/> (plan 20): the model and the features of every target are those of that variant, so
+    /// <paramref name="history"/> must be of it. The card "check on recent issues" uses <see cref="FeatureVariant.Creation"/>. A backtest of
+    /// <see cref="FeatureVariant.Final"/> is optimistic: the final text of a target holds what was learned only by doing the work.
+    /// </summary>
+    public async Task<HistoricalCoverageDto> CalculateAsync(
+        HistorySnapshot history,
+        FeatureVariant variant,
+        ForecastParameters parameters,
+        DateTimeOffset now,
+        CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(history);
+        if (history.Variant != variant)
+        {
+            throw new ArgumentException($"The history is of the variant {history.Variant}, not {variant}.", nameof(history));
+        }
+
         var targets = history.Issues
             .Where(issue => !string.IsNullOrEmpty(issue.IssueType))
             .OrderByDescending(issue => issue.CompletedAt)
@@ -60,23 +80,11 @@ public sealed class HistoricalCoverageCalculator
         }
 
         var model = await _models.GetAsync(history, parameters, parameters.TextMode, now, ct);
-        var useConcepts = model.TextModeUsed == TextMode.Claude;
 
         int evaluated = 0, refused = 0, hits = 0;
         foreach (var target in targets)
         {
-            var request = new ForecastRequest(
-                target.IssueType!,
-                target.Components,
-                target.Labels,
-                target.Tokens,
-                useConcepts ? target.Concepts ?? [] : null,
-                null,
-                target.CompletedAt,
-                new HashSet<Guid>(),
-                new HashSet<Guid>());
-
-            var result = _engine.RunHistorical(request, model, parameters);
+            var result = HistoricalForecast.Of(_engine, model, parameters, target);
             if (result.Status != ForecastStatus.Ok)
             {
                 refused++;

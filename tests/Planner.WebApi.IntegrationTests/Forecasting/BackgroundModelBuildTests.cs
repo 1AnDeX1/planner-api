@@ -14,7 +14,8 @@ namespace Planner.WebApi.IntegrationTests.Forecasting;
 /// <summary>
 /// Plan 14, the background build of the cluster model (<see cref="BuildForecastModelJob"/>): it is asked for after a successful run and after a
 /// change of the parameters, it leaves the model in the cache so that the next forecast does not build it again, a change of a parameter builds
-/// it again, a forecast that comes before the job builds it itself, and a request and the job share one build.
+/// it again, a forecast that comes before the job builds it itself, and a request and the job share one build. Since plan 20 the job builds
+/// two models, one per variant of the features.
 /// </summary>
 [Collection(ForecastTestGroup.Name)]
 public class BackgroundModelBuildTests
@@ -83,13 +84,14 @@ public class BackgroundModelBuildTests
 
         await RunJobAsync(world.ProjectId);
 
-        Models.BuildCount.ShouldBe(built + 1);
+        Models.BuildCount.ShouldBe(built + 2, "one model per variant of the features");
         (await IsCachedAsync(world.ProjectId, ForecastParameters.Default)).ShouldBeTrue();
 
         (await AdminSupport.CreateForecastAsync(world)).StatusCode.ShouldBe(HttpStatusCode.Created);
         (await AdminSupport.CreateForecastAsync(world)).StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await world.SendAsync(HttpMethod.Post, "/forecasts", new { title = "Export report", issueType = "story", confidentInTask = true })).StatusCode.ShouldBe(HttpStatusCode.Created);
 
-        Models.BuildCount.ShouldBe(built + 1, "the forecasts used the model the job built");
+        Models.BuildCount.ShouldBe(built + 2, "the forecasts of both variants used the models the job built");
     }
 
     [DockerFact]
@@ -117,7 +119,7 @@ public class BackgroundModelBuildTests
         _fixture.Factory.Warmer.Requested.Skip(before).ShouldBe([world.ProjectId]);
         await RunJobAsync(world.ProjectId);
 
-        Models.BuildCount.ShouldBe(built + 1, "the model of the new parameters is built");
+        Models.BuildCount.ShouldBe(built + 2, "the models of the new parameters are built, one per variant");
         (await IsCachedAsync(world.ProjectId, ForecastParameters.Default with { NCl = 12 })).ShouldBeTrue();
 
         // The same value again changes nothing and asks for nothing.
@@ -164,7 +166,7 @@ public class BackgroundModelBuildTests
         await Task.WhenAll(forecast, job);
 
         (await forecast).StatusCode.ShouldBe(HttpStatusCode.Created);
-        Models.BuildCount.ShouldBe(built + 1, "whoever came second waited for the build of the first");
+        Models.BuildCount.ShouldBe(built + 2, "whoever came second to the model at creation waited for the build of the first; the job built the final one too");
     }
 
     [DockerFact]

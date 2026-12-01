@@ -4,6 +4,7 @@ using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Abstractions.Security;
 using Planner.Application.Common;
 using Planner.Domain.Forecasting.Engines;
+using Planner.Domain.Forecasting.Model;
 
 namespace Planner.Application.Features.Analytics;
 
@@ -121,7 +122,13 @@ public sealed class GetTrustHandler : IQueryHandler<GetTrustQuery, TrustDto>
             hiddenCount > 0,
             hiddenCount,
             monthly,
-            await _coverage.CalculateAsync(await _history.GetAsync(query.ProjectId, ct), parameters, now, ct));
+            // The card "check on recent issues" is the backtest of the default variant, the features at creation (plan 20).
+            await _coverage.CalculateAsync(
+                await _history.GetAsync(query.ProjectId, FeatureVariant.Creation, ct),
+                FeatureVariant.Creation,
+                parameters,
+                now,
+                ct));
     }
 
     /// <summary>The first instant of the oldest month of the window (UTC), the current month counting as the first of <paramref name="months"/>.</summary>

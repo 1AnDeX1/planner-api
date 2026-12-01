@@ -10,6 +10,7 @@ using Planner.WebApi.IntegrationTests.TestSupport;
 namespace Planner.WebApi.IntegrationTests.Sync;
 
 /// <summary>States and failures of a run: one active run per project, a run that fails, a run that died, a job delivered twice.</summary>
+[Trait("UC", "UC-01")]
 public class SyncRunLifecycleTests : IClassFixture<SyncApiFactory>
 {
     private readonly SyncApiFactory _factory;

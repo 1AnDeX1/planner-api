@@ -7,10 +7,13 @@ using Planner.Infrastructure.Persistence.Conversions;
 
 namespace Planner.Infrastructure.Persistence.Configurations;
 
-/// <summary>docs/DATABASE.md, 4.6 (the issue) and 4.7 (its snapshot, a table of its own with the issue's key).</summary>
+/// <summary>docs/DATABASE.md, 4.6 (the issue), 4.7 (its snapshot at creation) and 4.7.1 (its final features, plan 20): each a table of its own with the issue's key.</summary>
 public sealed class IssueConfiguration : IEntityTypeConfiguration<Issue>
 {
     public const string Table = "issue";
+
+    /// <summary>The table of the final features (plan 20).</summary>
+    public const string FinalFeaturesTable = "issue_features_final";
 
     public void Configure(EntityTypeBuilder<Issue> builder)
     {
@@ -66,6 +69,7 @@ public sealed class IssueConfiguration : IEntityTypeConfiguration<Issue>
 
 
         builder.OwnsOne(i => i.Features, ConfigureFeatures);
+        builder.OwnsOne(i => i.FinalFeatures, ConfigureFinalFeatures);
 
         builder.HasIndex(i => new { i.ProjectId, i.ExternalId }).HasDatabaseName("ux_issue_project_external_id").IsUnique();
 
@@ -96,10 +100,12 @@ public sealed class IssueConfiguration : IEntityTypeConfiguration<Issue>
             t.HasCheckConstraint(EnumColumns.CheckName(table, "story_points_origin"), EnumColumns.CheckSql<StoryPointsOrigin>("story_points_origin"));
         });
 
-        // The key of the snapshot is the key of its issue.
+        // The key of the snapshot is the key of its issue. The names are fixed: the same type is owned twice since plan 20, which would
+        // otherwise rename the constraints of this table.
         features.Property<Guid>("IssueId").HasColumnName("issue_id");
-        features.HasKey("IssueId");
+        features.HasKey("IssueId").HasName("pk_issue_features");
         features.WithOwner().HasForeignKey("IssueId");
+        features.OwnedEntityType.FindOwnership()!.SetConstraintName("fk_issue_features_issue_id");
 
         features.Property(f => f.FeatureVersion).IsRequired();
         features.Property(f => f.IssueType).IsRequired();
@@ -122,5 +128,32 @@ public sealed class IssueConfiguration : IEntityTypeConfiguration<Issue>
         features.HasIndex(f => f.IssueType).HasDatabaseName("ix_issue_features_issue_type");
         features.HasIndex(f => f.ComplexityMappingVersion).HasDatabaseName("ix_issue_features_complexity_mapping_version");
     }
-}
 
+    /// <summary>The final variant (plan 20): the same type as the snapshot, without the story points and the complexity the forecast does not read.</summary>
+    private static void ConfigureFinalFeatures(OwnedNavigationBuilder<Issue, IssueFeatures> features)
+    {
+        features.ToTable(FinalFeaturesTable);
+
+        features.Property<Guid>("IssueId").HasColumnName("issue_id");
+        features.HasKey("IssueId").HasName("pk_issue_features_final");
+        features.WithOwner().HasForeignKey("IssueId");
+        features.OwnedEntityType.FindOwnership()!.SetConstraintName("fk_issue_features_final_issue_id");
+
+        features.Property(f => f.FeatureVersion).IsRequired();
+        features.Property(f => f.IssueType).IsRequired();
+        features.Property(f => f.Components).HasTextArray().IsRequired().HasDefaultValueSql("'{}'");
+        features.Property(f => f.Labels).HasTextArray().IsRequired().HasDefaultValueSql("'{}'");
+        features.Property(f => f.Summary).IsRequired();
+        features.Property(f => f.Description).HasColumnName("description_plain").IsRequired().HasDefaultValue(string.Empty);
+        features.Property(f => f.Tokens).HasTextArray().IsRequired().HasDefaultValueSql("'{}'");
+        features.Property(f => f.BuiltAt).IsRequired();
+        features.Property(f => f.Concepts!).HasTextArray();
+        features.Property(f => f.ConceptsVersion);
+        features.Property(f => f.ConceptsBuiltAt);
+
+        features.Ignore(f => f.StoryPoints);
+        features.Ignore(f => f.StoryPointsOrigin);
+        features.Ignore(f => f.Complexity);
+        features.Ignore(f => f.ComplexityMappingVersion);
+    }
+}

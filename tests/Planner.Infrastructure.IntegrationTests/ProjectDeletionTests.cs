@@ -26,8 +26,8 @@ public class ProjectDeletionTests : IDisposable
     // The tables the deletion handles by name (the project itself last).
     private static readonly string[] ExpectedGraph =
     [
-        "planner.issue", "planner.issue_features", "planner.prediction", "planner.prediction_analog",
-        "planner.project", "planner.project_member", "planner.sync_run",
+        "planner.issue", "planner.issue_features", "planner.issue_features_final", "planner.prediction", "planner.prediction_analog",
+        "planner.project", "planner.project_member", "planner.sprint_plan", "planner.sprint_plan_item", "planner.sync_run",
     ];
 
     public void Dispose()
@@ -40,9 +40,12 @@ public class ProjectDeletionTests : IDisposable
     [
         ("issue", "SELECT count(*)::int AS \"Value\" FROM planner.issue WHERE project_id = {0}"),
         ("issue_features", "SELECT count(*)::int AS \"Value\" FROM planner.issue_features f JOIN planner.issue i ON i.id = f.issue_id WHERE i.project_id = {0}"),
+        ("issue_features_final", "SELECT count(*)::int AS \"Value\" FROM planner.issue_features_final f JOIN planner.issue i ON i.id = f.issue_id WHERE i.project_id = {0}"),
         ("sync_run", "SELECT count(*)::int AS \"Value\" FROM planner.sync_run WHERE project_id = {0}"),
         ("prediction", "SELECT count(*)::int AS \"Value\" FROM planner.prediction WHERE project_id = {0}"),
         ("prediction_analog", "SELECT count(*)::int AS \"Value\" FROM planner.prediction_analog a JOIN planner.prediction p ON p.id = a.prediction_id WHERE p.project_id = {0}"),
+        ("sprint_plan", "SELECT count(*)::int AS \"Value\" FROM planner.sprint_plan WHERE project_id = {0}"),
+        ("sprint_plan_item", "SELECT count(*)::int AS \"Value\" FROM planner.sprint_plan_item i JOIN planner.sprint_plan s ON s.id = i.plan_id WHERE s.project_id = {0}"),
         ("project_member", "SELECT count(*)::int AS \"Value\" FROM planner.project_member WHERE project_id = {0}"),
         ("project", "SELECT count(*)::int AS \"Value\" FROM planner.project WHERE id = {0}"),
     ];
@@ -61,10 +64,11 @@ public class ProjectDeletionTests : IDisposable
     private async Task<PredictionWorld> SeedEverythingAsync()
     {
         var world = await PredictionWorld.CreateAsync(_postgres, 14);
-        await world.SaveNewPredictionAsync();
-        await world.SaveNewPredictionAsync();
+        var first = await world.SaveNewPredictionAsync();
+        var second = await world.SaveNewPredictionAsync();
 
         await using var db = world.OpenContext();
+        db.SprintPlans.Add(world.NewSprintPlan("Sprint", first, second));
 
         var run = SyncRun.Queue(world.World.ProjectId, SyncKind.Full, null, TestData.Now);
         run.Start(TestData.Now, null);

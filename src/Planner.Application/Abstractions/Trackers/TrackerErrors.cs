@@ -25,6 +25,9 @@ public static partial class TrackerErrors
     public const string IssueCreationDisabledCode = "tracker.issue_creation_disabled";
     public const string RequestNotSentCode = "tracker.request_not_sent";
 
+    // The open issues (plan 17).
+    public const string SprintScopeUnsupportedCode = "backlog.sprint_scope_unsupported";
+
     /// <summary>How many messages of the tracker an error carries, and how long each may be.</summary>
     public const int MaxMessages = 10;
     public const int MaxMessageLength = 300;
@@ -87,8 +90,11 @@ public static partial class TrackerErrors
         return Error.Validation(IssueTypeNotFoundCode).With(ProblemExtensionNames.AvailableIssueTypes, available.ToArray());
     }
 
-    /// <summary>The tracker of the connection cannot create issues.</summary>
+    /// <summary>The tracker of the connection cannot do what was asked: create issues, or list the open ones.</summary>
     public static Error Unsupported() => Error.Validation(UnsupportedCode);
+
+    /// <summary>The project has no sprints, so there is no active sprint to look at (plan 17).</summary>
+    public static Error SprintScopeUnsupported() => Error.Validation(SprintScopeUnsupportedCode);
 
     /// <summary>
     /// The owner of the connection has not allowed Planner to create issues. A rule of Planner, not an answer of the tracker, hence a 403

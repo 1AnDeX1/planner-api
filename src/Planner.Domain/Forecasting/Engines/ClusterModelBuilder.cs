@@ -9,6 +9,8 @@ namespace Planner.Domain.Forecasting.Engines;
 /// Builds the <see cref="ClusterModel"/>: a pure, deterministic function of the history, the parameters, the moment of the forecast and the
 /// requested way to compare text. The order of the issues in the snapshot does not matter (the issues are put in a fixed order first).
 /// Uses only <c>alphaText</c>, <c>alphaLabels</c>, <c>alphaArea</c>, <c>nCl</c> and <c>seed</c> of the parameters.
+/// A build of a large history takes seconds; it can be cancelled (it is then abandoned, with an <see cref="OperationCanceledException"/>).
+/// The token only says whether to go on: it takes no part in any number of the model.
 /// </summary>
 public static class ClusterModelBuilder
 {
@@ -20,11 +22,19 @@ public static class ClusterModelBuilder
 
     private const int FinalRunSalt = 1_000_000;
 
-    public static ClusterModel Build(HistorySnapshot history, ForecastParameters parameters, DateTimeOffset asOf, TextMode requested, ModelBuildProfile? profile = null)
+    public static ClusterModel Build(
+        HistorySnapshot history,
+        ForecastParameters parameters,
+        DateTimeOffset asOf,
+        TextMode requested,
+        ModelBuildProfile? profile = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(history);
         ArgumentNullException.ThrowIfNull(parameters);
+        cancellationToken.ThrowIfCancellationRequested();
 
+        var parallel = new ParallelOptions { CancellationToken = cancellationToken };
         var phaseStart = profile?.Start() ?? 0;
 
         // Rule 9: only what was completed strictly before the moment of the forecast; a total order, so that nothing depends on the snapshot's.
@@ -43,6 +53,7 @@ public static class ClusterModelBuilder
         var documentFrequency = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var issue in usable)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (var term in TermsOf(issue).Distinct(StringComparer.Ordinal))
             {
                 documentFrequency[term] = documentFrequency.GetValueOrDefault(term) + 1;
@@ -84,7 +95,7 @@ public static class ClusterModelBuilder
             // The vector of an issue depends on that issue and on the (read-only) vocabularies, so they are made in parallel, in their places.
             var members = group.ToArray();
             var made = new ModelIssue[members.Length];
-            Parallel.For(0, members.Length, i =>
+            Parallel.For(0, members.Length, parallel, i =>
             {
                 var issue = members[i];
                 var (blocks, vector) = skeleton.Vectorize(
@@ -98,7 +109,7 @@ public static class ClusterModelBuilder
 
             profile?.Stop(ModelBuildProfile.Vectorize, phaseStart);
 
-            types[group.Key] = BuildType(group.Key, issues, dimension, parameters, profile);
+            types[group.Key] = BuildType(group.Key, issues, dimension, parameters, profile, cancellationToken);
         }
 
         return new ClusterModel(
@@ -130,8 +141,15 @@ public static class ClusterModelBuilder
             : (TextMode.Words, TextFallbackReason.IndexIncomplete);
     }
 
-    private static TypeModel BuildType(string type, List<ModelIssue> issues, int dimension, ForecastParameters parameters, ModelBuildProfile? profile)
+    private static TypeModel BuildType(
+        string type,
+        List<ModelIssue> issues,
+        int dimension,
+        ForecastParameters parameters,
+        ModelBuildProfile? profile,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var clusterable = Enumerable.Range(0, issues.Count).Where(i => !issues[i].Vector.IsZero).ToArray();
         var vectors = clusterable.Select(i => issues[i].Vector).ToArray();
         var n = vectors.Length;
@@ -159,7 +177,7 @@ public static class ClusterModelBuilder
         var seed = parameters.SeedToBits();
         var sampleIndices = SampleIndices(n, DeterministicRandom.Derive(seed, type, 0));
         var sample = sampleIndices.Select(i => vectors[i]).ToArray();
-        var similarity = Silhouette.SimilarityMatrix(sample);
+        var similarity = Silhouette.SimilarityMatrix(sample, cancellationToken);
         profile?.Stop(ModelBuildProfile.SimilarityMatrix, phaseStart);
 
         phaseStart = profile?.Start() ?? 0;
@@ -167,10 +185,11 @@ public static class ClusterModelBuilder
         // made in parallel and the scores put in their places; the choice below goes through them in the order of K, as a loop would.
         var lastK = Math.Min(maxK, sample.Length);
         var scores = new double[lastK + 1];
-        Parallel.For(2, lastK + 1, k =>
+        Parallel.For(2, lastK + 1, new ParallelOptions { CancellationToken = cancellationToken }, k =>
         {
-            var run = SphericalKMeans.Run(sample, dimension, k, new DeterministicRandom(DeterministicRandom.Derive(seed, type, k)));
-            scores[k] = Silhouette.Mean(similarity, run.Assignments, k);
+            var run = SphericalKMeans.Run(
+                sample, dimension, k, new DeterministicRandom(DeterministicRandom.Derive(seed, type, k)), cancellationToken: cancellationToken);
+            scores[k] = Silhouette.Mean(similarity, run.Assignments, k, cancellationToken);
         });
 
         var bestK = 2;
@@ -191,7 +210,8 @@ public static class ClusterModelBuilder
         profile?.Stop(ModelBuildProfile.SelectK, phaseStart);
 
         phaseStart = profile?.Start() ?? 0;
-        var final = SphericalKMeans.Run(vectors, dimension, bestK, new DeterministicRandom(DeterministicRandom.Derive(seed, type, FinalRunSalt + bestK)));
+        var final = SphericalKMeans.Run(
+            vectors, dimension, bestK, new DeterministicRandom(DeterministicRandom.Derive(seed, type, FinalRunSalt + bestK)), cancellationToken: cancellationToken);
         var clusters = new List<ModelCluster>(bestK);
         for (var c = 0; c < bestK; c++)
         {

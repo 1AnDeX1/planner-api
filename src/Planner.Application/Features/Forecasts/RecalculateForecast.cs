@@ -10,18 +10,22 @@ using Planner.Domain.Predictions;
 namespace Planner.Application.Features.Forecasts;
 
 /// <param name="Reason"><c>otherTechnology</c>, <c>anomaly</c>, <c>tooOld</c> or <c>other</c> (camelCase only); may be left out.</param>
-/// <param name="Note">Private to the author: never written to the audit log. At most 500 characters.</param>
+/// <param name="Note">
+/// Private to the author: never written to the audit log. At most 500 characters. For an issue that is excluded already: null keeps the stored
+/// note, an empty text removes it.
+/// </param>
 public sealed record ExcludedAnalogInput(Guid IssueId, string? Reason, string? Note);
 
 /// <summary>
-/// The <b>complete</b> state of the user's actions on a forecast: a missing list is an empty one, a missing estimate means "no estimate".
+/// What changes in the user's actions on a forecast. A part that is not sent keeps what the forecast has stored; a part that is sent replaces
+/// it as a whole, and an empty list (or null) clears it. A null estimate that is sent means "no estimate".
 /// </summary>
 public sealed record RecalculateForecastCommand(
     Guid ProjectId,
     Guid ForecastId,
-    IReadOnlyList<ExcludedAnalogInput>? Excluded,
-    IReadOnlyList<Guid>? Forced,
-    int? UserEstimateMinutes) : ICommand<ForecastDto>, INonTransactionalCommand;
+    Optional<IReadOnlyList<ExcludedAnalogInput>?> Excluded = default,
+    Optional<IReadOnlyList<Guid>?> Forced = default,
+    Optional<int?> UserEstimateMinutes = default) : ICommand<ForecastDto>, INonTransactionalCommand;
 
 public sealed class RecalculateForecastValidator : AbstractValidator<RecalculateForecastCommand>
 {
@@ -30,19 +34,22 @@ public sealed class RecalculateForecastValidator : AbstractValidator<Recalculate
 
     public RecalculateForecastValidator()
     {
-        RuleFor(x => x.Excluded).Must(items => items is null || items.Count <= MaxItems).WithErrorCode("too_many");
-        RuleFor(x => x.Excluded).Must(items => NoDuplicates(items?.Select(item => item?.IssueId))).WithErrorCode("duplicate");
+        // A part that was not sent has no value and passes: the stored state was validated when it was sent.
+        RuleFor(x => x.Excluded).Must(sent => sent.Value is not { } items || items.Count <= MaxItems).WithErrorCode("too_many");
+        RuleFor(x => x.Excluded).Must(sent => NoDuplicates(sent.Value?.Select(item => item?.IssueId))).WithErrorCode("duplicate");
         RuleFor(x => x.Excluded)
-            .Must(items => items is null || items.All(item => item is not null && (item.Reason is null || ForecastSupport.TryParseReason(item.Reason, out _))))
+            .Must(sent => sent.Value is not { } items || items.All(item => item is not null && (item.Reason is null || ForecastSupport.TryParseReason(item.Reason, out _))))
             .WithErrorCode("invalid");
         RuleFor(x => x.Excluded)
-            .Must(items => items is null || items.All(item => item?.Note is null || item.Note.Length <= MaxNoteLength))
+            .Must(sent => sent.Value is not { } items || items.All(item => item?.Note is null || item.Note.Length <= MaxNoteLength))
             .WithErrorCode("too_long");
 
-        RuleFor(x => x.Forced).Must(items => items is null || items.Count <= MaxItems).WithErrorCode("too_many");
-        RuleFor(x => x.Forced).Must(items => NoDuplicates(items?.Select(id => (Guid?)id))).WithErrorCode("duplicate");
+        RuleFor(x => x.Forced).Must(sent => sent.Value is not { } items || items.Count <= MaxItems).WithErrorCode("too_many");
+        RuleFor(x => x.Forced).Must(sent => NoDuplicates(sent.Value?.Select(id => (Guid?)id))).WithErrorCode("duplicate");
 
-        RuleFor(x => x.UserEstimateMinutes).InclusiveBetween(1, CreateForecastValidator.MaxEstimateMinutes).WithErrorCode("out_of_range");
+        RuleFor(x => x.UserEstimateMinutes)
+            .Must(sent => sent.Value is not { } minutes || minutes is >= 1 and <= CreateForecastValidator.MaxEstimateMinutes)
+            .WithErrorCode("out_of_range");
     }
 
     private static bool NoDuplicates(IEnumerable<Guid?>? ids)
@@ -52,15 +59,17 @@ public sealed class RecalculateForecastValidator : AbstractValidator<Recalculate
             return true;
         }
 
+        // A null element is not an id: it is reported as invalid, not as a duplicate of another null.
         var seen = new HashSet<Guid?>();
-        return ids.All(seen.Add);
+        return ids.Where(id => id is not null).All(seen.Add);
     }
 }
 
 /// <summary>
-/// Calculates the forecast again from the user's actions. It uses the <b>stored</b> moment of the forecast and the <b>stored</b> parameters
-/// with the <b>current</b> history, so that the difference between two revisions comes from what the user did and from the history, not from
-/// a team lead changing the parameters. Only the author can do it. The command is marked <see cref="INonTransactionalCommand"/> because the handler
+/// Calculates the forecast again from the user's actions: those stored with the forecast, changed by what the request sends
+/// (<see cref="Prediction.UserActions"/>, ADR 0019); the new state is stored whatever the result is, a refusal included. It uses the
+/// <b>stored</b> moment of the forecast and the <b>stored</b> parameters with the <b>current</b> history, so that the difference between two
+/// revisions comes from what the user did and from the history, not from a team lead changing the parameters. Only the author can do it. The command is marked <see cref="INonTransactionalCommand"/> because the handler
 /// runs the unit of work itself: that is how a concurrent change of the same forecast is answered with the forecast's own code
 /// (<c>forecast.concurrent_update</c>) and not the general one.
 /// </summary>
@@ -122,51 +131,74 @@ public sealed class RecalculateForecastHandler : ICommandHandler<RecalculateFore
             return Error.NotFound(ForecastErrors.NotFoundCode);
         }
 
-        var snapshot = await _history.GetAsync(command.ProjectId, ct);
+        // The variant of the features is part of the snapshot of the forecast: a recalculation keeps it (plan 20).
+        var snapshot = await _history.GetAsync(command.ProjectId, prediction.FeatureVariant, ct);
 
         // What can count: an issue of the current history that was completed before the forecast's own moment.
         bool InPool(Guid id) => snapshot.Find(id) is { } issue && issue.CompletedAt < prediction.AsOf;
 
-        var forcedError = CheckForced(command.Forced ?? [], snapshot, prediction.AsOf);
-        if (forcedError is not null)
+        // An added issue that the request names must count; one that is only stored and no longer can is dropped (below).
+        if (command.Forced.IsSet)
         {
-            return forcedError;
+            var forcedError = CheckForced(command.Forced.Value ?? [], snapshot, prediction.AsOf);
+            if (forcedError is not null)
+            {
+                return forcedError;
+            }
         }
 
-        // Unknown ids (for example of issues deleted since) are ignored without a word.
-        var excluded = (command.Excluded ?? []).Where(item => InPool(item.IssueId)).ToList();
-        var forced = (command.Forced ?? []).ToHashSet();
+        var before = prediction.UserActions;
 
-        var excludedIds = excluded.Select(item => item.IssueId).ToHashSet();
+        var excluded = command.Excluded.IsSet
+            ? Replace(before.Excluded, command.Excluded.Value ?? [], InPool)
+            : before.Excluded;
+        var forced = command.Forced.IsSet
+            ? command.Forced.Value ?? []
+            : [.. before.Forced.Where(InPool)];
+        Guid[] skipped = command.Forced.IsSet ? [] : [.. before.Forced.Where(id => !InPool(id)).Order()];
+        var actions = new UserActions(excluded, forced);
 
         // The concepts kept with the forecast are used again, and the service is not asked a second time.
-        var input = prediction.ToInput() with { UserEstimateMinutes = command.UserEstimateMinutes };
+        var input = prediction.ToInput() with { UserEstimateMinutes = command.UserEstimateMinutes.Or(prediction.UserEstimateMinutes) };
         var forecast = await _calculator.CalculateAsync(
             snapshot,
             input,
             prediction.Parameters,
             prediction.AsOf,
-            excludedIds,
-            forced,
+            actions.Excluded.Select(item => item.IssueId).ToHashSet(),
+            actions.Forced.ToHashSet(),
             prediction.Concepts,
             mayAskTheService: false,
             prediction.TextFallback,
             ct);
 
-        var exclusions = excluded.ToDictionary(
-            item => item.IssueId,
-            item => new ExclusionInfo(ForecastSupport.TryParseReason(item.Reason, out var reason) ? reason : null, item.Note));
-
-        // The state before, read from the rows that the recalculation replaces.
-        var before = PriorState.From(prediction);
         var previousP50 = prediction.P50Minutes;
 
-        prediction.Recalculate(input, snapshot.IndexVersion, forecast, exclusions, Prediction.ToStoredPrecision(_timeProvider.GetUtcNow()));
+        prediction.Recalculate(input, snapshot.IndexVersion, forecast, actions, Prediction.ToStoredPrecision(_timeProvider.GetUtcNow()));
         await _predictions.ReplaceAnalogsAsync(prediction.Id, prediction.Analogs, ct);
 
-        RecordAudit(prediction, command.ProjectId, before, excluded, forced, previousP50);
+        RecordAudit(prediction, command.ProjectId, before, skipped, previousP50);
 
         return await _mapper.MapAsync(prediction, ct);
+    }
+
+    // The exclusions a request sends, in place of the stored ones. Unknown ids (for example of issues deleted since) are ignored without a
+    // word; an id that is excluded already is not unknown, so sending the stored state back never loses a part of it.
+    private static List<UserExclusion> Replace(
+        IReadOnlyList<UserExclusion> stored,
+        IReadOnlyList<ExcludedAnalogInput> sent,
+        Func<Guid, bool> inPool)
+    {
+        var known = stored.ToDictionary(item => item.IssueId);
+        return
+        [
+            .. sent
+                .Where(item => known.ContainsKey(item.IssueId) || inPool(item.IssueId))
+                .Select(item => new UserExclusion(
+                    item.IssueId,
+                    ForecastSupport.TryParseReason(item.Reason, out var reason) ? reason : null,
+                    UserExclusion.NoteAfter(item.Note, known.GetValueOrDefault(item.IssueId)?.Note))),
+        ];
     }
 
     private static Error? CheckForced(IReadOnlyList<Guid> forced, HistorySnapshot snapshot, DateTimeOffset asOf)
@@ -193,9 +225,8 @@ public sealed class RecalculateForecastHandler : ICommandHandler<RecalculateFore
     private void RecordAudit(
         Prediction prediction,
         Guid projectId,
-        PriorState before,
-        IReadOnlyList<ExcludedAnalogInput> excluded,
-        IReadOnlySet<Guid> forced,
+        UserActions before,
+        Guid[] skippedForced,
         int? previousP50)
     {
         var target = prediction.Id.ToString();
@@ -207,22 +238,24 @@ public sealed class RecalculateForecastHandler : ICommandHandler<RecalculateFore
             records.Add(new AuditRecord(action, projectId, "prediction", target, details));
         }
 
-        var nowExcluded = excluded.ToDictionary(item => item.IssueId);
-        foreach (var item in excluded.OrderBy(item => item.IssueId).Where(item => !before.Excluded.Contains(item.IssueId)))
+        var now = prediction.UserActions;
+        var excludedBefore = before.Excluded.Select(item => item.IssueId).ToHashSet();
+        var excludedNow = now.Excluded.Select(item => item.IssueId).ToHashSet();
+        foreach (var item in now.Excluded.OrderBy(item => item.IssueId).Where(item => !excludedBefore.Contains(item.IssueId)))
         {
             // The reason is a code; the note is private to the author and stays out.
             Add(AuditActions.AnalogExcluded, item.IssueId, new Dictionary<string, object?>
             {
-                ["reason"] = ForecastSupport.TryParseReason(item.Reason, out var reason) ? ForecastSupport.Camel(reason) : null,
+                ["reason"] = item.Reason is { } reason ? ForecastSupport.Camel(reason) : null,
             });
         }
 
-        foreach (var id in before.Excluded.Order().Where(id => !nowExcluded.ContainsKey(id)))
+        foreach (var id in excludedBefore.Order().Where(id => !excludedNow.Contains(id)))
         {
             Add(AuditActions.AnalogIncluded, id, []);
         }
 
-        foreach (var id in forced.Order().Where(id => !before.Forced.Contains(id)))
+        foreach (var id in now.Forced.Order().Where(id => !before.Forced.Contains(id)))
         {
             Add(AuditActions.AnalogAddedManually, id, []);
         }
@@ -238,6 +271,12 @@ public sealed class RecalculateForecastHandler : ICommandHandler<RecalculateFore
             recalculated["abstainReason"] = ForecastSupport.Camel(reasonOfRefusal);
         }
 
+        // Added issues that were stored and can no longer count have left the state without anybody asking: the log says which.
+        if (skippedForced.Length > 0)
+        {
+            recalculated["skippedForcedIssueIds"] = skippedForced;
+        }
+
         // The summary of the call always gets in; a flood of analog records does not push it out.
         foreach (var record in records.Take(MaxAuditRecords - 1))
         {
@@ -245,19 +284,5 @@ public sealed class RecalculateForecastHandler : ICommandHandler<RecalculateFore
         }
 
         _audit.Record(new AuditRecord(AuditActions.PredictionRecalculated, projectId, "prediction", target, recalculated));
-    }
-
-    /// <summary>What the user's actions were before this call, as the stored rows say.</summary>
-    private sealed record PriorState(
-        IReadOnlySet<Guid> Excluded,
-        IReadOnlySet<Guid> Forced)
-    {
-        public static PriorState From(Prediction prediction)
-        {
-            var rows = prediction.Analogs.Where(row => row.Kind == AnalogKind.Analog).ToArray();
-            return new PriorState(
-                rows.Where(row => row.ExcludedByUser).Select(row => row.AnalogIssueId).ToHashSet(),
-                rows.Where(row => row.AddedManually).Select(row => row.AnalogIssueId).ToHashSet());
-        }
     }
 }

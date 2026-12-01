@@ -9,6 +9,7 @@ using Planner.Domain.Integrations;
 
 namespace Planner.Application.UnitTests.Features;
 
+[Trait("UC", "UC-01")]
 public class ConnectionTests
 {
     private const string Token = "secret-token-123";

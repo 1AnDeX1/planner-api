@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using Planner.Application.Abstractions.Forecasting;
 using Planner.Application.Abstractions.Persistence;
 using Planner.Application.Common;
+using Planner.Application.Features.Analytics;
 using Planner.Application.Features.Connections;
 using Planner.Application.Features.Forecasts;
 using Planner.Application.Features.Issues;
@@ -55,7 +56,7 @@ internal sealed class FakeModelProvider : IForecastModelProvider
     {
         Calls++;
         ModesAsked.Add(mode);
-        return Task.FromResult(ClusterModelBuilder.Build(history, parameters, asOf, mode));
+        return Task.FromResult(ClusterModelBuilder.Build(history, parameters, asOf, mode, cancellationToken: ct));
     }
 }
 
@@ -88,10 +89,18 @@ internal sealed class FakeHistoryProvider : IHistoryProvider
 
     public int Calls { get; private set; }
 
-    public Task<HistorySnapshot> GetAsync(Guid projectId, CancellationToken ct)
+    /// <summary>The history of the final variant (plan 20); the history at creation when it is not set.</summary>
+    public HistorySnapshot? FinalSnapshot { get; set; }
+
+    public List<FeatureVariant> Variants { get; } = [];
+
+    public Task<HistorySnapshot> GetAsync(Guid projectId, CancellationToken ct) => GetAsync(projectId, FeatureVariant.Creation, ct);
+
+    public Task<HistorySnapshot> GetAsync(Guid projectId, FeatureVariant variant, CancellationToken ct)
     {
         Calls++;
-        return Task.FromResult(Snapshot);
+        Variants.Add(variant);
+        return Task.FromResult(variant == FeatureVariant.Final ? FinalSnapshot ?? Snapshot : Snapshot);
     }
 }
 
@@ -123,6 +132,14 @@ internal sealed class FakeConceptIndexStore : IConceptIndexStore
 
     public Task SaveAsync(IReadOnlyDictionary<Guid, IReadOnlyList<string>> concepts, string version, DateTimeOffset now, CancellationToken ct)
         => Task.CompletedTask;
+
+    public Task<int> CopyFinalFromCreationAsync(Guid projectId, string version, DateTimeOffset now, CancellationToken ct) => Task.FromResult(0);
+
+    public Task<IReadOnlyList<ConceptCandidate>> ListMissingFinalAsync(Guid projectId, string version, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<ConceptCandidate>>([]);
+
+    public Task SaveFinalAsync(IReadOnlyDictionary<Guid, IReadOnlyList<string>> concepts, string version, DateTimeOffset now, CancellationToken ct)
+        => Task.CompletedTask;
 }
 
 internal sealed class InMemoryPredictionRepository : IPredictionRepository
@@ -133,6 +150,16 @@ internal sealed class InMemoryPredictionRepository : IPredictionRepository
 
     public Task<Prediction?> GetOwnedAsync(Guid projectId, Guid predictionId, Guid userId, bool track, CancellationToken ct)
         => Task.FromResult(Items.FirstOrDefault(p => p.Id == predictionId && p.ProjectId == projectId && p.CreatedByUserId == userId));
+
+    public Task<IReadOnlyList<LinkedForecastRef>> ListOwnedLinkedAsync(Guid projectId, Guid userId, string issueKey, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<LinkedForecastRef>>(
+        [
+            .. Items
+                .Where(p => p.ProjectId == projectId && p.CreatedByUserId == userId && p.LinkedExternalKey == issueKey)
+                .OrderByDescending(p => p.CreatedAt)
+                .ThenByDescending(p => p.Id)
+                .Select(p => new LinkedForecastRef(p.Id, p.ActualEffortMinutes)),
+        ]);
 
     public void Add(Prediction prediction) => Items.Add(prediction);
 
@@ -150,6 +177,24 @@ internal sealed class FakePredictionQueries : IPredictionQueries
     public FakePredictionQueries(InMemoryPredictionRepository predictions)
     {
         _predictions = predictions;
+    }
+
+    /// <summary>What <see cref="ListOwnLinkedAsync"/> answers, by user.</summary>
+    public Dictionary<Guid, IReadOnlyList<LinkedForecastRow>> Linked { get; } = [];
+
+    public Task<IReadOnlyList<LinkedForecastRow>> ListOwnLinkedAsync(Guid projectId, Guid userId, CancellationToken ct)
+        => Task.FromResult(Linked.TryGetValue(userId, out var rows) ? rows : []);
+
+    /// <summary>What <see cref="ListForExportAsync"/> answers, and whom and what it was last asked about.</summary>
+    public IReadOnlyList<ForecastExportRow> ExportRows { get; set; } = [];
+
+    public (Guid ProjectId, Guid UserId, ForecastExportCriteria Criteria)? ExportAsked { get; private set; }
+
+    public Task<IReadOnlyList<ForecastExportRow>> ListForExportAsync(
+        Guid projectId, Guid userId, ForecastExportCriteria criteria, CancellationToken ct)
+    {
+        ExportAsked = (projectId, userId, criteria);
+        return Task.FromResult(ExportRows);
     }
 
     public Task<PagedResult<ForecastListItemDto>> ListAsync(Guid projectId, Guid userId, int page, int pageSize, CancellationToken ct)
@@ -330,7 +375,10 @@ internal sealed class ForecastWorld
     }
 
     public CreateForecastHandler Create(Guid? userId = null)
-        => new(AccessOf(userId), World.ProjectQueries, History, Calculator, Predictions, Mapper, World.Audit, World.Time);
+        => new(AccessOf(userId), Factory(), Mapper);
+
+    public ForecastFactory Factory()
+        => new(World.ProjectQueries, History, Calculator, Predictions, World.Audit, World.Time);
 
     public RecalculateForecastHandler Recalculate(Guid? userId = null, IUnitOfWork? unitOfWork = null)
         => new(AccessOf(userId), Predictions, History, Calculator, Mapper, World.Audit, unitOfWork ?? World.UnitOfWork, World.Time);
@@ -414,6 +462,32 @@ internal sealed class FakeAccuracyQueries : IAccuracyQueries
     }
 
     public EstimationGroupRow TeamRow { get; set; } = new(string.Empty, 0, 0, null, 0, 0);
+
+    public IReadOnlyList<AccuracyPointDto> Points { get; set; } = [];
+
+    public IReadOnlyList<ResolvedForecast> Resolved { get; set; } = [];
+
+    public IReadOnlyList<IssueTime> IssueTimes { get; set; } = [];
+
+    public IReadOnlyList<ForecastOutcome> Outcomes { get; set; } = [];
+
+    /// <summary>The primary person of every issue a test knows; an issue that is not here has none.</summary>
+    public Dictionary<Guid, Guid> PrimaryPersons { get; } = [];
+
+    public Task<IReadOnlyList<AccuracyPointDto>> GetOwnForecastPointsAsync(Guid projectId, Guid currentUserId, CancellationToken ct)
+    {
+        UsersAsked.Add(currentUserId);
+        return Task.FromResult(Points);
+    }
+
+    public Task<IReadOnlyList<ResolvedForecast>> GetResolvedForecastsAsync(Guid projectId, CancellationToken ct) => Task.FromResult(Resolved);
+
+    public Task<IReadOnlyList<IssueTime>> GetIssueTimesAsync(Guid projectId, CancellationToken ct) => Task.FromResult(IssueTimes);
+
+    public Task<IReadOnlyList<ForecastOutcome>> GetForecastOutcomesAsync(Guid projectId, CancellationToken ct) => Task.FromResult(Outcomes);
+
+    public Task<int> CountPrimaryPersonsAsync(Guid projectId, IReadOnlyCollection<Guid> issueIds, CancellationToken ct)
+        => Task.FromResult(issueIds.Where(PrimaryPersons.ContainsKey).Select(id => PrimaryPersons[id]).Distinct().Count());
 
     public Task<EstimationGroupRow> GetTeamEstimatesAsync(Guid projectId, decimal factor, CancellationToken ct) => Task.FromResult(TeamRow);
 

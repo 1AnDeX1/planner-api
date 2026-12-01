@@ -125,7 +125,18 @@ public sealed record ForecastDto(
     ForecastActualDto? Actual,
     ActualStatus ActualStatus,
     ActualUnavailableReason? ActualUnavailableReason,
-    AnalogSourcesDto AnalogSources);
+    AnalogSourcesDto AnalogSources,
+    bool ConfidentInTask,
+    UserActionsDto UserActions);
+
+/// <summary>One analog the author left out, as it is stored.</summary>
+public sealed record UserExclusionDto(Guid IssueId, Planner.Domain.Predictions.ExclusionReason? Reason, string? Note);
+
+/// <summary>
+/// What the author did to the analogs: the whole stored state, whatever the result is (a refusal included). A client restores its state from
+/// this and not from <c>analogs[]</c>, which holds only the shown issues. "My estimate" is <c>input.userEstimateMinutes</c>.
+/// </summary>
+public sealed record UserActionsDto(IReadOnlyList<UserExclusionDto> Excluded, IReadOnlyList<Guid> Forced);
 
 /// <summary>One row of "my forecasts".</summary>
 public sealed record ForecastListItemDto(

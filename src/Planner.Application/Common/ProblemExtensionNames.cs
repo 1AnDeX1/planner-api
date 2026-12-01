@@ -14,4 +14,7 @@ public static class ProblemExtensionNames
 
     /// <summary>A list of texts: what the tracker said it did not accept, cleaned and shortened. Never logged.</summary>
     public const string TrackerMessages = "trackerMessages";
+
+    /// <summary>The tasks of a sprint plan that cannot take part, each with its reason (the shape of <c>result.excluded</c>).</summary>
+    public const string Excluded = "excluded";
 }

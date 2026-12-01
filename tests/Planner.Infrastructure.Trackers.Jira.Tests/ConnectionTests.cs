@@ -9,6 +9,7 @@ using Planner.Infrastructure.Trackers.Jira.TestSupport;
 namespace Planner.Infrastructure.Trackers.Jira.Tests;
 
 /// <summary>Plan 08, test 7: the connection, the mapping of failures, the header and the secrets.</summary>
+[Trait("UC", "UC-01")]
 public class ConnectionTests
 {
     private const string Email = "planner@example.com";
@@ -126,9 +127,11 @@ public class ConnectionTests
     [Fact]
     public async Task TestConnection_ATimeout_IsUnavailable()
     {
+        // No attempt is answered while it is under way: only its time limit (on the pumped clock) can end it.
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stub = new StubJira().WithConnectionBasics().OnAsync("GET", "/rest/api/3/myself", async _ =>
         {
-            await Task.Delay(1500);
+            await answer.Task;
             return JiraDatasetServer.Json(200, new JsonObject());
         });
         using var harness = Harness.Create(options => options.RequestTimeoutSeconds = 1, fakeTime: true);
@@ -137,6 +140,7 @@ public class ConnectionTests
         var result = await harness.Adapter.TestConnectionAsync(Harness.Connection(stub.Url), Ct);
 
         result.Error!.Code.ShouldBe("tracker.unavailable");
+        answer.SetResult();
     }
 
     [Fact]

@@ -11,6 +11,7 @@ using Planner.Domain.Projects;
 namespace Planner.Application.UnitTests.Features;
 
 /// <summary>Plan 10, 10.4: the user confirms which tracker account is them; the team lead sees who has, and can revoke.</summary>
+[Trait("UC", "UC-05")]
 public class TrackerLinkTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

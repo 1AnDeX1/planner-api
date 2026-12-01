@@ -15,6 +15,7 @@ using Planner.Infrastructure.Trackers.Fake;
 namespace Planner.Infrastructure.IntegrationTests;
 
 [Collection(PostgresCollectionDefinition.Name)]
+[Trait("UC", "UC-01")]
 public class TrackerAndProjectTests : IDisposable
 {
     private readonly PostgresFixture _postgres;

@@ -23,12 +23,12 @@ public sealed partial class JiraDatasetServer
     public static string ComponentId(string name) => "cmp-" + name.ToLowerInvariant().Replace(' ', '-');
 
     private static List<(string Id, string Name, bool Subtask)> IssueTypesOf(FakeProjectData project)
-        => [.. project.Issues.Select(issue => issue.IssueType).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+        => [.. project.AllIssues.Select(issue => issue.IssueType).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .Select((name, index) => ((1000 + index).ToString(CultureInfo.InvariantCulture), name, false))
             .Append(("1999", SubtaskTypeName, true))];
 
     private static List<string> ComponentsOf(FakeProjectData project)
-        => [.. project.Issues.SelectMany(issue => issue.Components).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        => [.. project.AllIssues.SelectMany(issue => issue.Components).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
     private WireMock.ResponseMessage CreateRoutes(WireMock.IRequestMessage request, string method, string path)
     {
@@ -101,7 +101,7 @@ public sealed partial class JiraDatasetServer
         int number;
         lock (_lastCreated)
         {
-            var highest = project.Issues.Max(issue => KeyNumber(issue.Key));
+            var highest = project.AllIssues.Max(issue => KeyNumber(issue.Key));
             number = Math.Max(highest, _lastCreated.GetValueOrDefault(project.Key)) + 1;
             _lastCreated[project.Key] = number;
         }

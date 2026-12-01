@@ -52,8 +52,38 @@ public class EligibilityPolicyTests
     [InlineData("Won't Fix")]
     [InlineData("  won't fix ")]
     [InlineData("DUPLICATE")]
+    [InlineData("Cannot Reproduce")]
+    [InlineData("Won't Do")]
+    [InlineData(" WON'T DO ")]
     public void Evaluate_ExcludedResolution_IsIgnoringCaseAndSpaces(string resolution)
         => Evaluate(Facts(resolution: resolution)).ShouldBe((false, IneligibleReason.ExcludedResolution));
+
+    [Theory]
+    [InlineData("Won’t Do")]
+    [InlineData("Won’t Fix")]
+    [InlineData(" won’t do")]
+    public void Evaluate_ATypographicApostrophe_IsTheSameResolution(string resolution)
+        => Evaluate(Facts(resolution: resolution)).ShouldBe((false, IneligibleReason.ExcludedResolution));
+
+    [Theory]
+    [InlineData("Won't Do")]
+    [InlineData("Won’t Do")]
+    public void Evaluate_AnExclusionWrittenWithEitherApostrophe_ExcludesBoth(string configured)
+    {
+        var settings = EligibilitySettings.Create(10, [configured]);
+
+        Evaluate(Facts(resolution: "Won't Do"), settings).Reason.ShouldBe(IneligibleReason.ExcludedResolution);
+        Evaluate(Facts(resolution: "Won’t Do"), settings).Reason.ShouldBe(IneligibleReason.ExcludedResolution);
+    }
+
+    [Theory]
+    [InlineData("Done")]
+    [InlineData("Wont Do")]
+    [InlineData("Won't Do it")]
+    [InlineData("Wonʼt Do")]
+    [InlineData(null)]
+    public void Evaluate_AnotherResolution_IsEligible(string? resolution)
+        => Evaluate(Facts(resolution: resolution)).IsEligible.ShouldBeTrue();
 
     [Fact]
     public void Evaluate_InconsistentSnapshot_IsNotEligible()

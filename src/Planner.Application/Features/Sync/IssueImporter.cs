@@ -57,6 +57,9 @@ public sealed class IssueImporter
             return 0;
         }
 
+        // Before any issue is read: a backfill of the final features (plan 20) must not write the same rows meanwhile.
+        await _issues.LockFeaturesAsync(project.Id, ct);
+
         var persons = await _people.GetOrCreateAsync(project.ConnectionId, AccountIds(batch), BotAccountIds(batch), now, ct);
         var botPersonIds = persons.Values.Where(person => person.IsBot).Select(person => person.Id).ToHashSet();
 
