@@ -11,7 +11,17 @@ namespace Planner.Architecture.Tests;
 /// </summary>
 public partial class ErrorCodeDocumentTests
 {
-    private static readonly string Document = File.ReadAllText(Path.Combine(Repository.Root, "docs", "error-codes.md"));
+    private static readonly string DocumentPath = Path.Combine(Repository.Root, "docs", "error-codes.md");
+
+    /// <summary>The documents are not part of the repository: a checkout without them skips these tests.</summary>
+    private static string Document
+    {
+        get
+        {
+            Assert.SkipUnless(File.Exists(DocumentPath), "docs/error-codes.md is not in this checkout");
+            return File.ReadAllText(DocumentPath);
+        }
+    }
 
     [Fact]
     public void EveryProblemCodeOfTheSources_HasARowInTheDocument()

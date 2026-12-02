@@ -273,6 +273,11 @@ __tablestorage__/
 /plans/
 /CLAUDE.md
 /.claude/
+/docs/
+/tools/Generate-Traceability.ps1
+*.rar
+*.zip
+*.bundle
 **/side-session-notes/
 
 # ---- Secrets and local configuration --------------------------------

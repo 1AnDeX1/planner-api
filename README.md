@@ -5,10 +5,8 @@ it, else its estimate, of completed tasks) as a **P15 / P50 / P85** range from a
 analog tasks, refuses to forecast when data is insufficient, and reports the risk of exceeding an estimate. It also plans a sprint from the
 forecasts, reads the backlog of the tracker, can create an issue from a forecast, and shows analytics of plan against fact.
 
-ASP.NET Core (.NET 10), Clean Architecture, PostgreSQL. This is a thesis project; the work was split into plans (the status table is in
-[`CLAUDE.md`](CLAUDE.md)), carried out one at a time. The Jira Cloud adapter was checked on one live site (2026-11-29, one company-managed
-Scrum project; [`docs/jira-smoke.md`](docs/jira-smoke.md)). The front end is a separate repository (`planner-web`). The map of the documents is
-[`docs/README.md`](docs/README.md).
+ASP.NET Core (.NET 10), Clean Architecture, PostgreSQL. This is a thesis project. The Jira Cloud adapter was checked on one live site
+(2026-11-29, one company-managed Scrum project). The front end is a separate repository (`planner-web`).
 
 ```mermaid
 flowchart LR
@@ -19,8 +17,7 @@ flowchart LR
     W -. composition root .-> I
 ```
 
-Dependencies point inwards only, and `Planner.Architecture.Tests` fails if they do not
-([architecture](docs/architecture.md), [ADR 0001](docs/adr/0001-clean-architecture.md)).
+Dependencies point inwards only, and `Planner.Architecture.Tests` fails if they do not.
 
 ## Requirements
 
@@ -58,8 +55,7 @@ curl -s -H "Authorization: Bearer <accessToken>" -H "Content-Type: application/j
 ```
 
 The whole path (exclude an analog and recalculate, tie a forecast to an issue, the profile of accuracy, "can I trust it", parameters, the
-journal, deleting a project) is [docs/demo.http](docs/demo.http) (VS Code "REST Client"), and as an automated test `GoldenPathTests`.
-Operating it (configuration, Production checklist, backup, rate limits, health): [docs/operations.md](docs/operations.md).
+journal, deleting a project) is the automated test `GoldenPathTests`.
 
 Locally (API on the host, PostgreSQL in a container):
 
@@ -93,14 +89,14 @@ Optionally, `Seed__DemoFeedback=true` (compose: `SEED_DEMO_FEEDBACK=true` in `.e
 `DEMO` with forecasts that have an actual time (62 of seven authors with the default `kMinGroup` of 5), so that "can I trust it" and "my
 accuracy" show data (one month of the trust page is hidden on purpose, by the rule of small groups). `Seed__DemoFeedbackReset=true` makes them again, `Seed__DemoFeedbackLinkAccounts=true`
 also confirms a tracker account for each author. Off by default, refused in Production; how to use it, what it leaves behind and what to do if
-it stops the start: [docs/operations.md](docs/operations.md#demo-feedback-seed-optional), the design: [ADR 0013](docs/adr/0013-demo-feedback-seed.md).
+it stops the start: see the options in `DemoSeedOptions`.
 
-Imports, recomputation, the data quality report and how to repeat a failed run: [docs/sync.md](docs/sync.md)
-(`POST /api/v1/projects/{id}/sync`, `GET .../sync-runs`, `GET .../data-quality`, `GET .../facets`).
+Imports, recomputation and the data quality report: `POST /api/v1/projects/{id}/sync`, `GET .../sync-runs`, `GET .../data-quality`,
+`GET .../facets`.
 
 ## Authentication
 
-Sign-up, sign-in and session renewal are plain JSON endpoints under `/api/v1/auth` (design: [ADR 0004](docs/adr/0004-authentication.md)).
+Sign-up, sign-in and session renewal are plain JSON endpoints under `/api/v1/auth`.
 An access token (a JWT, 15 minutes) comes in the response body; the refresh token is set only as the `HttpOnly` cookie `planner_rt`
 (`Path=/api/v1/auth`, `SameSite=Lax`). Registration is open in Development and in the compose stack (`Auth__AllowRegistration=true`) and
 closed otherwise. With the stack from the *Run* section up (use `curl.exe` in Windows PowerShell, where `curl` is an alias):
@@ -137,14 +133,13 @@ curl -i -b jar.txt -c jar.txt -X POST http://localhost:5080/api/v1/auth/logout
 
 `curl -i` shows `Set-Cookie: planner_rt=...; path=/api/v1/auth; samesite=lax; httponly` (plus `secure` when `Auth__SecureCookies=true`).
 `POST /auth/refresh` without the cookie answers `401` with `"code":"auth.invalid_refresh_token"`; any other protected endpoint without a
-token answers `401` with `"code":"auth.unauthorized"`. `GET /api/v1/meta` needs no token. Error codes: [docs/error-codes.md](docs/error-codes.md).
+token answers `401` with `"code":"auth.unauthorized"`. `GET /api/v1/meta` needs no token.
 
 ## Tracker connections and projects
 
-A user connects a tracker, picks one of its projects and becomes that project's team lead (design: [docs/trackers.md](docs/trackers.md),
-[ADR 0006](docs/adr/0006-tracker-port.md)). Two trackers exist: Jira Cloud (`jira`, an API token) and the demo tracker (`fake`), which is on in
+A user connects a tracker, picks one of its projects and becomes that project's team lead. Two trackers exist: Jira Cloud (`jira`, an API token) and the demo tracker (`fake`), which is on in
 Development and in the compose stack (`Trackers__EnableFake=true`). Its address decides what happens, so `https://demo.fake.local` works and `https://down.fake.local`
-simulates an outage (all scenario hosts are in [docs/trackers.md](docs/trackers.md)). With a token from *Authentication* above
+simulates an outage (all scenario hosts are in `FakeScenarios`). With a token from *Authentication* above
 (`curl.exe` in Windows PowerShell):
 
 ```bash
@@ -173,8 +168,8 @@ curl -H "Authorization: Bearer <accessToken>" http://localhost:5080/api/v1/proje
 ```
 
 The system takes no statuses and no working calendar from the tracker: the time of an issue is its logged time (worklog), else its original
-estimate ([ADR 0014](docs/adr/0014-target-time-from-worklog.md)). Failures of a tracker are never 401 or 403: a rejected token is
-`400 tracker.credentials_rejected`, an outage `502 tracker.unavailable` ([docs/error-codes.md](docs/error-codes.md)).
+estimate. Failures of a tracker are never 401 or 403: a rejected token is
+`400 tracker.credentials_rejected`, an outage `502 tracker.unavailable`.
 
 ## Test
 
@@ -191,24 +186,19 @@ when Docker is not available; a step that cannot start the container fails with 
 |---|---|
 | everything usual (unit, integration, architecture, contract; no Perf, no ManualJira) | `dotnet test --solution planner-api.sln` |
 | one category | `dotnet test --solution planner-api.sln --filter-trait "Category=X" --ignore-exit-code 8` (`8`: projects with no such test) |
-| performance (on request; Docker; a quiet machine), results in [docs/perf.md](docs/perf.md) | `dotnet test --solution planner-api.sln --filter-trait "Category=Perf" --ignore-exit-code 8` |
-| the Jira smoke test (plan 08, done; needs a real Jira and variables, [jira-smoke.md](docs/jira-smoke.md)) | `dotnet test --solution planner-api.sln --filter-trait "Category=ManualJira" --ignore-exit-code 8` |
-| accept a change of the API contract | `UPDATE_SNAPSHOT=1` with `--filter-class "*OpenApiSnapshotTests"` and `"*ApiDocumentTests"`, then add an entry to [docs/api-changelog.md](docs/api-changelog.md) |
+| performance (on request; Docker; a quiet machine), results in `TestResults/` | `dotnet test --solution planner-api.sln --filter-trait "Category=Perf" --ignore-exit-code 8` |
+| the Jira smoke test (plan 08, done; needs a real Jira and variables) | `dotnet test --solution planner-api.sln --filter-trait "Category=ManualJira" --ignore-exit-code 8` |
+| accept a change of the API contract | `UPDATE_SNAPSHOT=1` with `--filter-class "*OpenApiSnapshotTests"` and `"*ApiDocumentTests"` |
 
 ## API contract
 
-`dotnet build` regenerates [`openapi/planner.v1.json`](openapi/planner.v1.json), the contract for the frontend
-(see [ADR 0002](docs/adr/0002-openapi-generation.md)). A normalized copy is frozen in the tests, so a change of the contract is always deliberate
-([docs/api-changelog.md](docs/api-changelog.md)); [docs/api.md](docs/api.md) lists the endpoints and is generated from it. Errors are
-`application/problem+json` with stable `code`s ([docs/error-codes.md](docs/error-codes.md)).
+`dotnet build` regenerates [`openapi/planner.v1.json`](openapi/planner.v1.json), the contract for the frontend. A normalized copy is frozen in the tests, so a change
+of the contract is always deliberate. Errors are `application/problem+json` with stable `code`s.
 
 ## Structure
 
 ```
 planner-api/
-├─ CLAUDE.md, README.md
-├─ plans/                 implementation plans (00-architecture.md first); kept on the author's machine, not in the repository
-├─ docs/                  README.md (the map), architecture.md, forecasting.md, DATABASE.md, adr/, per-topic documents
 ├─ openapi/               planner.v1.json (generated by the build)
 ├─ src/
 │  ├─ Planner.Domain/                       entities, value objects, pure logic, the forecast engine and sprint simulation (no packages)
@@ -225,24 +215,9 @@ planner-api/
 ## Adding a tracker
 
 A tracker is an adapter that implements `ITrackerAdapter` (read only: there is no write method, on purpose; creating an issue is a separate
-port, `ITrackerIssueCreator`, [ADR 0016](docs/adr/0016-writing-to-the-tracker.md)) in its own project
+port, `ITrackerIssueCreator`) in its own project
 `Planner.Infrastructure.Trackers.<Name>`, which references only Application and Domain and nothing of another tracker. Everything that is specific
 to the tracker stays in it (types, field names, paging, the vocabulary); the rest of the system sees `TrackerIssue` and the port. Register it in
 `AddTrackerAdapters` (the WebApi composition root), add its type to `TrackerType`, and run the shared contract tests
 (`Planner.Infrastructure.Trackers.Contract.Tests`: subclass the base class and give it a project and the known keys). Test it on recorded
-fixtures (WireMock.Net), and write `TODO(verify)` and a line in [docs/open-questions.md](docs/open-questions.md) for everything taken from
-documentation and not from a real system. See [docs/trackers.md](docs/trackers.md) and [ADR 0006](docs/adr/0006-tracker-port.md).
-
-## Plans
-
-`plans/` has one plan per step (`00-architecture.md` is the shared reference; `CLAUDE.md` holds the rules, the status and the decisions that
-bind later steps). What is left out of the product is listed in [docs/open-questions.md](docs/open-questions.md).
-
-## Documents
-
-[map](docs/README.md) · [traceability](docs/traceability.md) · [acceptance](docs/acceptance.md) · [testing](docs/testing.md) ·
-[quality](docs/quality.md) · [architecture](docs/architecture.md) · [operations](docs/operations.md) · [performance](docs/perf.md) · [endpoints](docs/api.md) ·
-[API changelog](docs/api-changelog.md) · [error codes](docs/error-codes.md) · [database](docs/DATABASE.md) · [privacy](docs/privacy.md) ·
-[import](docs/sync.md) · [forecasting](docs/forecasting.md) · [analytics](docs/analytics.md) · [project administration](docs/projects-admin.md) ·
-[trackers](docs/trackers.md) · [demo data](docs/fake-dataset.md) · [demo requests](docs/demo.http) · [open questions](docs/open-questions.md) ·
-[decisions (ADR)](docs/adr/README.md)
+fixtures (WireMock.Net), and mark with `TODO(verify)` everything taken from documentation and not from a real system.
